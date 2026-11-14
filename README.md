@@ -145,6 +145,17 @@ heard evidence while a different exact take remains pinned and sounding.
 Pausing retains intent and the active take; late audio adoption never requests
 autoplay. Readiness reports each gap separately and a contiguous ready count.
 
+Chapters may be planned progressively or accepted out of order. Natural playback
+waits at a selected spoken chapter whose script is not accepted, even when a later
+chapter already has ready audio. A durable internal cursor survives restart and
+resumes the missing chapter's first included unheard utterance when it arrives.
+Appending a script preserves an existing position, sample frame and pinned take.
+Explicit seeking may cross a planning gap and clears the wait; a later earlier
+chapter cannot rewind that intentional seek. Excluded chapters and chapters
+containing only default-skipped material do not create playback gaps. These
+cursors remain internal; a waiting snapshot has a null logical position, zero
+contiguous ready utterances and `can_play:false`.
+
 Observations contain a full versioned snapshot, ordered events and a cursor.
 After compaction, a too-old cursor receives `reset_required:true` with the current
 snapshot. Command receipts are retained independently. The private bounded

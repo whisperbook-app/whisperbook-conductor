@@ -102,6 +102,61 @@ impl Fixture {
     fn snap(&self) -> Value {
         self.authority.observe("book", 0).unwrap().snapshot
     }
+    fn progressive(skipped_middle: bool) -> (Self, Vec<ArtifactRef>) {
+        let mut f = Self::new(false);
+        let base = f.snap()["script"].clone();
+        let mut reading = f.store.json(&f.reading, &f.grants()).unwrap();
+        reading["chapters"] = json!([
+            {"chapter_id":"c1","title":"One","block_ids":["b1"]},
+            {"chapter_id":"c2","title":"Two","block_ids":["b2"]},
+            {"chapter_id":"c3","title":"Three","block_ids":["b3"]}
+        ]);
+        reading["blocks"] = json!([
+            {"block_id":"b1","text":"Alpha.","role":"narration","source_ranges":[{"start":0,"end":6}]},
+            {"block_id":"b2","text":"Beta.","role":if skipped_middle {"furniture"} else {"narration"},"source_ranges":[{"start":7,"end":12}]},
+            {"block_id":"b3","text":"Gamma.","role":"narration","source_ranges":[{"start":13,"end":19}]}
+        ]);
+        reading["source_map"] = json!([
+            {"block_id":"b1","reading_range":{"start":0,"end":6},"raw_block_id":"b1","raw_range":{"start":0,"end":6}},
+            {"block_id":"b2","reading_range":{"start":0,"end":5},"raw_block_id":"b1","raw_range":{"start":7,"end":12}},
+            {"block_id":"b3","reading_range":{"start":0,"end":6},"raw_block_id":"b1","raw_range":{"start":13,"end":19}}
+        ]);
+        let reading_ref = f.put(reading.clone());
+        let assignment_ref: ArtifactRef =
+            serde_json::from_value(base["voice_assignment"].clone()).unwrap();
+        let assignment = f.store.json(&assignment_ref, &f.grants()).unwrap();
+        let mut scripts = vec![];
+        for index in 0..3 {
+            let chapter = format!("c{}", index + 1);
+            let block = format!("b{}", index + 1);
+            let span = format!("s{}", index + 1);
+            let text = reading["blocks"][index]["text"].as_str().unwrap();
+            let segmentation = json!({"schema_id":"whisperbook.segmentation","schema_version":1,"reading_book":reading_ref,"chapter_id":chapter,"spans":[{"span_id":span,"block_id":block,"range":{"start":0,"end":text.len()},"kind":"narration"}]});
+            let segmentation_ref = f.put(segmentation.clone());
+            let attribution = json!({"schema_id":"whisperbook.attribution","schema_version":1,"reading_book":reading_ref,"segmentation":segmentation_ref,"cast_candidates":assignment["cast_candidates"],"decisions":[{"span_id":span,"speaker_kind":"narrator","confidence":1,"alternatives":[]}]});
+            let attribution_ref = f.put(attribution.clone());
+            let payload: PlanPayload = serde_json::from_value(json!({"reading_book":reading_ref,"segmentation":segmentation_ref,"attribution":attribution_ref,"voice_assignment":assignment_ref})).unwrap();
+            scripts.push(
+                f.put(
+                    planner::plan(&payload, &reading, &segmentation, &attribution, &assignment)
+                        .unwrap(),
+                ),
+            );
+        }
+        f.authority =
+            Conductor::open_with_store(f.dir.path().join("progressive.db"), f.store.clone())
+                .unwrap();
+        f.reading = reading_ref;
+        f.ok(
+            "open_book",
+            json!({"source_snapshot":f.source,"profile":profile(),"input_artifacts":f.grants()}),
+        );
+        f.ok(
+            "accept_artifacts",
+            json!({"artifacts":[f.reading],"input_artifacts":f.grants()}),
+        );
+        (f, scripts)
+    }
     fn id(&self, index: usize) -> String {
         self.snap()["utterances"][index]["logical_utterance_id"]
             .as_str()
@@ -971,6 +1026,117 @@ fn original_anchor_maps_through_joined_text_and_changed_logical_placement() {
 }
 
 #[test]
+fn cross_page_sentence_correction_does_not_edit_interposed_scripted_footer_or_header() {
+    let mut f = Fixture::new(true);
+    let base = f.snap()["script"].clone();
+    let first = "The first half of a sen-";
+    let footer = "12";
+    let header = "BOOK TITLE";
+    let second = "tence ends here.";
+    let tail = "Later words.";
+    let source = format!("{first}\n{footer}\n{header}\n{second}\n{tail}");
+    let footer_start = first.len() + 1;
+    let header_start = footer_start + footer.len() + 1;
+    let second_start = header_start + header.len() + 1;
+    let tail_start = second_start + second.len() + 1;
+    let prefix = first.strip_suffix('-').unwrap();
+    let joined = format!("{prefix}{second}");
+    let source_text = ArtifactRef {
+        schema_id: "whisperbook.source_bytes".into(),
+        schema_version: 1,
+        sha256: digest(source.as_bytes()),
+        media_type: "text/plain".into(),
+        byte_length: source.len() as u64,
+    };
+    f.store.write(&source_text, source.as_bytes()).unwrap();
+    f.refs.push(source_text.clone());
+    let raw_blocks = [("raw-first",0,first),("raw-footer",footer_start,footer),("raw-header",header_start,header),("raw-second",second_start,second),("raw-tail",tail_start,tail)].into_iter().map(|(id,start,text)|json!({"block_id":id,"text":text,"source_range":{"start":start,"end":start+text.len()}})).collect::<Vec<_>>();
+    let raw = f.put(json!({"schema_id":"whisperbook.raw_book","schema_version":1,"source_snapshot":f.source,"source_text":source_text,"blocks":raw_blocks,"language":"en","coverage":{"status":"complete"},"source_units":[{"source_id":"authored-cross-page","range":{"start":0,"end":source.len()}}]}));
+    let reading = json!({"schema_id":"whisperbook.reading_book","schema_version":1,"raw_book":raw,"language":"en","chapters":[{"chapter_id":"c1","title":"One","block_ids":["joined","footer","header","tail"]}],"blocks":[
+        {"block_id":"joined","text":joined,"role":"narration","source_ranges":[{"start":0,"end":first.len()},{"start":second_start,"end":second_start+second.len()}]},
+        {"block_id":"footer","text":footer,"role":"furniture","source_ranges":[{"start":footer_start,"end":footer_start+footer.len()}]},
+        {"block_id":"header","text":header,"role":"furniture","source_ranges":[{"start":header_start,"end":header_start+header.len()}]},
+        {"block_id":"tail","text":tail,"role":"narration","source_ranges":[{"start":tail_start,"end":tail_start+tail.len()}]}
+    ],"coverage":{"status":"complete"},"source_map":[
+        {"block_id":"joined","reading_range":{"start":0,"end":prefix.len()},"raw_block_id":"raw-first","raw_range":{"start":0,"end":prefix.len()}},
+        {"block_id":"joined","reading_range":{"start":prefix.len(),"end":joined.len()},"raw_block_id":"raw-second","raw_range":{"start":0,"end":second.len()}},
+        {"block_id":"footer","reading_range":{"start":0,"end":footer.len()},"raw_block_id":"raw-footer","raw_range":{"start":0,"end":footer.len()}},
+        {"block_id":"header","reading_range":{"start":0,"end":header.len()},"raw_block_id":"raw-header","raw_range":{"start":0,"end":header.len()}},
+        {"block_id":"tail","reading_range":{"start":0,"end":tail.len()},"raw_block_id":"raw-tail","raw_range":{"start":0,"end":tail.len()}}
+    ]});
+    let reading_ref = f.put(reading.clone());
+    let spans = [("joined",joined.as_str()),("footer",footer),("header",header),("tail",tail)].into_iter().enumerate().map(|(index,(id,text))|json!({"span_id":format!("s{index}"),"block_id":id,"range":{"start":0,"end":text.len()},"kind":"narration"})).collect::<Vec<_>>();
+    let segmentation = json!({"schema_id":"whisperbook.segmentation","schema_version":1,"reading_book":reading_ref,"chapter_id":"c1","spans":spans});
+    let segmentation_ref = f.put(segmentation.clone());
+    let assignment_ref: ArtifactRef =
+        serde_json::from_value(base["voice_assignment"].clone()).unwrap();
+    let assignment = f.store.json(&assignment_ref, &f.grants()).unwrap();
+    let decisions = (0..4).map(|index|json!({"span_id":format!("s{index}"),"speaker_kind":"narrator","confidence":1,"alternatives":[]})).collect::<Vec<_>>();
+    let attribution = json!({"schema_id":"whisperbook.attribution","schema_version":1,"reading_book":reading_ref,"segmentation":segmentation_ref,"cast_candidates":assignment["cast_candidates"],"decisions":decisions});
+    let attribution_ref = f.put(attribution.clone());
+    let payload: PlanPayload = serde_json::from_value(json!({"reading_book":reading_ref,"segmentation":segmentation_ref,"attribution":attribution_ref,"voice_assignment":assignment_ref})).unwrap();
+    let script =
+        f.put(planner::plan(&payload, &reading, &segmentation, &attribution, &assignment).unwrap());
+    f.authority =
+        Conductor::open_with_store(f.dir.path().join("cross-page.db"), f.store.clone()).unwrap();
+    f.reading = reading_ref.clone();
+    f.ok(
+        "open_book",
+        json!({"source_snapshot":f.source,"profile":profile(),"input_artifacts":f.grants()}),
+    );
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[reading_ref,script],"input_artifacts":f.grants()}),
+    );
+    let (render, key) = f.prepare(3);
+    let tail_take = f.take(&render, "unrelated-tail");
+    assert!(f.adopt(3, tail_take.clone(), &key).accepted);
+    let before = f.snap();
+    assert_eq!(before["utterances"][1]["included"], false);
+    assert_eq!(before["utterances"][2]["included"], false);
+    let quote = &source[..second_start + second.len()];
+    assert!(quote.contains("\n12\nBOOK TITLE\n"));
+    let correction = f.ok("correct",json!({"correction":{"correction_id":"cross-page-edit","logical_target_id":f.id(0),"kind":"text","value":"The repaired sentence.","anchor":{"source_snapshot":f.source,"range":{"start":0,"end":quote.len()},"quote":quote,"prefix":"","suffix":""},"made_at":"2026-01-01T00:00:00Z"}}));
+    assert_eq!(
+        correction.result["affected_utterance_ids"],
+        json!([f.id(0)])
+    );
+    let after = f.snap();
+    assert_eq!(after["utterances"][0]["text"], "The repaired sentence.");
+    for index in [1, 2, 3] {
+        assert_eq!(after["utterances"][index], before["utterances"][index]);
+    }
+    assert_eq!(
+        after["utterances"][3]["adopted_take"]["take"],
+        json!(tail_take)
+    );
+    let effective_script: ArtifactRef =
+        serde_json::from_value(after["script_refs"]["c1"].clone()).unwrap();
+    let effective = f.store.json(&effective_script, &f.grants()).unwrap();
+    let effective_reading: ArtifactRef =
+        serde_json::from_value(effective["reading_book"].clone()).unwrap();
+    let projection = f.store.json(&effective_reading, &f.grants()).unwrap();
+    for index in [1, 2, 3] {
+        assert_eq!(projection["blocks"][index], reading["blocks"][index]);
+    }
+    for id in ["footer", "header", "tail"] {
+        let original_map = reading["source_map"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|map| map["block_id"] == id)
+            .unwrap();
+        let projected_map = projection["source_map"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|map| map["block_id"] == id)
+            .unwrap();
+        assert_eq!(projected_map, original_map);
+    }
+}
+
+#[test]
 fn matching_source_position_wins_over_an_unmapped_repeated_quote() {
     let mut f = Fixture::new(false);
     let mut reading = f.store.json(&f.reading, &f.grants()).unwrap();
@@ -1095,6 +1261,11 @@ fn legacy_persisted_state_defaults_to_live_corrections_and_all_chapters() {
         .unwrap();
     let mut legacy: Value = serde_json::from_str(&raw).unwrap();
     legacy.as_object_mut().unwrap().remove("chapter_selection");
+    legacy.as_object_mut().unwrap().remove("pending_chapter_id");
+    legacy
+        .as_object_mut()
+        .unwrap()
+        .remove("completed_through_chapter_id");
     legacy["corrections"][0]
         .as_object_mut()
         .unwrap()
@@ -1213,6 +1384,156 @@ fn reaching_the_end_reports_zero_contiguous_prepared_utterances() {
     }
     assert_eq!(f.snap()["playback"]["logical_utterance_id"], Value::Null);
     assert_eq!(f.snap()["contiguous_ready_utterances"], 0);
+}
+
+#[test]
+fn progressive_append_resumes_unheard_chapter_and_preserves_a_live_cursor_and_correction() {
+    let (mut f, scripts) = Fixture::progressive(false);
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[scripts[0]],"input_artifacts":f.grants()}),
+    );
+    let (render, key) = f.prepare(0);
+    let first = f.take(&render, "first-chapter");
+    assert!(f.adopt(0, first.clone(), &key).accepted);
+    f.ok("set_playback", json!({"intent":"playing"}));
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":f.id(0),"take":first,"start_frame":0,"end_frame":100}),
+    );
+    assert_eq!(f.snap()["playback"]["logical_utterance_id"], Value::Null);
+    assert_eq!(f.snap()["contiguous_ready_utterances"], 0);
+    f.authority =
+        Conductor::open_with_store(f.dir.path().join("progressive.db"), f.store.clone()).unwrap();
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[scripts[1]],"input_artifacts":f.grants()}),
+    );
+    assert_eq!(f.snap()["playback"]["logical_utterance_id"], f.id(1));
+    assert_eq!(f.snap()["utterances"][0]["heard_complete"], true);
+    let (render, key) = f.prepare(1);
+    let second = f.take(&render, "second-chapter");
+    assert!(f.adopt(1, second.clone(), &key).accepted);
+    f.ok("set_playback", json!({"intent":"playing"}));
+    f.ok(
+        "set_listening_position",
+        json!({"logical_utterance_id":f.id(1),"sample_frame":25}),
+    );
+    f.correction(1, "voice", "v2");
+    let pinned_profile = f.snap()["profile"].clone();
+    let wanted = f.snap()["utterances"][1]["wanted_key"].clone();
+    let id = f.id(1);
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[scripts[2]],"input_artifacts":f.grants()}),
+    );
+    let snapshot = f.snap();
+    assert_eq!(snapshot["playback"]["logical_utterance_id"], id);
+    assert_eq!(snapshot["playback"]["sample_frame"], 25);
+    assert_eq!(snapshot["playback"]["active_take"]["take"], json!(second));
+    assert_eq!(snapshot["utterances"][1]["voice_id"], "v2");
+    assert_eq!(snapshot["utterances"][1]["wanted_key"], wanted);
+    assert_eq!(snapshot["profile"], pinned_profile);
+    assert!(snapshot.get("pending_chapter_id").is_none());
+    assert!(snapshot.get("completed_through_chapter_id").is_none());
+}
+
+#[test]
+fn out_of_order_progressive_scripts_wait_at_selected_gaps_and_resume_after_restart() {
+    let (mut f, scripts) = Fixture::progressive(false);
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[scripts[0],scripts[2]],"input_artifacts":f.grants()}),
+    );
+    for index in 0..2 {
+        let (render, key) = f.prepare(index);
+        let take = f.take(&render, &format!("progressive-{index}"));
+        assert!(f.adopt(index, take, &key).accepted);
+    }
+    assert_eq!(f.snap()["contiguous_ready_utterances"], 1);
+    let first: ArtifactRef =
+        serde_json::from_value(f.snap()["utterances"][0]["adopted_take"]["take"].clone()).unwrap();
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":f.id(0),"take":first,"start_frame":0,"end_frame":100}),
+    );
+    assert_eq!(f.snap()["playback"]["logical_utterance_id"], Value::Null);
+    assert_eq!(f.snap()["utterances"][1]["chapter_id"], "c3");
+    f.authority =
+        Conductor::open_with_store(f.dir.path().join("progressive.db"), f.store.clone()).unwrap();
+    f.ok("set_playback", json!({"intent":"playing"}));
+    assert_eq!(f.snap()["playback"]["logical_utterance_id"], Value::Null);
+    assert_eq!(f.snap()["playback"]["can_play"], false);
+    f.ok("set_playback", json!({"intent":"paused"}));
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[scripts[1]],"input_artifacts":f.grants()}),
+    );
+    assert_eq!(f.snap()["utterances"][1]["chapter_id"], "c2");
+    assert_eq!(f.snap()["playback"]["logical_utterance_id"], f.id(1));
+    assert_eq!(f.snap()["playback"]["intent"], "paused");
+    assert_eq!(f.snap()["playback"]["can_play"], false);
+}
+
+#[test]
+fn explicit_seek_clears_a_progressive_wait_and_late_earlier_scripts_do_not_rewind() {
+    let (mut f, scripts) = Fixture::progressive(false);
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[scripts[0],scripts[2]],"input_artifacts":f.grants()}),
+    );
+    let (render, key) = f.prepare(1);
+    let take = f.take(&render, "intentional-third-chapter-seek");
+    assert!(f.adopt(1, take.clone(), &key).accepted);
+    f.ok(
+        "set_listening_position",
+        json!({"logical_utterance_id":f.id(1),"sample_frame":0}),
+    );
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":f.id(1),"take":take,"start_frame":0,"end_frame":100}),
+    );
+    assert_eq!(f.snap()["playback"]["logical_utterance_id"], Value::Null);
+    f.authority =
+        Conductor::open_with_store(f.dir.path().join("progressive.db"), f.store.clone()).unwrap();
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[scripts[1]],"input_artifacts":f.grants()}),
+    );
+    f.ok("set_playback", json!({"intent":"playing"}));
+    assert_eq!(f.snap()["playback"]["logical_utterance_id"], Value::Null);
+    assert_eq!(f.snap()["utterances"][0]["heard_complete"], false);
+    assert_eq!(f.snap()["utterances"][1]["heard_complete"], false);
+    assert_eq!(f.snap()["utterances"][2]["heard_complete"], true);
+}
+
+#[test]
+fn excluded_or_default_skipped_chapters_do_not_create_progressive_playback_gaps() {
+    for skipped_middle in [false, true] {
+        let (mut f, scripts) = Fixture::progressive(skipped_middle);
+        if !skipped_middle {
+            f.ok("set_chapter_selection", json!({"chapter_ids":["c1","c3"]}));
+        }
+        f.ok(
+            "accept_artifacts",
+            json!({"artifacts":[scripts[0],scripts[2]],"input_artifacts":f.grants()}),
+        );
+        for index in 0..2 {
+            let (render, key) = f.prepare(index);
+            let take = f.take(&render, &format!("skip-middle-{index}"));
+            assert!(f.adopt(index, take, &key).accepted);
+        }
+        assert_eq!(f.snap()["contiguous_ready_utterances"], 2);
+        let first: ArtifactRef =
+            serde_json::from_value(f.snap()["utterances"][0]["adopted_take"]["take"].clone())
+                .unwrap();
+        f.ok(
+            "record_playback",
+            json!({"logical_utterance_id":f.id(0),"take":first,"start_frame":0,"end_frame":100}),
+        );
+        assert_eq!(f.snap()["playback"]["logical_utterance_id"], f.id(1));
+        assert_eq!(f.snap()["utterances"][1]["chapter_id"], "c3");
+    }
 }
 
 #[test]

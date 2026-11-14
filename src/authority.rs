@@ -164,6 +164,10 @@ pub struct BookState {
     pub requested_scope: Value,
     #[serde(default)]
     pub chapter_selection: Option<Vec<String>>,
+    #[serde(default)]
+    pending_chapter_id: Option<String>,
+    #[serde(default)]
+    completed_through_chapter_id: Option<String>,
 }
 impl BookState {
     fn new(id: &str) -> Self {
@@ -198,6 +202,8 @@ impl BookState {
             conditions: json!({"network_allowed":false,"background_allowed":true,"thermal_state":"normal","power_connected":false}),
             requested_scope: json!({"chapter_ids":[],"utterance_ids":[]}),
             chapter_selection: None,
+            pending_chapter_id: None,
+            completed_through_chapter_id: None,
         }
     }
 }
@@ -583,6 +589,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             }
             rebuild_overlays(state, s)?;
             refresh_script(state, store)?;
+            resume_progressive_playback(state);
             for (r, doc) in &documents {
                 if r.schema_id == "whisperbook.render_request" {
                     bind_render(state, (*r).clone(), doc, s, &grants)?;
@@ -898,6 +905,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             }
             state.playback.logical_utterance_id = Some(p.logical_utterance_id);
             state.playback.sample_frame = p.sample_frame;
+            state.pending_chapter_id = None;
             if !same_utterance {
                 state.playback.active_take = None;
             }
@@ -919,21 +927,16 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 && state.playback.logical_utterance_id.is_some()
                 && current_index.is_none_or(|index| !state.utterances[index].included)
             {
-                state.playback.logical_utterance_id = state
-                    .utterances
-                    .iter()
-                    .skip(current_index.map(|i| i + 1).unwrap_or(0))
-                    .find(|u| u.included)
-                    .or_else(|| state.utterances.iter().find(|u| u.included))
-                    .map(|u| u.logical_utterance_id.clone());
-                state.playback.sample_frame = 0;
+                if let Some(index) = current_index {
+                    let previous = state.completed_through_chapter_id.clone();
+                    advance_playback(state, index);
+                    state.completed_through_chapter_id = previous;
+                } else {
+                    state.playback.logical_utterance_id = None;
+                }
             }
             if state.playback.logical_utterance_id.is_none() {
-                state.playback.logical_utterance_id = state
-                    .utterances
-                    .iter()
-                    .find(|u| u.included && !u.heard_complete)
-                    .map(|u| u.logical_utterance_id.clone());
+                resume_progressive_playback(state);
             }
             if state.playback.intent == "playing" && state.playback.active_take.is_none() {
                 state.playback.active_take = state
@@ -1587,10 +1590,6 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
             u.heard_complete = old.heard_complete;
         }
     }
-    if s.playback.logical_utterance_id.is_none() {
-        s.playback.logical_utterance_id =
-            s.utterances.first().map(|u| u.logical_utterance_id.clone());
-    }
     Ok(())
 }
 fn validate_anchor(s: &BookState, a: &Anchor, store: Option<&Store>) -> Result<()> {
@@ -2207,6 +2206,125 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
     }
     Ok(())
 }
+fn reading_chapter_ids(s: &BookState) -> Vec<String> {
+    s.reading
+        .as_ref()
+        .and_then(|r| r["chapters"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c["chapter_id"].as_str().map(str::to_owned))
+        .collect()
+}
+fn chapter_selected(s: &BookState, chapter: &str) -> bool {
+    s.chapter_selection
+        .as_ref()
+        .is_none_or(|ids| ids.iter().any(|id| id == chapter))
+}
+fn chapter_waits_for_script(s: &BookState, chapter: &str) -> bool {
+    if !chapter_selected(s, chapter) {
+        return false;
+    }
+    if let Some(script) = s.scripts.get(chapter) {
+        let utterances = s
+            .utterances
+            .iter()
+            .filter(|u| u.chapter_id == chapter)
+            .collect::<Vec<_>>();
+        if utterances.iter().all(|u| placement_current(s, u))
+            && (!utterances.is_empty() || script["reading_book"] == json!(s.reading_book))
+        {
+            return false;
+        }
+    }
+    let Some(reading) = &s.reading else {
+        return false;
+    };
+    let Some(chapter) = reading["chapters"]
+        .as_array()
+        .and_then(|chapters| chapters.iter().find(|c| c["chapter_id"] == chapter))
+    else {
+        return false;
+    };
+    chapter["block_ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|id| {
+            let included_explicitly = s.corrections.iter().any(|r| {
+                r.active
+                    && r.correction.kind == "inclusion"
+                    && matches!(r.correction.value.as_str(), "include" | "true")
+                    && r.placement.status == "attached"
+                    && r.placement
+                        .block_id
+                        .as_ref()
+                        .is_some_and(|block| id == block)
+            });
+            included_explicitly
+                || reading["blocks"].as_array().is_some_and(|blocks| {
+                    blocks.iter().any(|block| {
+                        block["block_id"] == *id
+                            && !matches!(
+                                block["role"].as_str(),
+                                Some("heading" | "note" | "furniture")
+                            )
+                    })
+                })
+        })
+}
+fn resume_progressive_playback(s: &mut BookState) {
+    if s.playback.logical_utterance_id.is_some() {
+        return;
+    }
+    let chapters = reading_chapter_ids(s);
+    let start = s
+        .pending_chapter_id
+        .as_ref()
+        .and_then(|id| chapters.iter().position(|c| c == id))
+        .or_else(|| {
+            s.completed_through_chapter_id
+                .as_ref()
+                .and_then(|id| chapters.iter().position(|c| c == id).map(|index| index + 1))
+        })
+        .unwrap_or(0);
+    for chapter in chapters.into_iter().skip(start) {
+        if !chapter_selected(s, &chapter) {
+            continue;
+        }
+        if chapter_waits_for_script(s, &chapter) {
+            s.pending_chapter_id = Some(chapter);
+            s.playback.sample_frame = 0;
+            return;
+        }
+        if let Some(u) = s.utterances.iter().find(|u| {
+            u.chapter_id == chapter && u.included && !u.heard_complete && placement_current(s, u)
+        }) {
+            s.playback.logical_utterance_id = Some(u.logical_utterance_id.clone());
+            s.playback.sample_frame = 0;
+            s.pending_chapter_id = None;
+            return;
+        }
+    }
+    s.pending_chapter_id = None;
+    s.playback.sample_frame = 0;
+}
+fn advance_playback(s: &mut BookState, position: usize) {
+    let chapter = s.utterances[position].chapter_id.clone();
+    s.playback.logical_utterance_id = s
+        .utterances
+        .iter()
+        .skip(position + 1)
+        .take_while(|u| u.chapter_id == chapter)
+        .find(|u| u.included)
+        .map(|u| u.logical_utterance_id.clone());
+    s.playback.sample_frame = 0;
+    s.playback.active_take = None;
+    s.pending_chapter_id = None;
+    if s.playback.logical_utterance_id.is_none() {
+        s.completed_through_chapter_id = Some(chapter);
+        resume_progressive_playback(s);
+    }
+}
 fn record_playback(s: &mut BookState, p: PlaybackRange) -> Result<Value> {
     if p.start_frame >= p.end_frame {
         return Err(Error::domain(
@@ -2276,14 +2394,7 @@ fn record_playback(s: &mut BookState, p: PlaybackRange) -> Result<Value> {
                 .iter()
                 .position(|u| u.logical_utterance_id == p.logical_utterance_id)
                 .unwrap();
-            s.playback.logical_utterance_id = s
-                .utterances
-                .iter()
-                .skip(pos + 1)
-                .find(|u| u.included)
-                .map(|u| u.logical_utterance_id.clone());
-            s.playback.sample_frame = 0;
-            s.playback.active_take = None;
+            advance_playback(s, pos);
         }
     }
     Ok(
@@ -2808,6 +2919,11 @@ fn placement_current(s: &BookState, u: &Utterance) -> bool {
 }
 fn snapshot(s: &BookState) -> Result<Value> {
     let mut value = serde_json::to_value(s)?;
+    value.as_object_mut().unwrap().remove("pending_chapter_id");
+    value
+        .as_object_mut()
+        .unwrap()
+        .remove("completed_through_chapter_id");
     value["schema_version"] = json!(2);
     value["cast_snapshot"] = cast_snapshot(s);
     value["cast_snapshot_ref"] = json!(crate::artifact::reference(&cast_snapshot(s))?);
@@ -2839,22 +2955,38 @@ fn snapshot(s: &BookState) -> Result<Value> {
             .iter()
             .position(|v| v.logical_utterance_id == u.logical_utterance_id)
     });
-    let contiguous = start
-        .map(|start| {
-            s.utterances
-                .iter()
-                .skip(start)
-                .take_while(|u| {
-                    !u.included
-                        || placement_current(s, u)
-                            && u.adopted_take
-                                .as_ref()
-                                .is_some_and(|t| t.wanted_key == u.wanted_key)
-                })
-                .filter(|u| u.included)
-                .count()
-        })
-        .unwrap_or(0);
+    let mut contiguous = 0;
+    if let Some(start) = start {
+        let chapters = reading_chapter_ids(s);
+        let mut previous_chapter = &s.utterances[start].chapter_id;
+        for u in s.utterances.iter().skip(start) {
+            if previous_chapter != &u.chapter_id {
+                let previous = chapters.iter().position(|id| id == previous_chapter);
+                let next = chapters.iter().position(|id| id == &u.chapter_id);
+                if previous.zip(next).is_some_and(|(a, b)| {
+                    b > a
+                        && chapters[a + 1..b]
+                            .iter()
+                            .any(|id| chapter_waits_for_script(s, id))
+                }) {
+                    break;
+                }
+                previous_chapter = &u.chapter_id;
+            }
+            if !u.included {
+                continue;
+            }
+            if !placement_current(s, u)
+                || !u
+                    .adopted_take
+                    .as_ref()
+                    .is_some_and(|t| t.wanted_key == u.wanted_key)
+            {
+                break;
+            }
+            contiguous += 1;
+        }
+    }
     value["contiguous_ready_utterances"] = json!(contiguous);
     Ok(value)
 }
