@@ -1,0 +1,2031 @@
+{
+  "algorithm": "SHA-256(JCS(derivation-identity projection)); chapter_slice content is the normative projection of the named reading_book",
+  "feature": "cast.chapter_slice.v1",
+  "note": "Relations compare each case with the baseline of its group. legacy-* cases use whole-book payloads and show the cross-chapter coupling that chapter slices remove.",
+  "reading_books": {
+    "base": {
+      "schema_id": "whisperbook.reading_book",
+      "schema_version": 2,
+      "raw_book": {
+        "schema_id": "whisperbook.raw_book",
+        "schema_version": 1,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "media_type": "application/json",
+        "byte_length": 100
+      },
+      "language": "fr",
+      "chapters": [
+        {
+          "chapter_id": "ch1",
+          "title": "Rouen",
+          "block_ids": [
+            "b1",
+            "b2"
+          ]
+        },
+        {
+          "chapter_id": "ch2",
+          "title": "La route",
+          "block_ids": [
+            "b3",
+            "b4"
+          ]
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": "b1",
+          "text": "Il pleuvait sur Rouen depuis l’aube.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 0,
+              "end": 38
+            }
+          ]
+        },
+        {
+          "block_id": "b2",
+          "text": "« Where is the café? » demanda Héloïse.",
+          "role": "dialogue",
+          "language_ranges": [
+            {
+              "range": {
+                "start": 0,
+                "end": 25
+              },
+              "language": "en"
+            }
+          ],
+          "source_ranges": [
+            {
+              "start": 40,
+              "end": 84
+            }
+          ]
+        },
+        {
+          "block_id": "b3",
+          "text": "Le cocher haussa les épaules.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 86,
+              "end": 116
+            }
+          ]
+        },
+        {
+          "block_id": "b4",
+          "text": "Ils partirent à midi.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 118,
+              "end": 140
+            }
+          ]
+        }
+      ],
+      "coverage": {
+        "status": "complete"
+      },
+      "source_map": [
+        {
+          "block_id": "b1",
+          "reading_range": {
+            "start": 0,
+            "end": 38
+          },
+          "raw_block_id": "b1",
+          "raw_range": {
+            "start": 0,
+            "end": 38
+          }
+        },
+        {
+          "block_id": "b2",
+          "reading_range": {
+            "start": 0,
+            "end": 44
+          },
+          "raw_block_id": "b2",
+          "raw_range": {
+            "start": 0,
+            "end": 44
+          }
+        },
+        {
+          "block_id": "b3",
+          "reading_range": {
+            "start": 0,
+            "end": 30
+          },
+          "raw_block_id": "b3",
+          "raw_range": {
+            "start": 0,
+            "end": 30
+          }
+        },
+        {
+          "block_id": "b4",
+          "reading_range": {
+            "start": 0,
+            "end": 22
+          },
+          "raw_block_id": "b4",
+          "raw_range": {
+            "start": 0,
+            "end": 22
+          }
+        }
+      ]
+    },
+    "edit-ch2-b3": {
+      "schema_id": "whisperbook.reading_book",
+      "schema_version": 2,
+      "raw_book": {
+        "schema_id": "whisperbook.raw_book",
+        "schema_version": 1,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "media_type": "application/json",
+        "byte_length": 100
+      },
+      "language": "fr",
+      "chapters": [
+        {
+          "chapter_id": "ch1",
+          "title": "Rouen",
+          "block_ids": [
+            "b1",
+            "b2"
+          ]
+        },
+        {
+          "chapter_id": "ch2",
+          "title": "La route",
+          "block_ids": [
+            "b3",
+            "b4"
+          ]
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": "b1",
+          "text": "Il pleuvait sur Rouen depuis l’aube.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 0,
+              "end": 38
+            }
+          ]
+        },
+        {
+          "block_id": "b2",
+          "text": "« Where is the café? » demanda Héloïse.",
+          "role": "dialogue",
+          "language_ranges": [
+            {
+              "range": {
+                "start": 0,
+                "end": 25
+              },
+              "language": "en"
+            }
+          ],
+          "source_ranges": [
+            {
+              "start": 40,
+              "end": 84
+            }
+          ]
+        },
+        {
+          "block_id": "b3",
+          "text": "Le cocher haussa les épaules, puis sourit.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 86,
+              "end": 129
+            }
+          ]
+        },
+        {
+          "block_id": "b4",
+          "text": "Ils partirent à midi.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 131,
+              "end": 153
+            }
+          ]
+        }
+      ],
+      "coverage": {
+        "status": "complete"
+      },
+      "source_map": [
+        {
+          "block_id": "b1",
+          "reading_range": {
+            "start": 0,
+            "end": 38
+          },
+          "raw_block_id": "b1",
+          "raw_range": {
+            "start": 0,
+            "end": 38
+          }
+        },
+        {
+          "block_id": "b2",
+          "reading_range": {
+            "start": 0,
+            "end": 44
+          },
+          "raw_block_id": "b2",
+          "raw_range": {
+            "start": 0,
+            "end": 44
+          }
+        },
+        {
+          "block_id": "b3",
+          "reading_range": {
+            "start": 0,
+            "end": 43
+          },
+          "raw_block_id": "b3",
+          "raw_range": {
+            "start": 0,
+            "end": 43
+          }
+        },
+        {
+          "block_id": "b4",
+          "reading_range": {
+            "start": 0,
+            "end": 22
+          },
+          "raw_block_id": "b4",
+          "raw_range": {
+            "start": 0,
+            "end": 22
+          }
+        }
+      ]
+    },
+    "edit-ch1-b1": {
+      "schema_id": "whisperbook.reading_book",
+      "schema_version": 2,
+      "raw_book": {
+        "schema_id": "whisperbook.raw_book",
+        "schema_version": 1,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "media_type": "application/json",
+        "byte_length": 100
+      },
+      "language": "fr",
+      "chapters": [
+        {
+          "chapter_id": "ch1",
+          "title": "Rouen",
+          "block_ids": [
+            "b1",
+            "b2"
+          ]
+        },
+        {
+          "chapter_id": "ch2",
+          "title": "La route",
+          "block_ids": [
+            "b3",
+            "b4"
+          ]
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": "b1",
+          "text": "Il pleuvait sur Rouen depuis l’aube, sans répit.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 0,
+              "end": 51
+            }
+          ]
+        },
+        {
+          "block_id": "b2",
+          "text": "« Where is the café? » demanda Héloïse.",
+          "role": "dialogue",
+          "language_ranges": [
+            {
+              "range": {
+                "start": 0,
+                "end": 25
+              },
+              "language": "en"
+            }
+          ],
+          "source_ranges": [
+            {
+              "start": 53,
+              "end": 97
+            }
+          ]
+        },
+        {
+          "block_id": "b3",
+          "text": "Le cocher haussa les épaules.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 99,
+              "end": 129
+            }
+          ]
+        },
+        {
+          "block_id": "b4",
+          "text": "Ils partirent à midi.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 131,
+              "end": 153
+            }
+          ]
+        }
+      ],
+      "coverage": {
+        "status": "complete"
+      },
+      "source_map": [
+        {
+          "block_id": "b1",
+          "reading_range": {
+            "start": 0,
+            "end": 51
+          },
+          "raw_block_id": "b1",
+          "raw_range": {
+            "start": 0,
+            "end": 51
+          }
+        },
+        {
+          "block_id": "b2",
+          "reading_range": {
+            "start": 0,
+            "end": 44
+          },
+          "raw_block_id": "b2",
+          "raw_range": {
+            "start": 0,
+            "end": 44
+          }
+        },
+        {
+          "block_id": "b3",
+          "reading_range": {
+            "start": 0,
+            "end": 30
+          },
+          "raw_block_id": "b3",
+          "raw_range": {
+            "start": 0,
+            "end": 30
+          }
+        },
+        {
+          "block_id": "b4",
+          "reading_range": {
+            "start": 0,
+            "end": 22
+          },
+          "raw_block_id": "b4",
+          "raw_range": {
+            "start": 0,
+            "end": 22
+          }
+        }
+      ]
+    },
+    "append-ch3": {
+      "schema_id": "whisperbook.reading_book",
+      "schema_version": 2,
+      "raw_book": {
+        "schema_id": "whisperbook.raw_book",
+        "schema_version": 1,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "media_type": "application/json",
+        "byte_length": 100
+      },
+      "language": "fr",
+      "chapters": [
+        {
+          "chapter_id": "ch1",
+          "title": "Rouen",
+          "block_ids": [
+            "b1",
+            "b2"
+          ]
+        },
+        {
+          "chapter_id": "ch2",
+          "title": "La route",
+          "block_ids": [
+            "b3",
+            "b4"
+          ]
+        },
+        {
+          "chapter_id": "ch3",
+          "title": "Épilogue",
+          "block_ids": [
+            "b5"
+          ]
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": "b1",
+          "text": "Il pleuvait sur Rouen depuis l’aube.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 0,
+              "end": 38
+            }
+          ]
+        },
+        {
+          "block_id": "b2",
+          "text": "« Where is the café? » demanda Héloïse.",
+          "role": "dialogue",
+          "language_ranges": [
+            {
+              "range": {
+                "start": 0,
+                "end": 25
+              },
+              "language": "en"
+            }
+          ],
+          "source_ranges": [
+            {
+              "start": 40,
+              "end": 84
+            }
+          ]
+        },
+        {
+          "block_id": "b3",
+          "text": "Le cocher haussa les épaules.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 86,
+              "end": 116
+            }
+          ]
+        },
+        {
+          "block_id": "b4",
+          "text": "Ils partirent à midi.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 118,
+              "end": 140
+            }
+          ]
+        },
+        {
+          "block_id": "b5",
+          "text": "Épilogue.",
+          "role": "heading",
+          "source_ranges": [
+            {
+              "start": 142,
+              "end": 152
+            }
+          ]
+        }
+      ],
+      "coverage": {
+        "status": "complete"
+      },
+      "source_map": [
+        {
+          "block_id": "b1",
+          "reading_range": {
+            "start": 0,
+            "end": 38
+          },
+          "raw_block_id": "b1",
+          "raw_range": {
+            "start": 0,
+            "end": 38
+          }
+        },
+        {
+          "block_id": "b2",
+          "reading_range": {
+            "start": 0,
+            "end": 44
+          },
+          "raw_block_id": "b2",
+          "raw_range": {
+            "start": 0,
+            "end": 44
+          }
+        },
+        {
+          "block_id": "b3",
+          "reading_range": {
+            "start": 0,
+            "end": 30
+          },
+          "raw_block_id": "b3",
+          "raw_range": {
+            "start": 0,
+            "end": 30
+          }
+        },
+        {
+          "block_id": "b4",
+          "reading_range": {
+            "start": 0,
+            "end": 22
+          },
+          "raw_block_id": "b4",
+          "raw_range": {
+            "start": 0,
+            "end": 22
+          }
+        },
+        {
+          "block_id": "b5",
+          "reading_range": {
+            "start": 0,
+            "end": 10
+          },
+          "raw_block_id": "b5",
+          "raw_range": {
+            "start": 0,
+            "end": 10
+          }
+        }
+      ]
+    },
+    "untag-ch1-b2": {
+      "schema_id": "whisperbook.reading_book",
+      "schema_version": 2,
+      "raw_book": {
+        "schema_id": "whisperbook.raw_book",
+        "schema_version": 1,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "media_type": "application/json",
+        "byte_length": 100
+      },
+      "language": "fr",
+      "chapters": [
+        {
+          "chapter_id": "ch1",
+          "title": "Rouen",
+          "block_ids": [
+            "b1",
+            "b2"
+          ]
+        },
+        {
+          "chapter_id": "ch2",
+          "title": "La route",
+          "block_ids": [
+            "b3",
+            "b4"
+          ]
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": "b1",
+          "text": "Il pleuvait sur Rouen depuis l’aube.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 0,
+              "end": 38
+            }
+          ]
+        },
+        {
+          "block_id": "b2",
+          "text": "« Where is the café? » demanda Héloïse.",
+          "role": "dialogue",
+          "source_ranges": [
+            {
+              "start": 40,
+              "end": 84
+            }
+          ]
+        },
+        {
+          "block_id": "b3",
+          "text": "Le cocher haussa les épaules.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 86,
+              "end": 116
+            }
+          ]
+        },
+        {
+          "block_id": "b4",
+          "text": "Ils partirent à midi.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 118,
+              "end": 140
+            }
+          ]
+        }
+      ],
+      "coverage": {
+        "status": "complete"
+      },
+      "source_map": [
+        {
+          "block_id": "b1",
+          "reading_range": {
+            "start": 0,
+            "end": 38
+          },
+          "raw_block_id": "b1",
+          "raw_range": {
+            "start": 0,
+            "end": 38
+          }
+        },
+        {
+          "block_id": "b2",
+          "reading_range": {
+            "start": 0,
+            "end": 44
+          },
+          "raw_block_id": "b2",
+          "raw_range": {
+            "start": 0,
+            "end": 44
+          }
+        },
+        {
+          "block_id": "b3",
+          "reading_range": {
+            "start": 0,
+            "end": 30
+          },
+          "raw_block_id": "b3",
+          "raw_range": {
+            "start": 0,
+            "end": 30
+          }
+        },
+        {
+          "block_id": "b4",
+          "reading_range": {
+            "start": 0,
+            "end": 22
+          },
+          "raw_block_id": "b4",
+          "raw_range": {
+            "start": 0,
+            "end": 22
+          }
+        }
+      ]
+    },
+    "edit-ch1-b2": {
+      "schema_id": "whisperbook.reading_book",
+      "schema_version": 2,
+      "raw_book": {
+        "schema_id": "whisperbook.raw_book",
+        "schema_version": 1,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "media_type": "application/json",
+        "byte_length": 100
+      },
+      "language": "fr",
+      "chapters": [
+        {
+          "chapter_id": "ch1",
+          "title": "Rouen",
+          "block_ids": [
+            "b1",
+            "b2"
+          ]
+        },
+        {
+          "chapter_id": "ch2",
+          "title": "La route",
+          "block_ids": [
+            "b3",
+            "b4"
+          ]
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": "b1",
+          "text": "Il pleuvait sur Rouen depuis l’aube.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 0,
+              "end": 38
+            }
+          ]
+        },
+        {
+          "block_id": "b2",
+          "text": "« Where is the cafe? » demanda Héloïse.",
+          "role": "dialogue",
+          "source_ranges": [
+            {
+              "start": 40,
+              "end": 83
+            }
+          ],
+          "language_ranges": [
+            {
+              "range": {
+                "start": 0,
+                "end": 24
+              },
+              "language": "en"
+            }
+          ]
+        },
+        {
+          "block_id": "b3",
+          "text": "Le cocher haussa les épaules.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 85,
+              "end": 115
+            }
+          ]
+        },
+        {
+          "block_id": "b4",
+          "text": "Ils partirent à midi.",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "start": 117,
+              "end": 139
+            }
+          ]
+        }
+      ],
+      "coverage": {
+        "status": "complete"
+      },
+      "source_map": [
+        {
+          "block_id": "b1",
+          "reading_range": {
+            "start": 0,
+            "end": 38
+          },
+          "raw_block_id": "b1",
+          "raw_range": {
+            "start": 0,
+            "end": 38
+          }
+        },
+        {
+          "block_id": "b2",
+          "reading_range": {
+            "start": 0,
+            "end": 43
+          },
+          "raw_block_id": "b2",
+          "raw_range": {
+            "start": 0,
+            "end": 43
+          }
+        },
+        {
+          "block_id": "b3",
+          "reading_range": {
+            "start": 0,
+            "end": 30
+          },
+          "raw_block_id": "b3",
+          "raw_range": {
+            "start": 0,
+            "end": 30
+          }
+        },
+        {
+          "block_id": "b4",
+          "reading_range": {
+            "start": 0,
+            "end": 22
+          },
+          "raw_block_id": "b4",
+          "raw_range": {
+            "start": 0,
+            "end": 22
+          }
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "segment-ch1-baseline",
+      "group": "segment-ch1",
+      "reading_book": "base",
+      "operation_id": "cast.segment",
+      "chapter_id": "ch1",
+      "slices": [
+        {
+          "use": "chapter_slice",
+          "chapter_id": "ch1",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch1",
+            "title": "Rouen",
+            "language": "fr",
+            "extent": "chapter",
+            "blocks": [
+              {
+                "block_id": "b1",
+                "text": "Il pleuvait sur Rouen depuis l’aube.",
+                "role": "narration"
+              },
+              {
+                "block_id": "b2",
+                "text": "« Where is the café? » demanda Héloïse.",
+                "role": "dialogue",
+                "language_ranges": [
+                  {
+                    "range": {
+                      "start": 0,
+                      "end": 25
+                    },
+                    "language": "en"
+                  }
+                ]
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "e89feb56abe590bde31dd46ead6678a5f5b3baca7a35c755a5ea29db69781609",
+            "media_type": "application/json",
+            "byte_length": 383
+          }
+        }
+      ],
+      "projection": {
+        "operation_id": "cast.segment",
+        "operation_version": 1,
+        "payload": {
+          "chapter_slice": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "e89feb56abe590bde31dd46ead6678a5f5b3baca7a35c755a5ea29db69781609",
+            "media_type": "application/json",
+            "byte_length": 383
+          },
+          "chapter_id": "ch1"
+        },
+        "execution_profile": {
+          "profile_id": "cast-heuristic-v1",
+          "adapter_id": "whisperbook-cast",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "required_features": [
+          "cast.chapter_slice.v1"
+        ]
+      },
+      "derivation_key": "20a4a63957e89aa8e3fa60f0e3514b4c955771680dcfc8ae797c46491c3dcd5d",
+      "expected_relation": "baseline"
+    },
+    {
+      "id": "segment-ch1-edit-other-chapter",
+      "group": "segment-ch1",
+      "reading_book": "edit-ch2-b3",
+      "operation_id": "cast.segment",
+      "chapter_id": "ch1",
+      "slices": [
+        {
+          "use": "chapter_slice",
+          "chapter_id": "ch1",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch1",
+            "title": "Rouen",
+            "language": "fr",
+            "extent": "chapter",
+            "blocks": [
+              {
+                "block_id": "b1",
+                "text": "Il pleuvait sur Rouen depuis l’aube.",
+                "role": "narration"
+              },
+              {
+                "block_id": "b2",
+                "text": "« Where is the café? » demanda Héloïse.",
+                "role": "dialogue",
+                "language_ranges": [
+                  {
+                    "range": {
+                      "start": 0,
+                      "end": 25
+                    },
+                    "language": "en"
+                  }
+                ]
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "e89feb56abe590bde31dd46ead6678a5f5b3baca7a35c755a5ea29db69781609",
+            "media_type": "application/json",
+            "byte_length": 383
+          }
+        }
+      ],
+      "projection": {
+        "operation_id": "cast.segment",
+        "operation_version": 1,
+        "payload": {
+          "chapter_slice": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "e89feb56abe590bde31dd46ead6678a5f5b3baca7a35c755a5ea29db69781609",
+            "media_type": "application/json",
+            "byte_length": 383
+          },
+          "chapter_id": "ch1"
+        },
+        "execution_profile": {
+          "profile_id": "cast-heuristic-v1",
+          "adapter_id": "whisperbook-cast",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "required_features": [
+          "cast.chapter_slice.v1"
+        ]
+      },
+      "derivation_key": "20a4a63957e89aa8e3fa60f0e3514b4c955771680dcfc8ae797c46491c3dcd5d",
+      "expected_relation": "same"
+    },
+    {
+      "id": "segment-ch1-append-other-chapter",
+      "group": "segment-ch1",
+      "reading_book": "append-ch3",
+      "operation_id": "cast.segment",
+      "chapter_id": "ch1",
+      "slices": [
+        {
+          "use": "chapter_slice",
+          "chapter_id": "ch1",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch1",
+            "title": "Rouen",
+            "language": "fr",
+            "extent": "chapter",
+            "blocks": [
+              {
+                "block_id": "b1",
+                "text": "Il pleuvait sur Rouen depuis l’aube.",
+                "role": "narration"
+              },
+              {
+                "block_id": "b2",
+                "text": "« Where is the café? » demanda Héloïse.",
+                "role": "dialogue",
+                "language_ranges": [
+                  {
+                    "range": {
+                      "start": 0,
+                      "end": 25
+                    },
+                    "language": "en"
+                  }
+                ]
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "e89feb56abe590bde31dd46ead6678a5f5b3baca7a35c755a5ea29db69781609",
+            "media_type": "application/json",
+            "byte_length": 383
+          }
+        }
+      ],
+      "projection": {
+        "operation_id": "cast.segment",
+        "operation_version": 1,
+        "payload": {
+          "chapter_slice": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "e89feb56abe590bde31dd46ead6678a5f5b3baca7a35c755a5ea29db69781609",
+            "media_type": "application/json",
+            "byte_length": 383
+          },
+          "chapter_id": "ch1"
+        },
+        "execution_profile": {
+          "profile_id": "cast-heuristic-v1",
+          "adapter_id": "whisperbook-cast",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "required_features": [
+          "cast.chapter_slice.v1"
+        ]
+      },
+      "derivation_key": "20a4a63957e89aa8e3fa60f0e3514b4c955771680dcfc8ae797c46491c3dcd5d",
+      "expected_relation": "same"
+    },
+    {
+      "id": "segment-ch1-edit-same-chapter",
+      "group": "segment-ch1",
+      "reading_book": "edit-ch1-b1",
+      "operation_id": "cast.segment",
+      "chapter_id": "ch1",
+      "slices": [
+        {
+          "use": "chapter_slice",
+          "chapter_id": "ch1",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch1",
+            "title": "Rouen",
+            "language": "fr",
+            "extent": "chapter",
+            "blocks": [
+              {
+                "block_id": "b1",
+                "text": "Il pleuvait sur Rouen depuis l’aube, sans répit.",
+                "role": "narration"
+              },
+              {
+                "block_id": "b2",
+                "text": "« Where is the café? » demanda Héloïse.",
+                "role": "dialogue",
+                "language_ranges": [
+                  {
+                    "range": {
+                      "start": 0,
+                      "end": 25
+                    },
+                    "language": "en"
+                  }
+                ]
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "a403824ae02a7e7fe10306b89a965b7fa8dc98ae30d787872909043f4b4396f8",
+            "media_type": "application/json",
+            "byte_length": 396
+          }
+        }
+      ],
+      "projection": {
+        "operation_id": "cast.segment",
+        "operation_version": 1,
+        "payload": {
+          "chapter_slice": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "a403824ae02a7e7fe10306b89a965b7fa8dc98ae30d787872909043f4b4396f8",
+            "media_type": "application/json",
+            "byte_length": 396
+          },
+          "chapter_id": "ch1"
+        },
+        "execution_profile": {
+          "profile_id": "cast-heuristic-v1",
+          "adapter_id": "whisperbook-cast",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "required_features": [
+          "cast.chapter_slice.v1"
+        ]
+      },
+      "derivation_key": "c2d1b515c75e5be8d29f86432eb75e96cc2a517b15b27c022175503824e6c561",
+      "expected_relation": "different"
+    },
+    {
+      "id": "segment-ch1-language-same-chapter",
+      "group": "segment-ch1",
+      "reading_book": "untag-ch1-b2",
+      "operation_id": "cast.segment",
+      "chapter_id": "ch1",
+      "slices": [
+        {
+          "use": "chapter_slice",
+          "chapter_id": "ch1",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch1",
+            "title": "Rouen",
+            "language": "fr",
+            "extent": "chapter",
+            "blocks": [
+              {
+                "block_id": "b1",
+                "text": "Il pleuvait sur Rouen depuis l’aube.",
+                "role": "narration"
+              },
+              {
+                "block_id": "b2",
+                "text": "« Where is the café? » demanda Héloïse.",
+                "role": "dialogue"
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "ad64b55fee2479de6a2f1ed78195492be41ad6418ea69446b66cff5969b55bea",
+            "media_type": "application/json",
+            "byte_length": 316
+          }
+        }
+      ],
+      "projection": {
+        "operation_id": "cast.segment",
+        "operation_version": 1,
+        "payload": {
+          "chapter_slice": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "ad64b55fee2479de6a2f1ed78195492be41ad6418ea69446b66cff5969b55bea",
+            "media_type": "application/json",
+            "byte_length": 316
+          },
+          "chapter_id": "ch1"
+        },
+        "execution_profile": {
+          "profile_id": "cast-heuristic-v1",
+          "adapter_id": "whisperbook-cast",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "required_features": [
+          "cast.chapter_slice.v1"
+        ]
+      },
+      "derivation_key": "afe2e9fab8d51b35ce4909afb910020d63e25a00d3e40a182665345226c7ec57",
+      "expected_relation": "different"
+    },
+    {
+      "id": "mentions-ch1-baseline",
+      "group": "mentions-ch1",
+      "reading_book": "base",
+      "operation_id": "cast.mentions",
+      "chapter_id": "ch1",
+      "slices": [
+        {
+          "use": "chapter_slice",
+          "chapter_id": "ch1",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch1",
+            "title": "Rouen",
+            "language": "fr",
+            "extent": "chapter",
+            "blocks": [
+              {
+                "block_id": "b1",
+                "text": "Il pleuvait sur Rouen depuis l’aube.",
+                "role": "narration"
+              },
+              {
+                "block_id": "b2",
+                "text": "« Where is the café? » demanda Héloïse.",
+                "role": "dialogue",
+                "language_ranges": [
+                  {
+                    "range": {
+                      "start": 0,
+                      "end": 25
+                    },
+                    "language": "en"
+                  }
+                ]
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "e89feb56abe590bde31dd46ead6678a5f5b3baca7a35c755a5ea29db69781609",
+            "media_type": "application/json",
+            "byte_length": 383
+          }
+        }
+      ],
+      "projection": {
+        "operation_id": "cast.mentions",
+        "operation_version": 1,
+        "payload": {
+          "chapter_slice": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "e89feb56abe590bde31dd46ead6678a5f5b3baca7a35c755a5ea29db69781609",
+            "media_type": "application/json",
+            "byte_length": 383
+          },
+          "segmentation": {
+            "schema_id": "whisperbook.segmentation",
+            "schema_version": 2,
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "media_type": "application/json",
+            "byte_length": 100
+          }
+        },
+        "execution_profile": {
+          "profile_id": "cast-heuristic-v1",
+          "adapter_id": "whisperbook-cast",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "required_features": [
+          "cast.chapter_slice.v1"
+        ]
+      },
+      "derivation_key": "7215623026abc2bb6c6e67ab51ecc4bbeb056f54a18150afc2d660bc8888da77",
+      "expected_relation": "baseline"
+    },
+    {
+      "id": "mentions-ch1-edit-other-chapter",
+      "group": "mentions-ch1",
+      "reading_book": "edit-ch2-b3",
+      "operation_id": "cast.mentions",
+      "chapter_id": "ch1",
+      "slices": [
+        {
+          "use": "chapter_slice",
+          "chapter_id": "ch1",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch1",
+            "title": "Rouen",
+            "language": "fr",
+            "extent": "chapter",
+            "blocks": [
+              {
+                "block_id": "b1",
+                "text": "Il pleuvait sur Rouen depuis l’aube.",
+                "role": "narration"
+              },
+              {
+                "block_id": "b2",
+                "text": "« Where is the café? » demanda Héloïse.",
+                "role": "dialogue",
+                "language_ranges": [
+                  {
+                    "range": {
+                      "start": 0,
+                      "end": 25
+                    },
+                    "language": "en"
+                  }
+                ]
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "e89feb56abe590bde31dd46ead6678a5f5b3baca7a35c755a5ea29db69781609",
+            "media_type": "application/json",
+            "byte_length": 383
+          }
+        }
+      ],
+      "projection": {
+        "operation_id": "cast.mentions",
+        "operation_version": 1,
+        "payload": {
+          "chapter_slice": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "e89feb56abe590bde31dd46ead6678a5f5b3baca7a35c755a5ea29db69781609",
+            "media_type": "application/json",
+            "byte_length": 383
+          },
+          "segmentation": {
+            "schema_id": "whisperbook.segmentation",
+            "schema_version": 2,
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "media_type": "application/json",
+            "byte_length": 100
+          }
+        },
+        "execution_profile": {
+          "profile_id": "cast-heuristic-v1",
+          "adapter_id": "whisperbook-cast",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "required_features": [
+          "cast.chapter_slice.v1"
+        ]
+      },
+      "derivation_key": "7215623026abc2bb6c6e67ab51ecc4bbeb056f54a18150afc2d660bc8888da77",
+      "expected_relation": "same"
+    },
+    {
+      "id": "mentions-ch1-edit-same-chapter",
+      "group": "mentions-ch1",
+      "reading_book": "edit-ch1-b1",
+      "operation_id": "cast.mentions",
+      "chapter_id": "ch1",
+      "slices": [
+        {
+          "use": "chapter_slice",
+          "chapter_id": "ch1",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch1",
+            "title": "Rouen",
+            "language": "fr",
+            "extent": "chapter",
+            "blocks": [
+              {
+                "block_id": "b1",
+                "text": "Il pleuvait sur Rouen depuis l’aube, sans répit.",
+                "role": "narration"
+              },
+              {
+                "block_id": "b2",
+                "text": "« Where is the café? » demanda Héloïse.",
+                "role": "dialogue",
+                "language_ranges": [
+                  {
+                    "range": {
+                      "start": 0,
+                      "end": 25
+                    },
+                    "language": "en"
+                  }
+                ]
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "a403824ae02a7e7fe10306b89a965b7fa8dc98ae30d787872909043f4b4396f8",
+            "media_type": "application/json",
+            "byte_length": 396
+          }
+        }
+      ],
+      "projection": {
+        "operation_id": "cast.mentions",
+        "operation_version": 1,
+        "payload": {
+          "chapter_slice": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "a403824ae02a7e7fe10306b89a965b7fa8dc98ae30d787872909043f4b4396f8",
+            "media_type": "application/json",
+            "byte_length": 396
+          },
+          "segmentation": {
+            "schema_id": "whisperbook.segmentation",
+            "schema_version": 2,
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "media_type": "application/json",
+            "byte_length": 100
+          }
+        },
+        "execution_profile": {
+          "profile_id": "cast-heuristic-v1",
+          "adapter_id": "whisperbook-cast",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "required_features": [
+          "cast.chapter_slice.v1"
+        ]
+      },
+      "derivation_key": "31c43b70ec1d30475981dad0de77927f050b5f8b1d87a6080422b48a5a568a43",
+      "expected_relation": "different"
+    },
+    {
+      "id": "attribute-ch2-baseline",
+      "group": "attribute-ch2",
+      "reading_book": "base",
+      "operation_id": "cast.attribute",
+      "chapter_id": "ch2",
+      "slices": [
+        {
+          "use": "chapter_slice",
+          "chapter_id": "ch2",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch2",
+            "title": "La route",
+            "language": "fr",
+            "extent": "chapter",
+            "blocks": [
+              {
+                "block_id": "b3",
+                "text": "Le cocher haussa les épaules.",
+                "role": "narration"
+              },
+              {
+                "block_id": "b4",
+                "text": "Ils partirent à midi.",
+                "role": "narration"
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "5b67b26d9486de4e90853804e83c38030b0e23fe3edd144c5a9f2c9baf00cd08",
+            "media_type": "application/json",
+            "byte_length": 290
+          }
+        },
+        {
+          "use": "context",
+          "chapter_id": "ch1",
+          "first_block_id": "b2",
+          "last_block_id": "b2",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch1",
+            "title": "Rouen",
+            "language": "fr",
+            "extent": "excerpt",
+            "blocks": [
+              {
+                "block_id": "b2",
+                "text": "« Where is the café? » demanda Héloïse.",
+                "role": "dialogue",
+                "language_ranges": [
+                  {
+                    "range": {
+                      "start": 0,
+                      "end": 25
+                    },
+                    "language": "en"
+                  }
+                ]
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "55037f8030883dab28618e8df79fae023379410e4f456f0aae36734cf894d8b5",
+            "media_type": "application/json",
+            "byte_length": 298
+          }
+        }
+      ],
+      "projection": {
+        "operation_id": "cast.attribute",
+        "operation_version": 1,
+        "payload": {
+          "chapter_slice": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "5b67b26d9486de4e90853804e83c38030b0e23fe3edd144c5a9f2c9baf00cd08",
+            "media_type": "application/json",
+            "byte_length": 290
+          },
+          "segmentation": {
+            "schema_id": "whisperbook.segmentation",
+            "schema_version": 2,
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "media_type": "application/json",
+            "byte_length": 100
+          },
+          "cast_candidates": {
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+            "media_type": "application/json",
+            "byte_length": 100
+          },
+          "context": [
+            {
+              "schema_id": "whisperbook.chapter_slice",
+              "schema_version": 1,
+              "sha256": "55037f8030883dab28618e8df79fae023379410e4f456f0aae36734cf894d8b5",
+              "media_type": "application/json",
+              "byte_length": 298
+            }
+          ]
+        },
+        "execution_profile": {
+          "profile_id": "cast-heuristic-v1",
+          "adapter_id": "whisperbook-cast",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "required_features": [
+          "cast.chapter_slice.v1"
+        ]
+      },
+      "derivation_key": "263f820b361be46f8fbc2301247393f39b48c13347ca9dd13f9f19cec5e4c8e9",
+      "expected_relation": "baseline"
+    },
+    {
+      "id": "attribute-ch2-edit-outside-declared-context",
+      "group": "attribute-ch2",
+      "reading_book": "edit-ch1-b1",
+      "operation_id": "cast.attribute",
+      "chapter_id": "ch2",
+      "slices": [
+        {
+          "use": "chapter_slice",
+          "chapter_id": "ch2",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch2",
+            "title": "La route",
+            "language": "fr",
+            "extent": "chapter",
+            "blocks": [
+              {
+                "block_id": "b3",
+                "text": "Le cocher haussa les épaules.",
+                "role": "narration"
+              },
+              {
+                "block_id": "b4",
+                "text": "Ils partirent à midi.",
+                "role": "narration"
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "5b67b26d9486de4e90853804e83c38030b0e23fe3edd144c5a9f2c9baf00cd08",
+            "media_type": "application/json",
+            "byte_length": 290
+          }
+        },
+        {
+          "use": "context",
+          "chapter_id": "ch1",
+          "first_block_id": "b2",
+          "last_block_id": "b2",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch1",
+            "title": "Rouen",
+            "language": "fr",
+            "extent": "excerpt",
+            "blocks": [
+              {
+                "block_id": "b2",
+                "text": "« Where is the café? » demanda Héloïse.",
+                "role": "dialogue",
+                "language_ranges": [
+                  {
+                    "range": {
+                      "start": 0,
+                      "end": 25
+                    },
+                    "language": "en"
+                  }
+                ]
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "55037f8030883dab28618e8df79fae023379410e4f456f0aae36734cf894d8b5",
+            "media_type": "application/json",
+            "byte_length": 298
+          }
+        }
+      ],
+      "projection": {
+        "operation_id": "cast.attribute",
+        "operation_version": 1,
+        "payload": {
+          "chapter_slice": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "5b67b26d9486de4e90853804e83c38030b0e23fe3edd144c5a9f2c9baf00cd08",
+            "media_type": "application/json",
+            "byte_length": 290
+          },
+          "segmentation": {
+            "schema_id": "whisperbook.segmentation",
+            "schema_version": 2,
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "media_type": "application/json",
+            "byte_length": 100
+          },
+          "cast_candidates": {
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+            "media_type": "application/json",
+            "byte_length": 100
+          },
+          "context": [
+            {
+              "schema_id": "whisperbook.chapter_slice",
+              "schema_version": 1,
+              "sha256": "55037f8030883dab28618e8df79fae023379410e4f456f0aae36734cf894d8b5",
+              "media_type": "application/json",
+              "byte_length": 298
+            }
+          ]
+        },
+        "execution_profile": {
+          "profile_id": "cast-heuristic-v1",
+          "adapter_id": "whisperbook-cast",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "required_features": [
+          "cast.chapter_slice.v1"
+        ]
+      },
+      "derivation_key": "263f820b361be46f8fbc2301247393f39b48c13347ca9dd13f9f19cec5e4c8e9",
+      "expected_relation": "same"
+    },
+    {
+      "id": "attribute-ch2-edit-declared-context",
+      "group": "attribute-ch2",
+      "reading_book": "edit-ch1-b2",
+      "operation_id": "cast.attribute",
+      "chapter_id": "ch2",
+      "slices": [
+        {
+          "use": "chapter_slice",
+          "chapter_id": "ch2",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch2",
+            "title": "La route",
+            "language": "fr",
+            "extent": "chapter",
+            "blocks": [
+              {
+                "block_id": "b3",
+                "text": "Le cocher haussa les épaules.",
+                "role": "narration"
+              },
+              {
+                "block_id": "b4",
+                "text": "Ils partirent à midi.",
+                "role": "narration"
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "5b67b26d9486de4e90853804e83c38030b0e23fe3edd144c5a9f2c9baf00cd08",
+            "media_type": "application/json",
+            "byte_length": 290
+          }
+        },
+        {
+          "use": "context",
+          "chapter_id": "ch1",
+          "first_block_id": "b2",
+          "last_block_id": "b2",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch1",
+            "title": "Rouen",
+            "language": "fr",
+            "extent": "excerpt",
+            "blocks": [
+              {
+                "block_id": "b2",
+                "text": "« Where is the cafe? » demanda Héloïse.",
+                "role": "dialogue",
+                "language_ranges": [
+                  {
+                    "range": {
+                      "start": 0,
+                      "end": 24
+                    },
+                    "language": "en"
+                  }
+                ]
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "ff4b4a39ca45b8301e6361fd6a70977295582f4240fde6d8f0e60cd336c0728e",
+            "media_type": "application/json",
+            "byte_length": 297
+          }
+        }
+      ],
+      "projection": {
+        "operation_id": "cast.attribute",
+        "operation_version": 1,
+        "payload": {
+          "chapter_slice": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "5b67b26d9486de4e90853804e83c38030b0e23fe3edd144c5a9f2c9baf00cd08",
+            "media_type": "application/json",
+            "byte_length": 290
+          },
+          "segmentation": {
+            "schema_id": "whisperbook.segmentation",
+            "schema_version": 2,
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "media_type": "application/json",
+            "byte_length": 100
+          },
+          "cast_candidates": {
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+            "media_type": "application/json",
+            "byte_length": 100
+          },
+          "context": [
+            {
+              "schema_id": "whisperbook.chapter_slice",
+              "schema_version": 1,
+              "sha256": "ff4b4a39ca45b8301e6361fd6a70977295582f4240fde6d8f0e60cd336c0728e",
+              "media_type": "application/json",
+              "byte_length": 297
+            }
+          ]
+        },
+        "execution_profile": {
+          "profile_id": "cast-heuristic-v1",
+          "adapter_id": "whisperbook-cast",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "required_features": [
+          "cast.chapter_slice.v1"
+        ]
+      },
+      "derivation_key": "c63e963bdd66a6b2909084dea0f0f9526c7292ee6985c6848dcd915a0dbc86d1",
+      "expected_relation": "different"
+    },
+    {
+      "id": "attribute-ch2-edit-same-chapter",
+      "group": "attribute-ch2",
+      "reading_book": "edit-ch2-b3",
+      "operation_id": "cast.attribute",
+      "chapter_id": "ch2",
+      "slices": [
+        {
+          "use": "chapter_slice",
+          "chapter_id": "ch2",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch2",
+            "title": "La route",
+            "language": "fr",
+            "extent": "chapter",
+            "blocks": [
+              {
+                "block_id": "b3",
+                "text": "Le cocher haussa les épaules, puis sourit.",
+                "role": "narration"
+              },
+              {
+                "block_id": "b4",
+                "text": "Ils partirent à midi.",
+                "role": "narration"
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "99b565c8e38e04f3bfdf7f9f26b218d60af9e3f4a749781ac12eacad876905dd",
+            "media_type": "application/json",
+            "byte_length": 303
+          }
+        },
+        {
+          "use": "context",
+          "chapter_id": "ch1",
+          "first_block_id": "b2",
+          "last_block_id": "b2",
+          "content": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "chapter_id": "ch1",
+            "title": "Rouen",
+            "language": "fr",
+            "extent": "excerpt",
+            "blocks": [
+              {
+                "block_id": "b2",
+                "text": "« Where is the café? » demanda Héloïse.",
+                "role": "dialogue",
+                "language_ranges": [
+                  {
+                    "range": {
+                      "start": 0,
+                      "end": 25
+                    },
+                    "language": "en"
+                  }
+                ]
+              }
+            ]
+          },
+          "ref": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "55037f8030883dab28618e8df79fae023379410e4f456f0aae36734cf894d8b5",
+            "media_type": "application/json",
+            "byte_length": 298
+          }
+        }
+      ],
+      "projection": {
+        "operation_id": "cast.attribute",
+        "operation_version": 1,
+        "payload": {
+          "chapter_slice": {
+            "schema_id": "whisperbook.chapter_slice",
+            "schema_version": 1,
+            "sha256": "99b565c8e38e04f3bfdf7f9f26b218d60af9e3f4a749781ac12eacad876905dd",
+            "media_type": "application/json",
+            "byte_length": 303
+          },
+          "segmentation": {
+            "schema_id": "whisperbook.segmentation",
+            "schema_version": 2,
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "media_type": "application/json",
+            "byte_length": 100
+          },
+          "cast_candidates": {
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+            "media_type": "application/json",
+            "byte_length": 100
+          },
+          "context": [
+            {
+              "schema_id": "whisperbook.chapter_slice",
+              "schema_version": 1,
+              "sha256": "55037f8030883dab28618e8df79fae023379410e4f456f0aae36734cf894d8b5",
+              "media_type": "application/json",
+              "byte_length": 298
+            }
+          ]
+        },
+        "execution_profile": {
+          "profile_id": "cast-heuristic-v1",
+          "adapter_id": "whisperbook-cast",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "required_features": [
+          "cast.chapter_slice.v1"
+        ]
+      },
+      "derivation_key": "2502b76766785ddb2b60cf5b730811c61e1e6098f22c15f20223bb43975c96f3",
+      "expected_relation": "different"
+    },
+    {
+      "id": "legacy-whole-book-baseline",
+      "group": "legacy-segment-ch1",
+      "reading_book": "base",
+      "operation_id": "cast.segment",
+      "chapter_id": "ch1",
+      "slices": [],
+      "projection": {
+        "operation_id": "cast.segment",
+        "operation_version": 1,
+        "payload": {
+          "reading_book": {
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 2,
+            "sha256": "5132f9f201a97154e883715d3cdf69673f75993cc37440c3bde41bc8f63e9529",
+            "media_type": "application/json",
+            "byte_length": 1447
+          },
+          "chapter_id": "ch1"
+        },
+        "execution_profile": {
+          "profile_id": "cast-heuristic-v1",
+          "adapter_id": "whisperbook-cast",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "required_features": []
+      },
+      "derivation_key": "a04ce78a5c5ea71466e300930545c71f74bfced2fb981e75beedfef9b15fb47b",
+      "expected_relation": "baseline"
+    },
+    {
+      "id": "legacy-whole-book-edit-other-chapter",
+      "group": "legacy-segment-ch1",
+      "reading_book": "edit-ch2-b3",
+      "operation_id": "cast.segment",
+      "chapter_id": "ch1",
+      "slices": [],
+      "projection": {
+        "operation_id": "cast.segment",
+        "operation_version": 1,
+        "payload": {
+          "reading_book": {
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 2,
+            "sha256": "7e22709e4f8d8c61cc44b8f72751c74dc44768b24722d3fd2aff79740a5a917a",
+            "media_type": "application/json",
+            "byte_length": 1460
+          },
+          "chapter_id": "ch1"
+        },
+        "execution_profile": {
+          "profile_id": "cast-heuristic-v1",
+          "adapter_id": "whisperbook-cast",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "required_features": []
+      },
+      "derivation_key": "e68a4e580e2cdbcf9ed3cb3ce23e23f4349cad6a47f8ff3757d9a99f4b8c42c4",
+      "expected_relation": "different"
+    }
+  ]
+}

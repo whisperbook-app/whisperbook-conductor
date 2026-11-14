@@ -1,0 +1,80 @@
+{
+  "execution_id": "execution-1",
+  "attempt_id": "attempt-1",
+  "request": {
+    "operation_id": "cast.attribute",
+    "operation_version": 1,
+    "payload": {
+      "chapter_slice": {
+        "schema_id": "whisperbook.chapter_slice",
+        "schema_version": 1,
+        "sha256": "d2517c8898f12634e9584c9085f96ee69703dc20d3aaf07d7726686fd6855d65",
+        "media_type": "application/json",
+        "byte_length": 220
+      },
+      "segmentation": {
+        "schema_id": "whisperbook.segmentation",
+        "schema_version": 2,
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "media_type": "application/json",
+        "byte_length": 0
+      },
+      "cast_candidates": {
+        "schema_id": "whisperbook.cast_candidates",
+        "schema_version": 1,
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "media_type": "application/json",
+        "byte_length": 0
+      },
+      "context": [
+        {
+          "schema_id": "whisperbook.chapter_slice",
+          "schema_version": 1,
+          "sha256": "de045b5e05acec1a06da09102dd6b764456d8079ed171ea2bfe91edb475fd19d",
+          "media_type": "application/json",
+          "byte_length": 302
+        }
+      ]
+    },
+    "input_artifacts": [
+      {
+        "schema_id": "whisperbook.chapter_slice",
+        "schema_version": 1,
+        "sha256": "d2517c8898f12634e9584c9085f96ee69703dc20d3aaf07d7726686fd6855d65",
+        "media_type": "application/json",
+        "byte_length": 220
+      },
+      {
+        "schema_id": "whisperbook.segmentation",
+        "schema_version": 2,
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "media_type": "application/json",
+        "byte_length": 0
+      },
+      {
+        "schema_id": "whisperbook.cast_candidates",
+        "schema_version": 1,
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "media_type": "application/json",
+        "byte_length": 0
+      },
+      {
+        "schema_id": "whisperbook.chapter_slice",
+        "schema_version": 1,
+        "sha256": "de045b5e05acec1a06da09102dd6b764456d8079ed171ea2bfe91edb475fd19d",
+        "media_type": "application/json",
+        "byte_length": 302
+      }
+    ],
+    "required_features": [
+      "cast.chapter_slice.v1"
+    ],
+    "execution_profile": {
+      "profile_id": "default",
+      "adapter_id": "example-adapter",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "settings": {}
+    }
+  }
+}

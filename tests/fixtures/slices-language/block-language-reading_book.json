@@ -1,0 +1,163 @@
+{
+  "schema_id": "whisperbook.reading_book",
+  "schema_version": 2,
+  "raw_book": {
+    "schema_id": "whisperbook.raw_book",
+    "schema_version": 1,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "media_type": "application/json",
+    "byte_length": 0
+  },
+  "language": "fr",
+  "chapters": [
+    {
+      "chapter_id": "ch1",
+      "title": "Le quai",
+      "block_ids": [
+        "b1",
+        "b2",
+        "b3",
+        "b4"
+      ]
+    },
+    {
+      "chapter_id": "ch2",
+      "title": "La ville",
+      "block_ids": [
+        "b5"
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "block_id": "b1",
+      "text": "Le train entra en gare à l’heure.",
+      "role": "narration",
+      "source_ranges": [
+        {
+          "start": 0,
+          "end": 36
+        }
+      ]
+    },
+    {
+      "block_id": "b2",
+      "text": "« Good evening, Madam », dit l’inconnu.",
+      "role": "dialogue",
+      "language_ranges": [
+        {
+          "range": {
+            "start": 0,
+            "end": 25
+          },
+          "language": "en"
+        }
+      ],
+      "source_ranges": [
+        {
+          "start": 38,
+          "end": 81
+        }
+      ]
+    },
+    {
+      "block_id": "b3",
+      "text": "Is this the train to Calais?",
+      "role": "dialogue",
+      "language": "en",
+      "source_ranges": [
+        {
+          "start": 83,
+          "end": 111
+        }
+      ]
+    },
+    {
+      "block_id": "b4",
+      "text": "Elle ne répondit pas.",
+      "role": "narration",
+      "source_ranges": [
+        {
+          "start": 113,
+          "end": 135
+        }
+      ]
+    },
+    {
+      "block_id": "b5",
+      "text": "Calais dormait sous la pluie.",
+      "role": "narration",
+      "source_ranges": [
+        {
+          "start": 137,
+          "end": 166
+        }
+      ]
+    }
+  ],
+  "coverage": {
+    "status": "complete"
+  },
+  "source_map": [
+    {
+      "block_id": "b1",
+      "reading_range": {
+        "start": 0,
+        "end": 36
+      },
+      "raw_block_id": "b1",
+      "raw_range": {
+        "start": 0,
+        "end": 36
+      }
+    },
+    {
+      "block_id": "b2",
+      "reading_range": {
+        "start": 0,
+        "end": 43
+      },
+      "raw_block_id": "b2",
+      "raw_range": {
+        "start": 0,
+        "end": 43
+      }
+    },
+    {
+      "block_id": "b3",
+      "reading_range": {
+        "start": 0,
+        "end": 28
+      },
+      "raw_block_id": "b3",
+      "raw_range": {
+        "start": 0,
+        "end": 28
+      }
+    },
+    {
+      "block_id": "b4",
+      "reading_range": {
+        "start": 0,
+        "end": 22
+      },
+      "raw_block_id": "b4",
+      "raw_range": {
+        "start": 0,
+        "end": 22
+      }
+    },
+    {
+      "block_id": "b5",
+      "reading_range": {
+        "start": 0,
+        "end": 29
+      },
+      "raw_block_id": "b5",
+      "raw_range": {
+        "start": 0,
+        "end": 29
+      }
+    }
+  ]
+}

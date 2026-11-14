@@ -81,6 +81,31 @@ global book revisions, execution IDs and provenance hashes do not select compute
 Unrelated text edits preserve accepted valid takes. Already accepted takes with
 the same canonical key may be reused after a new equivalent preparation.
 
+## Cast analysis and language (proposed wire 1.2.0)
+
+`set_cast_processor {profile,capabilities}` pins the Cast profile and its
+`describe` output. `work` then adds `analysis:{mode,requests,ready}`: per chapter
+`cast.segment` and `cast.mentions`, one book-wide `cast.reconcile`, then per
+chapter `cast.attribute`, each with its derivation key and explicit grant
+closure. When segment, mentions and attribute advertise `cast.chapter_slice.v1`
+(and reconcile accepts mentions v2) requests name the chapter's normative
+`chapter_slice` instead of the reading_book, so an unchanged chapter of a new
+reading keeps its keys and needs no new segmentation or mentions. Attribution
+still depends on the book-wide `cast_candidates`; chapter-placed corrections are
+passed to it as `constraints`. `adopt_analysis
+{operation_id,derivation_key,output,input_artifacts}` adopts a result only for a
+currently wanted key whose version-2 slice recomputes from the accepted reading;
+anything else fails `stale_analysis`. Like `adopt_take`, it may report an older
+book revision.
+
+`conductor.plan` with `reading.block_language.v1` accepts reading_book v2 and
+emits Script v2, splitting spans at language boundaries; without it Script v1
+is unchanged. An accepted Script v2 binds each utterance's voice language to the
+utterance language. `set_voice_capabilities {capabilities}` records the pinned
+Voice adapter's `describe` output; `work.voice_language_policy` reports
+`supported`, `unsupported` (voice work is withheld, `missing_languages` lists
+why) or `unverified` (no capabilities known).
+
 ## Corrections and listening
 
 `correct {correction}` preserves its immutable original source anchor, quote,

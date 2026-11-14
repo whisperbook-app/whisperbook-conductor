@@ -36,11 +36,11 @@ fn range(value: &TextRange) -> Result<()> {
 pub(crate) fn reference(reference: &ArtifactRef, schema: &str, media: &str) -> Result<()> {
     reference.validate()?;
     if reference.schema_id != schema
-        || reference.schema_version != 1
+        || !crate::artifact::schema_versions(schema).contains(&reference.schema_version)
         || reference.media_type != media
     {
         return Err(invalid(format!(
-            "expected {schema} v1 {media}, received {} v{} {}",
+            "expected {schema} {media}, received {} v{} {}",
             reference.schema_id, reference.schema_version, reference.media_type
         )));
     }
@@ -63,12 +63,14 @@ struct Header {
     schema_id: String,
     schema_version: u32,
 }
-fn header(value: &Value, schema: &str) -> Result<()> {
+fn header(value: &Value, schema: &str) -> Result<u32> {
     let header: Header = serde_json::from_value(value.clone())?;
-    if header.schema_id != schema || header.schema_version != 1 {
-        return Err(invalid(format!("expected {schema} v1 envelope")));
+    if header.schema_id != schema
+        || !crate::artifact::schema_versions(schema).contains(&header.schema_version)
+    {
+        return Err(invalid(format!("expected known {schema} envelope")));
     }
-    Ok(())
+    Ok(header.schema_version)
 }
 #[derive(Deserialize)]
 struct Take {
@@ -199,6 +201,8 @@ struct ScriptUtterance {
     candidate_id: Option<String>,
     voice_id: String,
     pause_after_ms: u64,
+    #[serde(default)]
+    language: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -208,7 +212,7 @@ enum SpeakerKind {
     Unknown,
 }
 pub(crate) fn script(value: &Value) -> Result<()> {
-    header(value, "whisperbook.script")?;
+    let version = header(value, "whisperbook.script")?;
     let script: Script = serde_json::from_value(value.clone())?;
     for (r, schema) in [
         (&script.reading_book, "whisperbook.reading_book"),
@@ -233,6 +237,13 @@ pub(crate) fn script(value: &Value) -> Result<()> {
         }
         range(&utterance.range)?;
         safe(utterance.pause_after_ms, "pause_after_ms")?;
+        // Version 2 (reading.block_language.v1) carries exactly one language per utterance.
+        match (version, &utterance.language) {
+            (1, Some(_)) => return Err(invalid("script version 1 cannot carry language")),
+            (2, None) => return Err(invalid("script version 2 requires utterance language")),
+            (_, Some(language)) => nonempty(language, "language")?,
+            _ => {}
+        }
         match (utterance.speaker_kind, utterance.candidate_id) {
             (SpeakerKind::Candidate, Some(id)) => nonempty(&id, "candidate_id")?,
             (SpeakerKind::Candidate, None) => {

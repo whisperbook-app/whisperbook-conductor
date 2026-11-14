@@ -43,6 +43,19 @@ pub fn reference(value: &Value) -> Result<ArtifactRef> {
         byte_length: bytes.len() as u64,
     })
 }
+/// Artifact versions this implementation knows. Version 2 of these schemas exists
+/// only under the negotiated features `cast.chapter_slice.v1` and
+/// `reading.block_language.v1`; every other schema is version 1.
+pub fn schema_versions(schema_id: &str) -> &'static [u32] {
+    match schema_id {
+        "whisperbook.reading_book"
+        | "whisperbook.segmentation"
+        | "whisperbook.mentions"
+        | "whisperbook.attribution"
+        | "whisperbook.script" => &[1, 2],
+        _ => &[1],
+    }
+}
 impl ArtifactRef {
     pub fn validate(&self) -> Result<()> {
         let schema_suffix = self.schema_id.strip_prefix("whisperbook.");
@@ -53,7 +66,7 @@ impl ArtifactRef {
                     .bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         });
-        if self.schema_version != 1
+        if !schema_versions(&self.schema_id).contains(&self.schema_version)
             || self.sha256.len() != 64
             || !self
                 .sha256
@@ -175,6 +188,25 @@ impl Store {
         let mut seen = std::collections::BTreeSet::new();
         self.verify_value(value, grants, &mut seen)
     }
+    /// The transitive reference closure of `roots`, roots first, each once. This
+    /// is the explicit grant list a processor request needs for those inputs.
+    pub fn closure(&self, roots: &[ArtifactRef]) -> Result<Vec<ArtifactRef>> {
+        let mut out: Vec<ArtifactRef> = vec![];
+        let mut queue: std::collections::VecDeque<ArtifactRef> = roots.iter().cloned().collect();
+        while let Some(r) = queue.pop_front() {
+            if out.contains(&r) {
+                continue;
+            }
+            if r.media_type == "application/json" {
+                let doc = self.json(&r, std::slice::from_ref(&r))?;
+                let mut nested = vec![];
+                collect_refs(&doc, &mut nested)?;
+                queue.extend(nested);
+            }
+            out.push(r);
+        }
+        Ok(out)
+    }
     fn verify_value(
         &self,
         value: &Value,
@@ -208,6 +240,18 @@ impl Store {
         }
         Ok(())
     }
+}
+
+fn collect_refs(value: &Value, out: &mut Vec<ArtifactRef>) -> Result<()> {
+    match value {
+        Value::Object(map) if map.contains_key("sha256") && map.contains_key("schema_id") => {
+            out.push(serde_json::from_value(value.clone())?);
+        }
+        Value::Object(map) => map.values().try_for_each(|v| collect_refs(v, out))?,
+        Value::Array(list) => list.iter().try_for_each(|v| collect_refs(v, out))?,
+        _ => {}
+    }
+    Ok(())
 }
 
 #[cfg(not(target_os = "android"))]

@@ -1,8 +1,10 @@
 //! Book authority, independent of processors and execution ledgers.
 //! Public calls are versioned JSON at host boundaries; Rust types are local APIs.
+pub mod analysis;
 pub mod artifact;
 pub mod authority;
 pub mod ffi;
+pub mod language;
 pub mod planner;
 pub mod protocol;
 pub mod scheduler;

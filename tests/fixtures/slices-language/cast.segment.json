@@ -1,0 +1,37 @@
+{
+  "execution_id": "execution-1",
+  "attempt_id": "attempt-1",
+  "request": {
+    "operation_id": "cast.segment",
+    "operation_version": 1,
+    "payload": {
+      "chapter_slice": {
+        "schema_id": "whisperbook.chapter_slice",
+        "schema_version": 1,
+        "sha256": "e68bd0570b77e3136b1272ed43552aa316765e137ff0d0c42003a512ba537312",
+        "media_type": "application/json",
+        "byte_length": 541
+      },
+      "chapter_id": "ch1"
+    },
+    "input_artifacts": [
+      {
+        "schema_id": "whisperbook.chapter_slice",
+        "schema_version": 1,
+        "sha256": "e68bd0570b77e3136b1272ed43552aa316765e137ff0d0c42003a512ba537312",
+        "media_type": "application/json",
+        "byte_length": 541
+      }
+    ],
+    "required_features": [
+      "cast.chapter_slice.v1"
+    ],
+    "execution_profile": {
+      "profile_id": "default",
+      "adapter_id": "example-adapter",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "settings": {}
+    }
+  }
+}

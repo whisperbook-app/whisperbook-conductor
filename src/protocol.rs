@@ -10,10 +10,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-pub const FEATURES: [&str; 3] = [
+pub const FEATURES: [&str; 5] = [
     "conductor.chapter_selection.v1",
     "conductor.undo_correction.v1",
     "conductor.snapshot.v2",
+    crate::analysis::CHAPTER_SLICE_FEATURE,
+    crate::language::BLOCK_LANGUAGE_FEATURE,
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -80,8 +82,11 @@ impl<'a> ExecutionContext<'a> {
     }
 }
 pub fn describe() -> Value {
-    let schema = |name: &str| json!({"schema_id":format!("whisperbook.{name}"),"versions":[1]});
-    json!({"wire_version":"1.1.0","adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"diagnostic":false,"operations":[{"operation_id":"conductor.plan","operation_versions":[1],"input_schema_versions":[schema("reading_book"),schema("segmentation"),schema("attribution"),schema("voice_assignment")],"output_schema_versions":[schema("script")],"features":FEATURES,"languages":["en","fr"],"media_types":["application/json"],"profiles":[{"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"model_assets":[],"settings":{}}]}]})
+    let schema = |name: &str| {
+        let id = format!("whisperbook.{name}");
+        json!({"versions":crate::artifact::schema_versions(&id),"schema_id":id})
+    };
+    json!({"wire_version":"1.2.0","adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"diagnostic":false,"operations":[{"operation_id":"conductor.plan","operation_versions":[1],"input_schema_versions":[schema("reading_book"),schema("segmentation"),schema("attribution"),schema("voice_assignment")],"output_schema_versions":[schema("script")],"features":FEATURES,"languages":["en","fr"],"media_types":["application/json"],"profiles":[{"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"model_assets":[],"settings":{}}]}]})
 }
 pub fn execute(invocation: &Invocation, store: &Store) -> Vec<Value> {
     let context = ExecutionContext::new(store, invocation.limits.clone());
@@ -149,12 +154,13 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
         ctx.store
             .verify_closure(&req.payload, &req.input_artifacts)?;
         ctx.check(started)?;
-        let script = planner::plan(
+        let script = planner::plan_with(
             &p,
             &ctx.store.json(&p.reading_book, &req.input_artifacts)?,
             &ctx.store.json(&p.segmentation, &req.input_artifacts)?,
             &ctx.store.json(&p.attribution, &req.input_artifacts)?,
             &ctx.store.json(&p.voice_assignment, &req.input_artifacts)?,
+            planner::PlanFeatures::from_required(&req.required_features),
         )?;
         let bytes = canonical(&script)?;
         if ctx

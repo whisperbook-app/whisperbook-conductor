@@ -168,6 +168,23 @@ pub struct BookState {
     pending_chapter_id: Option<String>,
     #[serde(default)]
     completed_through_chapter_id: Option<String>,
+    /// Pinned Cast processor (profile and advertised capabilities). Additive:
+    /// absent in older databases, and then no analysis work is planned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast_processor: Option<CastProcessor>,
+    /// Adopted Cast analysis results by derivation key, kept across revisions so
+    /// an unchanged chapter of a new reading finds them again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub analyses: BTreeMap<String, crate::analysis::AdoptedAnalysis>,
+    /// Advertised capabilities of the pinned Voice adapter, if the host supplied them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_capabilities: Option<Value>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CastProcessor {
+    pub profile: Value,
+    pub capabilities: Value,
 }
 impl BookState {
     fn new(id: &str) -> Self {
@@ -204,6 +221,9 @@ impl BookState {
             chapter_selection: None,
             pending_chapter_id: None,
             completed_through_chapter_id: None,
+            cast_processor: None,
+            analyses: BTreeMap::new(),
+            voice_capabilities: None,
         }
     }
 }
@@ -267,8 +287,10 @@ impl Conductor {
         let mut candidate = state.clone();
         let outcome = if !existed && command.command_type != "open_book" {
             Err(Error::domain("book_not_found", "open_book is required"))
-        } else if command.command_type != "adopt_take"
-            && command.expected_revision != state.revision
+        } else if !matches!(
+            command.command_type.as_str(),
+            "adopt_take" | "adopt_analysis"
+        ) && command.expected_revision != state.revision
         {
             Err(Error::domain(
                 "revision_conflict",
@@ -357,7 +379,7 @@ impl Conductor {
         result
     }
     pub fn work(&self, book_id: &str) -> Result<Value> {
-        desired_work(&self.load(book_id)?)
+        work_view(&self.load(book_id)?, self.store.as_ref())
     }
     fn load(&self, book_id: &str) -> Result<BookState> {
         let raw: Option<String> = self
@@ -519,6 +541,19 @@ struct WorkRequest {
 struct Scope {
     chapter_ids: Vec<String>,
     utterance_ids: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VoiceCapabilities {
+    capabilities: Value,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AdoptAnalysis {
+    operation_id: String,
+    derivation_key: String,
+    output: ArtifactRef,
+    input_artifacts: Vec<ArtifactRef>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -717,6 +752,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 }
             }
             let mut affected = vec![];
+            let mut chapter_bindings = BTreeMap::new();
             let mut bindings = BTreeMap::new();
             for u in &state.utterances {
                 if u.logical_character_id == p.logical_character_id {
@@ -724,16 +760,26 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                         .scripts
                         .get(&u.chapter_id)
                         .ok_or_else(|| Error::domain("script_required", "missing chapter"))?;
+                    if !chapter_bindings.contains_key(&u.chapter_id) {
+                        chapter_bindings.insert(
+                            u.chapter_id.clone(),
+                            voice_binding(script, &p.voice_id, store_required(store)?)?,
+                        );
+                    }
                     bindings.insert(
-                        u.chapter_id.clone(),
-                        voice_binding(script, &p.voice_id, store_required(store)?)?,
+                        u.logical_utterance_id.clone(),
+                        crate::language::utterance_binding(
+                            chapter_bindings[&u.chapter_id].clone(),
+                            script,
+                            &u.script_utterance_id,
+                        )?,
                     );
                 }
             }
             for u in &mut state.utterances {
                 if u.logical_character_id == p.logical_character_id {
                     u.voice_id = p.voice_id.clone();
-                    u.voice_binding = bindings[&u.chapter_id].clone();
+                    u.voice_binding = bindings[&u.logical_utterance_id].clone();
                     refresh_wanted(u, &state.profile)?;
                     affected.push(u.logical_utterance_id.clone());
                 }
@@ -989,7 +1035,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 }
             }
             state.requested_scope = serde_json::to_value(p.scope)?;
-            Ok(desired_work(state)?)
+            work_view(state, store)
         }
         "reanchor" => {
             let p: Reanchor = decode(&cmd.payload)?;
@@ -1038,6 +1084,14 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             Ok(json!({"metadata_only":true}))
         }
+        "set_cast_processor" => set_cast_processor(state, decode(&cmd.payload)?),
+        "set_voice_capabilities" => {
+            let p: VoiceCapabilities = decode(&cmd.payload)?;
+            arr(&p.capabilities, "operations")?;
+            state.voice_capabilities = Some(p.capabilities);
+            Ok(json!({"voice_language_policy":voice_policy(state)?}))
+        }
+        "adopt_analysis" => adopt_analysis(state, decode(&cmd.payload)?, store_required(store)?),
         "compact_events" => {
             let p: Compact = decode(&cmd.payload)?;
             if p.through_cursor > state.event_cursor {
@@ -1382,6 +1436,7 @@ fn accept_reading(
             "reading belongs to a different original source",
         ));
     }
+    crate::language::validate_reading(&doc)?;
     let mut ids = BTreeSet::new();
     arr(&doc, "source_map")?;
     for block in arr(&doc, "blocks")? {
@@ -1447,6 +1502,7 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
         if original_text.is_empty() {
             return Err(Error::domain("invalid_script", "empty utterance"));
         }
+        crate::language::check_script_utterance(reading, &doc, item)?;
         let script_id = field_str(item, "utterance_id")?.to_owned();
         if !ids.insert(script_id.clone()) {
             return Err(Error::domain(
@@ -1474,7 +1530,11 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
             .get(&logical_character_id)
             .and_then(|c| c.voice_id.clone())
             .unwrap_or(field_str(item, "voice_id")?.to_owned());
-        let binding = voice_binding(&doc, &voice, store)?;
+        let binding = crate::language::utterance_binding(
+            voice_binding(&doc, &voice, store)?,
+            &doc,
+            &script_id,
+        )?;
         if voice.is_empty() {
             return Err(Error::domain("invalid_voice", "empty script voice"));
         }
@@ -1870,7 +1930,11 @@ fn apply_correction(
                 .scripts
                 .get(&u.chapter_id)
                 .ok_or_else(|| Error::domain("script_required", "missing chapter"))?;
-            u.voice_binding = voice_binding(script, &u.voice_id, store_required(store)?)?;
+            u.voice_binding = crate::language::utterance_binding(
+                voice_binding(script, &u.voice_id, store_required(store)?)?,
+                script,
+                &u.script_utterance_id,
+            )?;
         }
         if c.kind != "inclusion" {
             refresh_wanted(u, &s.profile)?;
@@ -1939,7 +2003,11 @@ fn rebuild_overlays(s: &mut BookState, store: &Store) -> Result<()> {
             .get(&u.logical_character_id)
             .and_then(|c| c.voice_id.clone())
             .unwrap_or(field_str(item, "voice_id")?.into());
-        u.voice_binding = voice_binding(script, &u.voice_id, store)?;
+        u.voice_binding = crate::language::utterance_binding(
+            voice_binding(script, &u.voice_id, store)?,
+            script,
+            &u.script_utterance_id,
+        )?;
         u.text = u.original_text.clone();
         u.included = true;
         u.variant_id = s.profile["settings"]["variant_id"]
@@ -2046,6 +2114,11 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
                 text.replace_range(range.start..range.end, value);
             }
             block["text"] = json!(text);
+            let replaced = list
+                .iter()
+                .map(|(range, value, _)| (range.clone(), value.len()))
+                .collect::<Vec<_>>();
+            crate::language::project_ranges(block, &replaced);
         }
     }
     if !edits.is_empty() {
@@ -2683,6 +2756,7 @@ fn validate_audio(
     Ok(())
 }
 fn desired_work(s: &BookState) -> Result<Value> {
+    let policy = voice_policy(s)?;
     let current = s.playback.logical_utterance_id.as_ref();
     let current_index = current
         .and_then(|id| {
@@ -2740,11 +2814,135 @@ fn desired_work(s: &BookState) -> Result<Value> {
         work.push(json!({"logical_utterance_id":u.logical_utterance_id,"script_utterance_id":u.script_utterance_id,"wanted_key":u.wanted_key,"semantic_key":u.semantic_key,"key_phase":if u.render_request.is_some(){"realized"}else{"semantic"},"placement_epoch":u.placement_epoch,"priority":priority,"operation_id":operation,"operation_version":1,"payload":payload,"execution_profile":profile,"dependency_scope":{"text":u.text,"logical_character_id":u.logical_character_id,"voice_id":u.voice_id,"variant_id":u.variant_id}}));
     }
     work.sort_by_key(|v| v["priority"].as_u64().unwrap());
+    // A book voice that cannot speak every language of the book is not voiced
+    // partially or in a substitute language; the caller must choose again.
+    if policy.blocks_voice_work() {
+        work.clear();
+    }
     let runnable =
         s.conditions["thermal_state"] != "critical" && s.conditions["background_allowed"] == true;
     Ok(
-        json!({"schema_version":1,"book_id":s.book_id,"revision":s.revision,"runnable":runnable,"work":work,"render_dependency_order":["voice.prepare","voice.synthesize","voice.timing"],"note":"Canonical render identity is fixed only after voice.prepare realization; wanted_key scopes book adoption."}),
+        json!({"schema_version":1,"book_id":s.book_id,"revision":s.revision,"runnable":runnable,"work":work,"render_dependency_order":["voice.prepare","voice.synthesize","voice.timing"],"note":"Canonical render identity is fixed only after voice.prepare realization; wanted_key scopes book adoption.","voice_language_policy":policy}),
     )
+}
+fn voice_policy(s: &BookState) -> Result<crate::language::VoiceLanguagePolicy> {
+    let languages = match &s.reading {
+        Some(reading) => crate::language::book_languages(reading)?,
+        None => BTreeSet::new(),
+    };
+    Ok(crate::language::voice_language_policy(
+        &languages,
+        &s.profile,
+        s.voice_capabilities.as_ref(),
+    ))
+}
+/// Runner for the pure analysis planner: current wanted Cast analysis, if a
+/// Cast processor is pinned and a reading is accepted.
+fn analysis_plan(s: &BookState) -> Result<Option<crate::analysis::AnalysisPlan>> {
+    let (Some(cast), Some(reading_ref), Some(reading)) =
+        (&s.cast_processor, &s.reading_book, &s.reading)
+    else {
+        return Ok(None);
+    };
+    let placed = s
+        .corrections
+        .iter()
+        .filter(|r| r.active && r.placement.status == "attached")
+        .filter_map(|r| {
+            r.placement
+                .block_id
+                .clone()
+                .map(|block| Ok((block, serde_json::to_value(&r.correction)?)))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let constraints = crate::analysis::chapter_constraints(reading, &placed);
+    crate::analysis::plan(&crate::analysis::AnalysisInputs {
+        mode: crate::analysis::analysis_mode(&cast.capabilities),
+        execution_profile: &cast.profile,
+        reading_ref,
+        reading,
+        chapter_constraints: &constraints,
+        adopted: &s.analyses,
+    })
+    .map(Some)
+}
+/// Voice work plus, when a Cast processor is pinned, pending analysis requests
+/// with explicit grant closures. Conductor-built inputs are stored first.
+fn work_view(s: &BookState, store: Option<&Store>) -> Result<Value> {
+    let mut view = desired_work(s)?;
+    let Some(plan) = analysis_plan(s)? else {
+        return Ok(view);
+    };
+    if let Some(store) = store {
+        for artifact in &plan.artifacts {
+            store.write_json(artifact)?;
+        }
+    }
+    let mut requests = vec![];
+    for request in plan.pending(&s.analyses) {
+        let mut request = request.clone();
+        if let Some(store) = store {
+            request.input_artifacts = store.closure(&request.input_artifacts)?;
+        }
+        requests.push(request);
+    }
+    view["analysis"] = json!({"mode":plan.mode,"requests":requests,"ready":plan.ready});
+    Ok(view)
+}
+fn set_cast_processor(s: &mut BookState, p: CastProcessor) -> Result<Value> {
+    validate_profile(&p.profile)?;
+    arr(&p.capabilities, "operations")?;
+    if p.capabilities["adapter_id"] != p.profile["adapter_id"] {
+        return Err(Error::domain(
+            "profile_mismatch",
+            "Cast profile and capabilities name different adapters",
+        ));
+    }
+    let mode = crate::analysis::analysis_mode(&p.capabilities);
+    s.cast_processor = Some(p);
+    Ok(json!({"analysis_mode":mode}))
+}
+/// The Conductor is the only party that adopts analysis results; a result for
+/// text the book no longer has is rejected as stale, never re-placed.
+fn adopt_analysis(s: &mut BookState, p: AdoptAnalysis, store: &Store) -> Result<Value> {
+    use crate::analysis::AdoptionDecision;
+    let plan = analysis_plan(s)?.ok_or_else(|| {
+        Error::domain(
+            "analysis_not_planned",
+            "pin a Cast processor and accept a reading first",
+        )
+    })?;
+    let document = store.json(&p.output, &p.input_artifacts)?;
+    store.verify_closure(&document, &p.input_artifacts)?;
+    let (reading_ref, reading) = (
+        s.reading_book.as_ref().expect("planned"),
+        s.reading.as_ref().expect("planned"),
+    );
+    match crate::analysis::adoption_decision(
+        &plan,
+        reading_ref,
+        reading,
+        &p.derivation_key,
+        &p.operation_id,
+        &p.output,
+        &document,
+    )? {
+        AdoptionDecision::Stale(reason) => Err(Error::domain("stale_analysis", reason)),
+        AdoptionDecision::Adopt(adopted) => {
+            if let Some(existing) = s.analyses.get(&p.derivation_key) {
+                if existing.output != adopted.output {
+                    return Err(Error::domain(
+                        "analysis_conflict",
+                        "another result is already adopted for this derivation key",
+                    ));
+                }
+            }
+            s.analyses.insert(p.derivation_key.clone(), adopted);
+            Ok(
+                json!({"derivation_key":p.derivation_key,"operation_id":p.operation_id,"output":p.output}),
+            )
+        }
+    }
 }
 fn work_profile(profile: &Value, variant: &str) -> Value {
     let mut p = profile.clone();

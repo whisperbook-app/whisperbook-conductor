@@ -1,0 +1,40 @@
+{
+  "schema_id": "whisperbook.chapter_slice",
+  "schema_version": 1,
+  "chapter_id": "ch1",
+  "title": "Le quai",
+  "language": "fr",
+  "extent": "chapter",
+  "blocks": [
+    {
+      "block_id": "b1",
+      "text": "Le train entra en gare à l’heure.",
+      "role": "narration"
+    },
+    {
+      "block_id": "b2",
+      "text": "« Good evening, Madam », dit l’inconnu.",
+      "role": "dialogue",
+      "language_ranges": [
+        {
+          "range": {
+            "start": 0,
+            "end": 25
+          },
+          "language": "en"
+        }
+      ]
+    },
+    {
+      "block_id": "b3",
+      "text": "Is this the train to Calais?",
+      "role": "dialogue",
+      "language": "en"
+    },
+    {
+      "block_id": "b4",
+      "text": "Elle ne répondit pas.",
+      "role": "narration"
+    }
+  ]
+}
