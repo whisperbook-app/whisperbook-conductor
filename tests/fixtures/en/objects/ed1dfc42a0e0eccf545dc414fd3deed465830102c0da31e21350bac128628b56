@@ -1,0 +1,1 @@
+{"chapter_id":"ch1","reading_book":{"byte_length":615,"media_type":"application/json","schema_id":"whisperbook.reading_book","schema_version":1,"sha256":"a3915381694a2eab674a6cf5a8d9604a58b09c1fa512e662040f7a57e75f2407"},"schema_id":"whisperbook.segmentation","schema_version":1,"spans":[{"block_id":"b1","kind":"dialogue","range":{"end":23,"start":11},"span_id":"s1"}]}

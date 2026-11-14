@@ -1,0 +1,192 @@
+//! Portable processor wire adapter; this module does not open a book database.
+use crate::{
+    artifact::{canonical, ArtifactRef, Store},
+    planner::{self, PlanPayload},
+    Error, Result,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionProfile {
+    pub profile_id: String,
+    pub adapter_id: String,
+    pub adapter_version: String,
+    pub model_assets: Vec<ArtifactRef>,
+    pub settings: serde_json::Map<String, Value>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub operation_id: String,
+    pub operation_version: u32,
+    pub payload: Value,
+    pub input_artifacts: Vec<ArtifactRef>,
+    pub required_features: Vec<String>,
+    pub execution_profile: ExecutionProfile,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Limits {
+    pub max_input_bytes: Option<u64>,
+    pub max_output_bytes: Option<u64>,
+    pub max_wall_ms: Option<u64>,
+    pub max_memory_bytes: Option<u64>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Invocation {
+    pub execution_id: String,
+    pub attempt_id: String,
+    pub request: Request,
+    #[serde(default)]
+    pub limits: Limits,
+}
+pub struct ExecutionContext<'a> {
+    pub store: &'a Store,
+    pub cancelled: Arc<AtomicBool>,
+    pub limits: Limits,
+}
+impl<'a> ExecutionContext<'a> {
+    pub fn new(store: &'a Store, limits: Limits) -> Self {
+        Self {
+            store,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            limits,
+        }
+    }
+    fn check(&self, start: std::time::Instant) -> Result<()> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(Error::domain("cancelled", "execution cancelled"));
+        }
+        if self
+            .limits
+            .max_wall_ms
+            .is_some_and(|ms| start.elapsed().as_millis() > ms as u128)
+        {
+            return Err(Error::domain("resource_exhausted", "wall time limit"));
+        }
+        Ok(())
+    }
+}
+pub fn describe() -> Value {
+    let schema = |name: &str| json!({"schema_id":format!("whisperbook.{name}"),"versions":[1]});
+    json!({"wire_version":"1.0.0","adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"diagnostic":false,"operations":[{"operation_id":"conductor.plan","operation_versions":[1],"input_schema_versions":[schema("reading_book"),schema("segmentation"),schema("attribution"),schema("voice_assignment")],"output_schema_versions":[schema("script")],"features":[],"languages":["en","fr"],"media_types":["application/json"],"profiles":[{"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"model_assets":[],"settings":{}}]}]})
+}
+pub fn execute(invocation: &Invocation, store: &Store) -> Vec<Value> {
+    let context = ExecutionContext::new(store, invocation.limits.clone());
+    execute_with_context(invocation, &context)
+}
+pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec<Value> {
+    let base = |sequence: u64, event_type: &str| json!({"execution_id":inv.execution_id,"attempt_id":inv.attempt_id,"sequence":sequence,"type":event_type});
+    let outcome = (|| {
+        let started = std::time::Instant::now();
+        ctx.check(started)?;
+        if inv.execution_id.is_empty() || inv.attempt_id.is_empty() {
+            return Err(Error::domain(
+                "invalid_input",
+                "execution and attempt IDs must not be empty",
+            ));
+        }
+        let req = &inv.request;
+        if req.operation_id != "conductor.plan"
+            || req.operation_version != 1
+            || !req.required_features.is_empty()
+        {
+            return Err(Error::domain(
+                "unsupported",
+                "operation/version/required features unsupported",
+            ));
+        }
+        let profile = &req.execution_profile;
+        if profile.adapter_id != "whisperbook-conductor"
+            || profile.adapter_version != env!("CARGO_PKG_VERSION")
+            || profile.profile_id != "default"
+            || !profile.model_assets.is_empty()
+            || !profile.settings.is_empty()
+        {
+            return Err(Error::domain(
+                "unsupported",
+                "only the advertised default pure planner profile is implemented",
+            ));
+        }
+        if ctx.limits.max_memory_bytes.is_some() {
+            return Err(Error::domain(
+                "unsupported",
+                "per-execution memory enforcement is owned by the host process adapter",
+            ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut input_bytes = 0u64;
+        for r in &req.input_artifacts {
+            if seen.insert(r) {
+                input_bytes = input_bytes
+                    .checked_add(r.byte_length)
+                    .ok_or_else(|| Error::domain("resource_exhausted", "input size overflow"))?;
+            }
+        }
+        if ctx
+            .limits
+            .max_input_bytes
+            .is_some_and(|limit| input_bytes > limit)
+        {
+            return Err(Error::domain("resource_exhausted", "input byte limit"));
+        }
+        let p: PlanPayload = serde_json::from_value(req.payload.clone())?;
+        ctx.store
+            .verify_closure(&req.payload, &req.input_artifacts)?;
+        ctx.check(started)?;
+        let script = planner::plan(
+            &p,
+            &ctx.store.json(&p.reading_book, &req.input_artifacts)?,
+            &ctx.store.json(&p.segmentation, &req.input_artifacts)?,
+            &ctx.store.json(&p.attribution, &req.input_artifacts)?,
+            &ctx.store.json(&p.voice_assignment, &req.input_artifacts)?,
+        )?;
+        let bytes = canonical(&script)?;
+        if ctx
+            .limits
+            .max_output_bytes
+            .is_some_and(|limit| bytes.len() as u64 > limit)
+        {
+            return Err(Error::domain("resource_exhausted", "output byte limit"));
+        }
+        ctx.check(started)?;
+        let output = ctx.store.write_json(&script)?;
+        Ok(output)
+    })();
+    match outcome {
+        Ok(output) => {
+            let mut artifact = base(0, "artifact");
+            artifact["artifact"] = json!(output);
+            let mut done = base(1, "completed");
+            done["result"] = json!({"input_dependencies":inv.request.input_artifacts,"output_refs":[output],"coverage":{"status":"complete"},"implementation_provenance":{"adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"execution_profile":inv.request.execution_profile,"diagnostic":false},"quality_observations":[{"code":"semantic_plan","message":"Ordered semantic script; no speech or model quality assertion.","severity":"info"}]});
+            vec![artifact, done]
+        }
+        Err(error) => {
+            let mut event = base(
+                0,
+                if error.code() == "cancelled" {
+                    "cancelled"
+                } else {
+                    "failed"
+                },
+            );
+            let code = match error.code() {
+                "unsupported" | "unsupported_feature" => "unsupported",
+                "resource_exhausted" => "resource_exhausted",
+                "cancelled" => "cancelled",
+                "artifact_integrity" | "digest_collision" => "integrity_failure",
+                "artifact_io" | "storage_error" => "unavailable",
+                _ => "invalid_input",
+            };
+            event["error"] = json!({"code":code,"message":error.to_string(),"retryable":false});
+            vec![event]
+        }
+    }
+}

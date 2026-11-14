@@ -1,0 +1,1 @@
+{"schema_id":"whisperbook.voice_library","schema_version":1,"voices":[{"engine_id":"diagnostic","language":"en","license":"MIT","model_assets":[],"preset_id":"440hz","voice_id":"diagnostic"}]}

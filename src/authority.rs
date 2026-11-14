@@ -1,0 +1,2253 @@
+//! Durable book decisions. Execution attempts, leases and worker ownership live in hosts.
+use crate::{
+    artifact::{key, ArtifactRef, Store},
+    planner::TextRange,
+    Error, Result,
+};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BookCommand {
+    pub command_id: String,
+    pub book_id: String,
+    pub expected_revision: u64,
+    #[serde(rename = "type")]
+    pub command_type: String,
+    pub payload: Value,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CommandReceipt {
+    pub schema_version: u32,
+    pub command_id: String,
+    pub book_id: String,
+    pub accepted: bool,
+    pub revision: u64,
+    pub event_cursor: u64,
+    pub result: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<Value>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BookEvent {
+    pub cursor: u64,
+    pub revision: u64,
+    #[serde(rename = "type")]
+    pub event_type: String,
+    pub payload: Value,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Observation {
+    pub schema_version: u32,
+    pub snapshot: Value,
+    pub events: Vec<BookEvent>,
+    pub cursor: u64,
+    pub reset_required: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Anchor {
+    pub source_snapshot: ArtifactRef,
+    pub range: TextRange,
+    pub quote: String,
+    pub prefix: String,
+    pub suffix: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Correction {
+    pub correction_id: String,
+    pub logical_target_id: String,
+    pub kind: String,
+    pub value: String,
+    pub anchor: Anchor,
+    pub made_at: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Placement {
+    pub status: String,
+    pub block_id: Option<String>,
+    pub range: Option<TextRange>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CorrectionRecord {
+    pub correction: Correction,
+    pub placement: Placement,
+    pub placement_history: Vec<Placement>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Character {
+    pub logical_character_id: String,
+    pub aliases: Vec<String>,
+    pub voice_id: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdoptedTake {
+    pub take: ArtifactRef,
+    pub audio: ArtifactRef,
+    pub timing: Option<ArtifactRef>,
+    pub wanted_key: String,
+    pub sample_frames: u64,
+    pub sample_rate: u64,
+    pub channels: u64,
+    pub semantic_text_sha256: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Utterance {
+    pub logical_utterance_id: String,
+    pub script_utterance_id: String,
+    pub chapter_id: String,
+    pub block_id: String,
+    pub range: TextRange,
+    pub original_text: String,
+    pub text: String,
+    pub logical_character_id: String,
+    pub voice_id: String,
+    pub voice_binding: Value,
+    pub included: bool,
+    pub variant_id: String,
+    pub wanted_key: String,
+    pub semantic_key: String,
+    pub render_request: Option<ArtifactRef>,
+    pub placement_epoch: u64,
+    pub adopted_take: Option<AdoptedTake>,
+    pub prior_takes: Vec<AdoptedTake>,
+    pub alternatives: Vec<Value>,
+    pub heard_ranges: BTreeMap<String, Vec<[u64; 2]>>,
+    pub heard_complete: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Playback {
+    pub intent: String,
+    pub logical_utterance_id: Option<String>,
+    pub sample_frame: u64,
+    pub active_take: Option<AdoptedTake>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BookState {
+    pub book_id: String,
+    pub revision: u64,
+    pub event_cursor: u64,
+    pub compacted_through: u64,
+    pub source_snapshot: Option<ArtifactRef>,
+    pub source_text: Option<ArtifactRef>,
+    pub profile: Value,
+    pub accepted_artifacts: Vec<ArtifactRef>,
+    pub reading_book: Option<ArtifactRef>,
+    pub reading: Option<Value>,
+    pub cast_proposal: Option<ArtifactRef>,
+    pub cast_revision: u64,
+    pub candidate_proposals: BTreeMap<String, ArtifactRef>,
+    pub characters: BTreeMap<String, Character>,
+    pub candidate_bindings: BTreeMap<String, String>,
+    pub corrections: Vec<CorrectionRecord>,
+    pub script: Option<Value>,
+    pub script_ref: Option<ArtifactRef>,
+    pub scripts: BTreeMap<String, Value>,
+    pub script_refs: BTreeMap<String, ArtifactRef>,
+    pub utterances: Vec<Utterance>,
+    pub playback: Playback,
+    pub conditions: Value,
+    pub requested_scope: Value,
+}
+impl BookState {
+    fn new(id: &str) -> Self {
+        Self {
+            book_id: id.into(),
+            revision: 0,
+            event_cursor: 0,
+            compacted_through: 0,
+            source_snapshot: None,
+            source_text: None,
+            profile: Value::Null,
+            accepted_artifacts: vec![],
+            reading_book: None,
+            reading: None,
+            cast_proposal: None,
+            cast_revision: 0,
+            candidate_proposals: BTreeMap::new(),
+            characters: BTreeMap::new(),
+            candidate_bindings: BTreeMap::new(),
+            corrections: vec![],
+            script: None,
+            script_ref: None,
+            scripts: BTreeMap::new(),
+            script_refs: BTreeMap::new(),
+            utterances: vec![],
+            playback: Playback {
+                intent: "paused".into(),
+                logical_utterance_id: None,
+                sample_frame: 0,
+                active_take: None,
+            },
+            conditions: json!({"network_allowed":false,"background_allowed":true,"thermal_state":"normal","power_connected":false}),
+            requested_scope: json!({"chapter_ids":[],"utterance_ids":[]}),
+        }
+    }
+}
+pub struct Conductor {
+    conn: Connection,
+    store: Option<Store>,
+}
+impl Conductor {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_internal(path, None)
+    }
+    pub fn open_with_store(path: impl AsRef<Path>, store: Store) -> Result<Self> {
+        Self::open_internal(path, Some(store))
+    }
+    fn open_internal(path: impl AsRef<Path>, store: Option<Store>) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS books(book_id TEXT PRIMARY KEY,state TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS receipts(command_id TEXT PRIMARY KEY,command_hash TEXT NOT NULL,receipt TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS book_events(book_id TEXT NOT NULL,cursor INTEGER NOT NULL,event TEXT NOT NULL,PRIMARY KEY(book_id,cursor));")?;
+        Ok(Self { conn, store })
+    }
+    pub fn command(&mut self, command: BookCommand) -> Result<CommandReceipt> {
+        if command.command_id.is_empty() || command.book_id.is_empty() {
+            return Err(Error::domain("invalid_command", "IDs must not be empty"));
+        }
+        let hash = key(&serde_json::to_value(&command)?)?;
+        let store = self.store.clone();
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if let Some((old_hash, old_receipt)) = tx
+            .query_row(
+                "SELECT command_hash,receipt FROM receipts WHERE command_id=?1",
+                [&command.command_id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?
+        {
+            if old_hash != hash {
+                return Err(Error::domain(
+                    "command_id_conflict",
+                    "command ID reused with changed payload or expected revision",
+                ));
+            }
+            return Ok(serde_json::from_str(&old_receipt)?);
+        }
+        let raw: Option<String> = tx
+            .query_row(
+                "SELECT state FROM books WHERE book_id=?1",
+                [&command.book_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let existed = raw.is_some();
+        let mut state: BookState = raw
+            .map(|s| serde_json::from_str(&s))
+            .transpose()?
+            .unwrap_or_else(|| BookState::new(&command.book_id));
+        let mut candidate = state.clone();
+        let outcome = if !existed && command.command_type != "open_book" {
+            Err(Error::domain("book_not_found", "open_book is required"))
+        } else if command.command_type != "adopt_take"
+            && command.expected_revision != state.revision
+        {
+            Err(Error::domain(
+                "revision_conflict",
+                format!("current revision {}", state.revision),
+            ))
+        } else {
+            apply(&mut candidate, &command, store.as_ref())
+        };
+        let (accepted, result, error) = match outcome {
+            Ok(mut result) => {
+                candidate.revision += 1;
+                candidate.event_cursor += 1;
+                if command.command_type == "request_work" {
+                    result["revision"] = json!(candidate.revision);
+                }
+                state = candidate;
+                let event = BookEvent {
+                    cursor: state.event_cursor,
+                    revision: state.revision,
+                    event_type: command.command_type.clone(),
+                    payload: result.clone(),
+                };
+                tx.execute(
+                    "INSERT INTO book_events(book_id,cursor,event) VALUES(?1,?2,?3)",
+                    params![
+                        state.book_id,
+                        state.event_cursor as i64,
+                        serde_json::to_string(&event)?
+                    ],
+                )?;
+                if state.compacted_through > 0 {
+                    tx.execute(
+                        "DELETE FROM book_events WHERE book_id=?1 AND cursor<=?2",
+                        params![state.book_id, state.compacted_through as i64],
+                    )?;
+                }
+                tx.execute("INSERT INTO books(book_id,state) VALUES(?1,?2) ON CONFLICT(book_id) DO UPDATE SET state=excluded.state",params![state.book_id,serde_json::to_string(&state)?])?;
+                (true, result, None)
+            }
+            Err(e) => (false, Value::Null, Some(e.json())),
+        };
+        let receipt = CommandReceipt {
+            schema_version: 1,
+            command_id: command.command_id,
+            book_id: command.book_id,
+            accepted,
+            revision: state.revision,
+            event_cursor: state.event_cursor,
+            result,
+            error,
+        };
+        tx.execute(
+            "INSERT INTO receipts(command_id,command_hash,receipt) VALUES(?1,?2,?3)",
+            params![receipt.command_id, hash, serde_json::to_string(&receipt)?],
+        )?;
+        tx.commit()?;
+        Ok(receipt)
+    }
+    pub fn observe(&self, book_id: &str, cursor: u64) -> Result<Observation> {
+        // A read transaction keeps the snapshot and events from one database version.
+        self.conn.execute_batch("BEGIN DEFERRED")?;
+        let result = (|| {
+            let state = self.load(book_id)?;
+            let reset = cursor < state.compacted_through || cursor > state.event_cursor;
+            let mut stmt = self.conn.prepare(
+                "SELECT event FROM book_events WHERE book_id=?1 AND cursor>?2 ORDER BY cursor",
+            )?;
+            let events = if reset {
+                vec![]
+            } else {
+                stmt.query_map(params![book_id, cursor.min(i64::MAX as u64) as i64], |r| {
+                    r.get::<_, String>(0)
+                })?
+                .map(|v| Ok(serde_json::from_str(&v?)?))
+                .collect::<Result<Vec<_>>>()?
+            };
+            Ok(Observation {
+                schema_version: 1,
+                snapshot: snapshot(&state)?,
+                events,
+                cursor: state.event_cursor,
+                reset_required: reset,
+            })
+        })();
+        self.conn.execute_batch("ROLLBACK")?;
+        result
+    }
+    pub fn work(&self, book_id: &str) -> Result<Value> {
+        desired_work(&self.load(book_id)?)
+    }
+    fn load(&self, book_id: &str) -> Result<BookState> {
+        let raw: Option<String> = self
+            .conn
+            .query_row("SELECT state FROM books WHERE book_id=?1", [book_id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        serde_json::from_str(&raw.ok_or_else(|| Error::domain("book_not_found", book_id))?)
+            .map_err(Into::into)
+    }
+}
+
+fn decode<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T> {
+    Ok(serde_json::from_value(value.clone())?)
+}
+fn store_required(store: Option<&Store>) -> Result<&Store> {
+    store.ok_or_else(|| {
+        Error::domain(
+            "artifact_store_required",
+            "configure host-local artifact store",
+        )
+    })
+}
+fn field_str<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
+    value[name]
+        .as_str()
+        .ok_or_else(|| Error::domain("invalid_artifact", format!("missing {name}")))
+}
+fn field_u64(value: &Value, name: &str) -> Result<u64> {
+    value[name]
+        .as_u64()
+        .ok_or_else(|| Error::domain("invalid_artifact", format!("missing {name}")))
+}
+fn arr<'a>(value: &'a Value, name: &str) -> Result<&'a Vec<Value>> {
+    value[name]
+        .as_array()
+        .ok_or_else(|| Error::domain("invalid_artifact", format!("missing {name} array")))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Open {
+    source_snapshot: ArtifactRef,
+    profile: Value,
+    #[serde(default)]
+    input_artifacts: Vec<ArtifactRef>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Accept {
+    artifacts: Vec<ArtifactRef>,
+    #[serde(default)]
+    input_artifacts: Vec<ArtifactRef>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cast {
+    proposal: ArtifactRef,
+    base_revision: u64,
+    characters: Vec<CastBinding>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastBinding {
+    candidate_id: String,
+    logical_character_id: String,
+    aliases: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Voice {
+    logical_character_id: String,
+    voice_id: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Correct {
+    correction: Correction,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Position {
+    logical_utterance_id: String,
+    sample_frame: u64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlaybackIntent {
+    intent: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlaybackRange {
+    logical_utterance_id: String,
+    take: ArtifactRef,
+    start_frame: u64,
+    end_frame: u64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Conditions {
+    network_allowed: bool,
+    background_allowed: bool,
+    thermal_state: String,
+    power_connected: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Adopt {
+    logical_utterance_id: String,
+    take: ArtifactRef,
+    derivation_key: String,
+    quality: Quality,
+    input_artifacts: Vec<ArtifactRef>,
+    #[serde(default)]
+    timing: Option<ArtifactRef>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Quality {
+    accepted: bool,
+    diagnostic: bool,
+    reason: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reanchor {
+    reading_book: ArtifactRef,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Compact {
+    through_cursor: u64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profile {
+    profile: Value,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkRequest {
+    scope: Scope,
+    required_features: Vec<String>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scope {
+    chapter_ids: Vec<String>,
+    utterance_ids: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Alternatives {
+    logical_utterance_id: String,
+    alternatives: Vec<Alternative>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Alternative {
+    take: ArtifactRef,
+    derivation_key: String,
+    quality: Quality,
+}
+
+fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Result<Value> {
+    match cmd.command_type.as_str() {
+        "open_book" => {
+            let p: Open = decode(&cmd.payload)?;
+            if state.source_snapshot.is_some() {
+                return Err(Error::domain("book_exists", "book is already open"));
+            }
+            validate_profile(&p.profile)?;
+            if p.source_snapshot.schema_id != "whisperbook.source_snapshot" {
+                return Err(Error::domain(
+                    "invalid_artifact",
+                    "expected source_snapshot",
+                ));
+            }
+            let mut grants = p.input_artifacts;
+            grants.push(p.source_snapshot.clone());
+            let s = store_required(store)?;
+            let source = s.json(&p.source_snapshot, &grants)?;
+            s.verify_closure(&source, &grants)?;
+            state.source_snapshot = Some(p.source_snapshot);
+            state.profile = p.profile;
+            Ok(json!({"opened":true,"profile_pinned":true}))
+        }
+        "accept_artifacts" => {
+            let p: Accept = decode(&cmd.payload)?;
+            if p.artifacts.is_empty() {
+                return Err(Error::domain(
+                    "invalid_command",
+                    "artifacts must not be empty",
+                ));
+            }
+            let mut grants = p.input_artifacts;
+            grants.extend(p.artifacts.clone());
+            let s = store_required(store)?;
+            let mut documents = vec![];
+            for r in &p.artifacts {
+                let doc = s.json(r, &grants)?;
+                s.verify_closure(&doc, &grants)?;
+                documents.push((r, doc));
+            }
+            // Reading precedes scripts regardless of arrival order inside one atomic command.
+            for (r, doc) in &documents {
+                if r.schema_id == "whisperbook.reading_book" {
+                    accept_reading(state, (*r).clone(), doc.clone(), s, &grants)?;
+                }
+            }
+            for (r, doc) in &documents {
+                match r.schema_id.as_str() {
+                    "whisperbook.script" => accept_script(state, (*r).clone(), doc.clone(), s)?,
+                    "whisperbook.reading_book" => {}
+                    _ => {}
+                }
+            }
+            refresh_script(state, store)?;
+            for (r, doc) in &documents {
+                if r.schema_id == "whisperbook.render_request" {
+                    bind_render(state, (*r).clone(), doc, s, &grants)?;
+                }
+            }
+            for r in p.artifacts {
+                if !state.accepted_artifacts.contains(&r) {
+                    state.accepted_artifacts.push(r);
+                }
+            }
+            Ok(
+                json!({"accepted_artifacts":state.accepted_artifacts,"utterance_count":state.utterances.len()}),
+            )
+        }
+        "accept_cast" => {
+            let p: Cast = decode(&cmd.payload)?;
+            if p.base_revision != state.revision {
+                return Err(Error::domain(
+                    "stale_proposal",
+                    "cast proposal must be explicitly reconciled against current snapshot",
+                ));
+            }
+            if p.proposal.schema_id != "whisperbook.cast_candidates" {
+                return Err(Error::domain(
+                    "invalid_artifact",
+                    "expected cast_candidates",
+                ));
+            }
+            // Proposal must have been explicitly accepted; this is not execution completion adoption.
+            if !state.accepted_artifacts.contains(&p.proposal) {
+                return Err(Error::domain(
+                    "unaccepted_proposal",
+                    "accept proposal artifact first",
+                ));
+            }
+            let doc = store_required(store)?.json(&p.proposal, &state.accepted_artifacts)?;
+            let expected_base = if state.cast_revision == 0 {
+                Value::Null
+            } else {
+                json!(crate::artifact::reference(&cast_snapshot(state))?)
+            };
+            if doc.get("base_cast") != Some(&expected_base) {
+                return Err(Error::domain("stale_proposal","proposal base_cast must match current accepted cast; explicitly reconcile stale proposals"));
+            }
+            let candidates = arr(&doc, "candidates")?
+                .iter()
+                .map(|v| field_str(v, "candidate_id"))
+                .collect::<Result<BTreeSet<_>>>()?;
+            let mut seen = BTreeSet::new();
+            for binding in p.characters {
+                if !candidates.contains(binding.candidate_id.as_str())
+                    || !seen.insert(binding.candidate_id.clone())
+                    || binding.logical_character_id.is_empty()
+                    || ["narrator", "unknown"].contains(&binding.logical_character_id.as_str())
+                {
+                    return Err(Error::domain(
+                        "invalid_cast",
+                        "invalid or duplicate candidate/accepted ID",
+                    ));
+                }
+                let character = state
+                    .characters
+                    .entry(binding.logical_character_id.clone())
+                    .or_insert(Character {
+                        logical_character_id: binding.logical_character_id.clone(),
+                        aliases: vec![],
+                        voice_id: None,
+                    });
+                for alias in binding.aliases {
+                    if !character.aliases.contains(&alias) {
+                        character.aliases.push(alias);
+                    }
+                }
+                state
+                    .candidate_proposals
+                    .insert(binding.candidate_id.clone(), p.proposal.clone());
+                state
+                    .candidate_bindings
+                    .insert(binding.candidate_id, binding.logical_character_id);
+            }
+            state.cast_proposal = Some(p.proposal);
+            state.cast_revision += 1;
+            store_required(store)?.write_json(&cast_snapshot(state))?;
+            Ok(json!({"cast_snapshot":cast_snapshot(state)}))
+        }
+        "set_voice" => {
+            let p: Voice = decode(&cmd.payload)?;
+            if p.voice_id.is_empty() {
+                return Err(Error::domain("invalid_voice", "empty voice"));
+            }
+            if !["narrator", "unknown"].contains(&p.logical_character_id.as_str())
+                && !state.characters.contains_key(&p.logical_character_id)
+            {
+                return Err(Error::domain("unknown_character", p.logical_character_id));
+            }
+            state
+                .characters
+                .entry(p.logical_character_id.clone())
+                .or_insert(Character {
+                    logical_character_id: p.logical_character_id.clone(),
+                    aliases: vec![],
+                    voice_id: None,
+                })
+                .voice_id = Some(p.voice_id.clone());
+            if !["narrator", "unknown"].contains(&p.logical_character_id.as_str()) {
+                state.cast_revision += 1;
+                if let Some(store) = store {
+                    store.write_json(&cast_snapshot(state))?;
+                }
+            }
+            let mut affected = vec![];
+            let mut bindings = BTreeMap::new();
+            for u in &state.utterances {
+                if u.logical_character_id == p.logical_character_id {
+                    let script = state
+                        .scripts
+                        .get(&u.chapter_id)
+                        .ok_or_else(|| Error::domain("script_required", "missing chapter"))?;
+                    bindings.insert(
+                        u.chapter_id.clone(),
+                        voice_binding(script, &p.voice_id, store_required(store)?)?,
+                    );
+                }
+            }
+            for u in &mut state.utterances {
+                if u.logical_character_id == p.logical_character_id {
+                    u.voice_id = p.voice_id.clone();
+                    u.voice_binding = bindings[&u.chapter_id].clone();
+                    refresh_wanted(u, &state.profile)?;
+                    affected.push(u.logical_utterance_id.clone());
+                }
+            }
+            refresh_script(state, store)?;
+            Ok(
+                json!({"affected_utterance_ids":affected,"finish_current_utterance":state.playback.active_take.is_some()}),
+            )
+        }
+        "correct" => {
+            let p: Correct = decode(&cmd.payload)?;
+            if p.correction.kind == "role" {
+                return Err(Error::domain("unsupported_correction","passage role changes require a new accepted reading/segmentation; this adapter cannot yet project partial-block roles"));
+            }
+            if p.correction.correction_id.is_empty() || p.correction.logical_target_id.is_empty() {
+                return Err(Error::domain("invalid_correction", "IDs must not be empty"));
+            }
+            if state
+                .corrections
+                .iter()
+                .any(|r| r.correction.correction_id == p.correction.correction_id)
+            {
+                return Err(Error::domain(
+                    "correction_id_conflict",
+                    "correction IDs are immutable; issue a new correction",
+                ));
+            }
+            if ![
+                "speaker",
+                "role",
+                "text",
+                "inclusion",
+                "voice",
+                "regenerate",
+            ]
+            .contains(&p.correction.kind.as_str())
+            {
+                return Err(Error::domain(
+                    "invalid_correction",
+                    "unknown correction kind",
+                ));
+            }
+            validate_anchor(state, &p.correction.anchor, store)?;
+            let placement = place(state, &p.correction.anchor)?;
+            let affected = apply_correction(state, &p.correction, &placement, store)?;
+            let correction_id = p.correction.correction_id.clone();
+            state.corrections.push(CorrectionRecord {
+                correction: p.correction,
+                placement: placement.clone(),
+                placement_history: vec![placement.clone()],
+            });
+            refresh_script(state, store)?;
+            Ok(
+                json!({"correction_id":correction_id,"placement":placement,"affected_utterance_ids":affected,"regeneration_pending":!affected.is_empty()}),
+            )
+        }
+        "set_listening_position" => {
+            let p: Position = decode(&cmd.payload)?;
+            let u = find_u(state, &p.logical_utterance_id)?;
+            let same_utterance =
+                state.playback.logical_utterance_id.as_ref() == Some(&p.logical_utterance_id);
+            let pinned = state
+                .playback
+                .active_take
+                .as_ref()
+                .filter(|_| same_utterance);
+            if let Some(t) = pinned.or(u.adopted_take.as_ref()) {
+                if p.sample_frame > t.sample_frames {
+                    return Err(Error::domain("invalid_range", "seek beyond take"));
+                }
+            } else if p.sample_frame != 0 {
+                return Err(Error::domain(
+                    "not_ready",
+                    "cannot seek within unavailable audio",
+                ));
+            }
+            state.playback.logical_utterance_id = Some(p.logical_utterance_id);
+            state.playback.sample_frame = p.sample_frame;
+            if !same_utterance {
+                state.playback.active_take = None;
+            }
+            Ok(json!({"position":state.playback,"heard_ranges_changed":false}))
+        }
+        "set_playback" => {
+            let p: PlaybackIntent = decode(&cmd.payload)?;
+            if !["playing", "paused"].contains(&p.intent.as_str()) {
+                return Err(Error::domain("invalid_command", "invalid playback intent"));
+            }
+            state.playback.intent = p.intent;
+            if state.playback.logical_utterance_id.is_none() {
+                state.playback.logical_utterance_id = state
+                    .utterances
+                    .iter()
+                    .find(|u| u.included && !u.heard_complete)
+                    .map(|u| u.logical_utterance_id.clone());
+            }
+            if state.playback.intent == "playing" && state.playback.active_take.is_none() {
+                state.playback.active_take = state
+                    .playback
+                    .logical_utterance_id
+                    .as_ref()
+                    .and_then(|id| {
+                        state
+                            .utterances
+                            .iter()
+                            .find(|u| &u.logical_utterance_id == id)
+                    })
+                    .and_then(|u| u.adopted_take.clone());
+            }
+            Ok(json!({"playback":state.playback}))
+        }
+        "record_playback" => record_playback(state, decode(&cmd.payload)?),
+        "set_conditions" => {
+            let p: Conditions = decode(&cmd.payload)?;
+            if !["normal", "warm", "hot", "critical"].contains(&p.thermal_state.as_str()) {
+                return Err(Error::domain("invalid_conditions", "unknown thermal state"));
+            }
+            state.conditions = json!({"network_allowed":p.network_allowed,"background_allowed":p.background_allowed,"thermal_state":p.thermal_state,"power_connected":p.power_connected});
+            Ok(json!({"conditions":state.conditions}))
+        }
+        "adopt_take" => adopt_take(state, decode(&cmd.payload)?, store_required(store)?),
+        "request_work" => {
+            let p: WorkRequest = decode(&cmd.payload)?;
+            if !p.required_features.is_empty() {
+                return Err(Error::domain(
+                    "unsupported_feature",
+                    "required work features are not implemented",
+                ));
+            }
+            for id in &p.scope.utterance_ids {
+                find_u(state, id)?;
+            }
+            for id in &p.scope.chapter_ids {
+                if !state.utterances.iter().any(|u| &u.chapter_id == id) {
+                    return Err(Error::domain("unknown_chapter", id));
+                }
+            }
+            state.requested_scope = serde_json::to_value(p.scope)?;
+            Ok(desired_work(state)?)
+        }
+        "reanchor" => {
+            let p: Reanchor = decode(&cmd.payload)?;
+            if state.reading_book.as_ref() != Some(&p.reading_book) {
+                return Err(Error::domain(
+                    "unaccepted_reading",
+                    "accept new reading first",
+                ));
+            }
+            let mut corrections = std::mem::take(&mut state.corrections);
+            for r in &mut corrections {
+                let placement = place(state, &r.correction.anchor)?;
+                r.placement = placement.clone();
+                r.placement_history.push(placement.clone());
+                apply_correction(state, &r.correction, &placement, store)?;
+            }
+            state.corrections = corrections;
+            refresh_script(state, store)?;
+            Ok(
+                json!({"placements":state.corrections.iter().map(|r|json!({"correction_id":r.correction.correction_id,"placement":r.placement})).collect::<Vec<_>>()}),
+            )
+        }
+        "set_profile" => {
+            let p: Profile = decode(&cmd.payload)?;
+            validate_profile(&p.profile)?;
+            state.profile = p.profile;
+            for u in &mut state.utterances {
+                refresh_wanted(u, &state.profile)?;
+            }
+            Ok(json!({"profile_pinned":true,"profile":state.profile}))
+        }
+        "set_alternatives" => {
+            let p: Alternatives = decode(&cmd.payload)?;
+            for a in &p.alternatives {
+                a.take.validate()?;
+                if a.derivation_key.len() != 64 {
+                    return Err(Error::domain(
+                        "invalid_alternative",
+                        "invalid derivation key",
+                    ));
+                }
+            }
+            find_u_mut(state, &p.logical_utterance_id)?.alternatives = p
+                .alternatives
+                .iter()
+                .map(serde_json::to_value)
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            Ok(json!({"metadata_only":true}))
+        }
+        "compact_events" => {
+            let p: Compact = decode(&cmd.payload)?;
+            if p.through_cursor > state.event_cursor {
+                return Err(Error::domain(
+                    "invalid_cursor",
+                    "cannot compact future events",
+                ));
+            }
+            state.compacted_through = state.compacted_through.max(p.through_cursor);
+            Ok(json!({"compacted_through":state.compacted_through}))
+        }
+        _ => Err(Error::domain("unsupported_command", &cmd.command_type)),
+    }
+}
+
+fn validate_profile(profile: &Value) -> Result<()> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct P {
+        profile_id: String,
+        adapter_id: String,
+        adapter_version: String,
+        model_assets: Vec<ArtifactRef>,
+        settings: serde_json::Map<String, Value>,
+    }
+    let p: P = decode(profile)?;
+    if p.profile_id.is_empty() || p.adapter_id.is_empty() || p.adapter_version.is_empty() {
+        return Err(Error::domain(
+            "invalid_profile",
+            "profile fields must be pinned",
+        ));
+    }
+    for asset in p.model_assets {
+        asset.validate()?;
+    }
+    for reserved in ["profile_hash", "effective_key"] {
+        if p.settings.contains_key(reserved) {
+            return Err(Error::domain(
+                "invalid_profile",
+                format!("{reserved} is reserved for render helper metadata"),
+            ));
+        }
+    }
+    Ok(())
+}
+fn find_u<'a>(s: &'a BookState, id: &str) -> Result<&'a Utterance> {
+    s.utterances
+        .iter()
+        .find(|u| u.logical_utterance_id == id)
+        .ok_or_else(|| Error::domain("unknown_utterance", id))
+}
+fn find_u_mut<'a>(s: &'a mut BookState, id: &str) -> Result<&'a mut Utterance> {
+    s.utterances
+        .iter_mut()
+        .find(|u| u.logical_utterance_id == id)
+        .ok_or_else(|| Error::domain("unknown_utterance", id))
+}
+fn voice_binding(script: &Value, voice_id: &str, store: &Store) -> Result<Value> {
+    let assignment_ref: ArtifactRef = decode(&script["voice_assignment"])?;
+    let assignment = crate::validation::json(
+        store,
+        &assignment_ref,
+        "whisperbook.voice_assignment",
+        std::slice::from_ref(&assignment_ref),
+    )?;
+    let library_ref: ArtifactRef = decode(&assignment["voice_library"])?;
+    let library = crate::validation::json(
+        store,
+        &library_ref,
+        "whisperbook.voice_library",
+        std::slice::from_ref(&library_ref),
+    )?;
+    let matches = arr(&library, "voices")?
+        .iter()
+        .filter(|v| v["voice_id"] == voice_id)
+        .collect::<Vec<_>>();
+    if matches.len() != 1 {
+        return Err(Error::domain(
+            "unknown_voice",
+            "voice ID must select one immutable library entry",
+        ));
+    }
+    let voice = matches[0];
+    for field in ["engine_id", "preset_id", "language"] {
+        field_str(voice, field)?;
+    }
+    arr(voice, "model_assets")?;
+    Ok(
+        json!({"engine_id":voice["engine_id"],"preset_id":voice["preset_id"],"language":voice["language"],"model_assets":voice["model_assets"]}),
+    )
+}
+fn actual_voice_binding(render: &Value) -> Value {
+    json!({"engine_id":render["engine_id"],"preset_id":render["preset_id"],"language":render["language"],"model_assets":render["model_assets"]})
+}
+fn refresh_wanted(u: &mut Utterance, profile: &Value) -> Result<()> {
+    let wanted = key(
+        &json!({"version":1,"text":u.text,"voice_binding":u.voice_binding,"profile":profile,"variant_id":u.variant_id,"included":u.included}),
+    )?;
+    if wanted != u.semantic_key {
+        if let Some(t) = u.adopted_take.take() {
+            u.prior_takes.push(t);
+        }
+        u.wanted_key = wanted.clone();
+        u.semantic_key = wanted;
+        u.render_request = None;
+    }
+    Ok(())
+}
+fn cast_snapshot(s: &BookState) -> Value {
+    json!({"schema_id":"whisperbook.cast_snapshot","schema_version":1,"revision_id":format!("{}:cast:{}",s.book_id,s.cast_revision),"characters":s.characters.values().filter(|c|!["narrator","unknown"].contains(&c.logical_character_id.as_str())).map(|c|{let mut v=json!({"logical_character_id":c.logical_character_id,"labels":c.aliases,"anchors":[]});if let Some(voice)=&c.voice_id{v["voice_id"]=json!(voice);}v}).collect::<Vec<_>>(),"bindings":s.candidate_bindings.iter().map(|(candidate,id)|json!({"candidate_id":candidate,"logical_character_id":id,"cast_candidates":s.candidate_proposals.get(candidate)})).collect::<Vec<_>>(),"redirects":[]})
+}
+
+fn accept_reading(
+    s: &mut BookState,
+    r: ArtifactRef,
+    doc: Value,
+    store: &Store,
+    grants: &[ArtifactRef],
+) -> Result<()> {
+    let raw_ref: ArtifactRef = decode(&doc["raw_book"])?;
+    let raw = store.json(&raw_ref, grants)?;
+    let source_text: ArtifactRef = decode(&raw["source_text"])?;
+    if source_text.schema_id != "whisperbook.source_bytes" || source_text.media_type != "text/plain"
+    {
+        return Err(Error::domain(
+            "invalid_artifact",
+            "raw source_text must be source_bytes text/plain",
+        ));
+    }
+    if Some(decode::<ArtifactRef>(&raw["source_snapshot"])?) != s.source_snapshot {
+        return Err(Error::domain(
+            "dependency_mismatch",
+            "reading belongs to a different original source",
+        ));
+    }
+    let mut ids = BTreeSet::new();
+    arr(&doc, "source_map")?;
+    for block in arr(&doc, "blocks")? {
+        let id = field_str(block, "block_id")?;
+        if !ids.insert(id) {
+            return Err(Error::domain("invalid_artifact", "duplicate reading block"));
+        }
+        field_str(block, "text")?;
+        for range in arr(block, "source_ranges")? {
+            let _: TextRange = decode(range)?;
+        }
+    }
+    if s.source_text.is_none() {
+        s.source_text = Some(source_text);
+    }
+    s.reading_book = Some(r);
+    s.reading = Some(doc);
+    // Reconciliation preserves original anchors and every former placement.
+    let mut records = std::mem::take(&mut s.corrections);
+    for record in &mut records {
+        let p = place(s, &record.correction.anchor)?;
+        record.placement = p.clone();
+        record.placement_history.push(p);
+    }
+    s.corrections = records;
+    Ok(())
+}
+fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -> Result<()> {
+    crate::validation::reference(&r, "whisperbook.script", "application/json")?;
+    crate::validation::script(&doc)?;
+    let previous = s.utterances.clone();
+    if Some(decode::<ArtifactRef>(&doc["reading_book"])?) != s.reading_book {
+        return Err(Error::domain(
+            "stale_script",
+            "script does not use accepted reading",
+        ));
+    }
+    let chapter = field_str(&doc, "chapter_id")?.to_owned();
+    let reading = s
+        .reading
+        .as_ref()
+        .ok_or_else(|| Error::domain("reading_required", "accept reading before script"))?;
+    let blocks: BTreeMap<&str, &Value> = arr(reading, "blocks")?
+        .iter()
+        .map(|v| Ok((field_str(v, "block_id")?, v)))
+        .collect::<Result<_>>()?;
+    let mut fresh = vec![];
+    let mut ids = BTreeSet::new();
+    let mut ranges = BTreeMap::<String, Vec<TextRange>>::new();
+    for item in arr(&doc, "utterances")? {
+        let block = field_str(item, "block_id")?.to_owned();
+        let range: TextRange = decode(&item["range"])?;
+        let original_text = field_str(item, "text")?.to_owned();
+        let source = blocks
+            .get(block.as_str())
+            .ok_or_else(|| Error::domain("invalid_script", "unknown block"))?;
+        if range.slice(field_str(source, "text")?)? != original_text {
+            return Err(Error::domain(
+                "invalid_script",
+                "script text disagrees with reading byte range",
+            ));
+        }
+        if original_text.is_empty() {
+            return Err(Error::domain("invalid_script", "empty utterance"));
+        }
+        let script_id = field_str(item, "utterance_id")?.to_owned();
+        if !ids.insert(script_id.clone()) {
+            return Err(Error::domain(
+                "invalid_script",
+                "duplicate script utterance ID",
+            ));
+        }
+        let logical_character_id = match field_str(item, "speaker_kind")? {
+            "candidate" => s
+                .candidate_bindings
+                .get(field_str(item, "candidate_id")?)
+                .cloned()
+                .ok_or_else(|| {
+                    Error::domain(
+                        "unaccepted_character",
+                        "accept candidate mapping before script",
+                    )
+                })?,
+            "narrator" => "narrator".into(),
+            "unknown" => "unknown".into(),
+            _ => return Err(Error::domain("invalid_script", "invalid speaker kind")),
+        };
+        let voice = s
+            .characters
+            .get(&logical_character_id)
+            .and_then(|c| c.voice_id.clone())
+            .unwrap_or(field_str(item, "voice_id")?.to_owned());
+        let binding = voice_binding(&doc, &voice, store)?;
+        if voice.is_empty() {
+            return Err(Error::domain("invalid_voice", "empty script voice"));
+        }
+        // Identity is an accepted source placement, never a worker completion counter.
+        let id = format!(
+            "lu-{}",
+            &key(&json!({"book":s.book_id,"block":block,"range":range}))?[..24]
+        );
+        let old = s.utterances.iter().find(|u| u.logical_utterance_id == id);
+        let mut u = if let Some(old) = old {
+            old.clone()
+        } else {
+            Utterance {
+                logical_utterance_id: id,
+                script_utterance_id: script_id.clone(),
+                chapter_id: chapter.clone(),
+                block_id: block.clone(),
+                range: range.clone(),
+                original_text: original_text.clone(),
+                text: original_text.clone(),
+                logical_character_id: logical_character_id.clone(),
+                voice_id: voice.clone(),
+                voice_binding: binding.clone(),
+                included: true,
+                variant_id: s.profile["settings"]["variant_id"]
+                    .as_str()
+                    .unwrap_or("initial")
+                    .into(),
+                wanted_key: String::new(),
+                semantic_key: String::new(),
+                render_request: None,
+                placement_epoch: 1,
+                adopted_take: None,
+                prior_takes: vec![],
+                alternatives: vec![],
+                heard_ranges: BTreeMap::new(),
+                heard_complete: false,
+            }
+        };
+        if u.script_utterance_id != script_id || u.block_id != block || u.range != range {
+            u.placement_epoch += 1;
+        }
+        u.script_utterance_id = script_id;
+        u.chapter_id = chapter.clone();
+        u.block_id = block.clone();
+        u.range = range.clone();
+        u.original_text = original_text.clone();
+        u.text = original_text;
+        u.logical_character_id = logical_character_id;
+        u.voice_id = voice;
+        u.voice_binding = binding;
+        u.included = true;
+        refresh_wanted(&mut u, &s.profile)?;
+        ranges.entry(block).or_default().push(range);
+        fresh.push(u);
+    }
+    for list in ranges.values_mut() {
+        list.sort_by_key(|r| r.start);
+        for pair in list.windows(2) {
+            if pair[0].end > pair[1].start {
+                return Err(Error::domain("invalid_script", "overlapping utterances"));
+            }
+        }
+    }
+    // The incoming script may be one chapter; preserve accepted other chapters.
+    let mut others = s
+        .utterances
+        .iter()
+        .filter(|u| u.chapter_id != chapter)
+        .cloned()
+        .collect::<Vec<_>>();
+    others.extend(fresh);
+    s.utterances = others;
+    let mut order = BTreeMap::new();
+    for (ci, c) in arr(reading, "chapters")?.iter().enumerate() {
+        for (bi, b) in arr(c, "block_ids")?.iter().enumerate() {
+            if let Some(b) = b.as_str() {
+                order.insert(
+                    (field_str(c, "chapter_id")?.to_owned(), b.to_owned()),
+                    (ci, bi),
+                );
+            }
+        }
+    }
+    s.utterances.sort_by_key(|u| {
+        (
+            order
+                .get(&(u.chapter_id.clone(), u.block_id.clone()))
+                .copied()
+                .unwrap_or((usize::MAX, usize::MAX)),
+            u.range.start,
+        )
+    });
+    s.scripts.insert(chapter.clone(), doc.clone());
+    s.script_refs.insert(chapter, r.clone());
+    s.script = Some(doc);
+    s.script_ref = Some(r);
+    let records = s.corrections.clone();
+    for record in &records {
+        apply_correction(s, &record.correction, &record.placement, Some(store))?;
+    }
+    // Reapplying base input plus durable overlays may pass through intermediate
+    // text/voice values. Preserve realized identity when its final scope is equal.
+    for u in &mut s.utterances {
+        if let Some(old) = previous.iter().find(|old| {
+            old.logical_utterance_id == u.logical_utterance_id && old.semantic_key == u.semantic_key
+        }) {
+            u.wanted_key = old.wanted_key.clone();
+            u.render_request = old.render_request.clone();
+            u.adopted_take = old.adopted_take.clone();
+            u.prior_takes = old.prior_takes.clone();
+            u.heard_complete = old.heard_complete;
+        }
+    }
+    if s.playback.logical_utterance_id.is_none() {
+        s.playback.logical_utterance_id =
+            s.utterances.first().map(|u| u.logical_utterance_id.clone());
+    }
+    Ok(())
+}
+fn validate_anchor(s: &BookState, a: &Anchor, store: Option<&Store>) -> Result<()> {
+    if Some(&a.source_snapshot) != s.source_snapshot.as_ref() {
+        return Err(Error::domain(
+            "invalid_anchor",
+            "anchor must retain original source snapshot",
+        ));
+    }
+    let store = store_required(store)?;
+    let content = s
+        .source_text
+        .as_ref()
+        .ok_or_else(|| {
+            Error::domain(
+                "reading_required",
+                "original extracted source_text is required for anchors",
+            )
+        })?
+        .clone();
+    let bytes = store.read(&content, std::slice::from_ref(&content))?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| Error::domain("invalid_anchor", "original source is not UTF-8"))?;
+    if a.range.slice(text)? != a.quote {
+        return Err(Error::domain(
+            "invalid_anchor",
+            "quote does not match immutable original range",
+        ));
+    }
+    if !text[..a.range.start].ends_with(&a.prefix) || !text[a.range.end..].starts_with(&a.suffix) {
+        return Err(Error::domain("invalid_anchor", "source context mismatch"));
+    }
+    Ok(())
+}
+fn place(s: &BookState, a: &Anchor) -> Result<Placement> {
+    let reading = s
+        .reading
+        .as_ref()
+        .ok_or_else(|| Error::domain("reading_required", "accept reading before correction"))?;
+    let mut matches = vec![];
+    for block in arr(reading, "blocks")? {
+        let text = field_str(block, "text")?;
+        let block_id = field_str(block, "block_id")?;
+        let mut direct = false;
+        let source_ranges = arr(block, "source_ranges")?;
+        if source_ranges.len() == 1 {
+            let sr: TextRange = decode(&source_ranges[0])?;
+            if sr.end >= sr.start
+                && sr.end - sr.start == text.len()
+                && a.range.start >= sr.start
+                && a.range.end <= sr.end
+            {
+                let r = TextRange {
+                    start: a.range.start - sr.start,
+                    end: a.range.end - sr.start,
+                };
+                if r.slice(text).ok() == Some(a.quote.as_str()) {
+                    matches.push((block_id.to_owned(), r));
+                    direct = true;
+                }
+            }
+        }
+        if !direct && !a.quote.is_empty() {
+            for (start, _) in text.match_indices(&a.quote) {
+                let end = start + a.quote.len();
+                if text[..start].ends_with(&a.prefix) && text[end..].starts_with(&a.suffix) {
+                    matches.push((block_id.to_owned(), TextRange { start, end }));
+                }
+            }
+        }
+    }
+    if matches.len() == 1 {
+        let (block_id, range) = matches.remove(0);
+        Ok(Placement {
+            status: "attached".into(),
+            block_id: Some(block_id),
+            range: Some(range),
+        })
+    } else {
+        Ok(Placement {
+            status: if matches.is_empty() {
+                "unplaced"
+            } else {
+                "ambiguous"
+            }
+            .into(),
+            block_id: None,
+            range: None,
+        })
+    }
+}
+fn apply_correction(
+    s: &mut BookState,
+    c: &Correction,
+    p: &Placement,
+    store: Option<&Store>,
+) -> Result<Vec<String>> {
+    if p.status != "attached" {
+        return Ok(vec![]);
+    }
+    let block = p.block_id.as_ref().unwrap();
+    let range = p.range.as_ref().unwrap();
+    let targets = s
+        .utterances
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| {
+            u.logical_utterance_id == c.logical_target_id
+                || (&u.block_id == block
+                    && u.range.start <= range.start
+                    && u.range.end >= range.end
+                    && u.block_id == c.logical_target_id)
+        })
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>();
+    let mut affected = vec![];
+    for index in targets {
+        if c.kind == "speaker"
+            && c.value != "narrator"
+            && c.value != "unknown"
+            && !s.characters.contains_key(&c.value)
+        {
+            return Err(Error::domain("unknown_character", &c.value));
+        }
+        let u = &mut s.utterances[index];
+        if &u.block_id != block || range.start < u.range.start || range.end > u.range.end {
+            continue;
+        }
+        match c.kind.as_str() {
+            "speaker" => {
+                u.logical_character_id = c.value.clone();
+                if let Some(v) = s.characters.get(&c.value).and_then(|v| v.voice_id.clone()) {
+                    u.voice_id = v;
+                }
+            }
+            "voice" => {
+                if c.value.is_empty() {
+                    return Err(Error::domain("invalid_voice", "empty voice"));
+                }
+                u.voice_id = c.value.clone();
+            }
+            "text" => {
+                // Rebuild edits in descending original offsets, so earlier text length changes do not shift later anchors.
+                let mut edits = s
+                    .corrections
+                    .iter()
+                    .filter(|r| {
+                        r.correction.kind == "text"
+                            && r.placement.status == "attached"
+                            && r.placement.block_id.as_ref() == Some(block)
+                            && (r.correction.logical_target_id == u.logical_utterance_id
+                                || r.correction.logical_target_id == u.block_id)
+                    })
+                    .filter_map(|r| {
+                        r.placement
+                            .range
+                            .as_ref()
+                            .map(|range| (range.clone(), r.correction.value.clone()))
+                    })
+                    .collect::<Vec<_>>();
+                if !s
+                    .corrections
+                    .iter()
+                    .any(|r| r.correction.correction_id == c.correction_id)
+                {
+                    edits.push((range.clone(), c.value.clone()));
+                }
+                edits.retain(|(r, _)| r.start >= u.range.start && r.end <= u.range.end);
+                edits.sort_by_key(|(r, _)| r.start);
+                for pair in edits.windows(2) {
+                    if pair[0].0.end > pair[1].0.start {
+                        return Err(Error::domain(
+                            "overlapping_corrections",
+                            "reconcile overlapping text edits explicitly",
+                        ));
+                    }
+                }
+                let mut text = u.original_text.clone();
+                for (r, value) in edits.into_iter().rev() {
+                    let local = TextRange {
+                        start: r.start - u.range.start,
+                        end: r.end - u.range.start,
+                    };
+                    local.slice(&text)?;
+                    text.replace_range(local.start..local.end, &value);
+                }
+                if u.text != text {
+                    u.heard_complete = false;
+                }
+                u.text = text;
+            }
+            "inclusion" => {
+                u.included = match c.value.as_str() {
+                    "include" | "true" => true,
+                    "skip" | "false" => false,
+                    _ => {
+                        return Err(Error::domain(
+                            "invalid_correction",
+                            "inclusion expects include/skip",
+                        ))
+                    }
+                };
+            }
+            "regenerate" => {
+                if c.value.is_empty() {
+                    return Err(Error::domain(
+                        "invalid_correction",
+                        "regeneration variant must be explicit",
+                    ));
+                }
+                u.variant_id = c.value.clone();
+                u.heard_complete = false;
+            }
+            "role" => {}
+            _ => return Err(Error::domain("invalid_correction", "invalid kind")),
+        }
+        if c.kind == "voice" || c.kind == "speaker" {
+            let script = s
+                .scripts
+                .get(&u.chapter_id)
+                .ok_or_else(|| Error::domain("script_required", "missing chapter"))?;
+            u.voice_binding = voice_binding(script, &u.voice_id, store_required(store)?)?;
+        }
+        refresh_wanted(u, &s.profile)?;
+        affected.push(u.logical_utterance_id.clone());
+    }
+    Ok(affected)
+}
+fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
+    if s.scripts.is_empty() {
+        return Ok(());
+    }
+    let mut reading = s
+        .reading
+        .clone()
+        .ok_or_else(|| Error::domain("reading_required", "reading required for projection"))?;
+    let mut edits: BTreeMap<String, Vec<(TextRange, String, String)>> = BTreeMap::new();
+    for record in &s.corrections {
+        if record.correction.kind == "text" && record.placement.status == "attached" {
+            if let (Some(block), Some(range)) =
+                (&record.placement.block_id, &record.placement.range)
+            {
+                edits.entry(block.clone()).or_default().push((
+                    range.clone(),
+                    record.correction.value.clone(),
+                    record.correction.correction_id.clone(),
+                ));
+            }
+        }
+    }
+    for block in reading["blocks"]
+        .as_array_mut()
+        .ok_or_else(|| Error::domain("invalid_artifact", "missing reading blocks"))?
+    {
+        let id = field_str(block, "block_id")?.to_owned();
+        if let Some(list) = edits.get_mut(&id) {
+            list.sort_by_key(|(r, _, _)| r.start);
+            for pair in list.windows(2) {
+                if pair[0].0.end > pair[1].0.start {
+                    return Err(Error::domain(
+                        "overlapping_corrections",
+                        "overlapping reading projection edits",
+                    ));
+                }
+            }
+            let mut text = field_str(block, "text")?.to_owned();
+            for (range, value, _) in list.iter().rev() {
+                range.slice(&text)?;
+                text.replace_range(range.start..range.end, value);
+            }
+            block["text"] = json!(text);
+        }
+    }
+    if !edits.is_empty() {
+        let mut projected_map = vec![];
+        for map in arr(&reading, "source_map")? {
+            let block = field_str(map, "block_id")?;
+            let original: TextRange = decode(&map["reading_range"])?;
+            let raw: TextRange = decode(&map["raw_range"])?;
+            if original.end < original.start
+                || raw.end < raw.start
+                || original.end - original.start != raw.end - raw.start
+            {
+                return Err(Error::domain(
+                    "invalid_source_map",
+                    "exact source map spans must have equal byte lengths",
+                ));
+            }
+            let list = edits.get(block);
+            let mut pieces = vec![original.clone()];
+            if let Some(list) = list {
+                for (edit, _, _) in list {
+                    let mut next = vec![];
+                    for piece in pieces {
+                        if edit.end <= piece.start || edit.start >= piece.end {
+                            next.push(piece);
+                        } else {
+                            if piece.start < edit.start {
+                                next.push(TextRange {
+                                    start: piece.start,
+                                    end: edit.start,
+                                });
+                            }
+                            if edit.end < piece.end {
+                                next.push(TextRange {
+                                    start: edit.end,
+                                    end: piece.end,
+                                });
+                            }
+                        }
+                    }
+                    pieces = next;
+                }
+            }
+            for piece in pieces {
+                if piece.start == piece.end {
+                    continue;
+                }
+                let shift = list
+                    .map(|list| {
+                        list.iter()
+                            .filter(|(r, _, _)| r.end <= piece.start)
+                            .map(|(r, value, _)| value.len() as i128 - (r.end - r.start) as i128)
+                            .sum::<i128>()
+                    })
+                    .unwrap_or(0);
+                let start = usize::try_from(piece.start as i128 + shift)
+                    .map_err(|_| Error::domain("invalid_range", "source map offset overflow"))?;
+                let mut segment = map.clone();
+                segment["reading_range"] = json!({"start":start,"end":start+piece.end-piece.start});
+                segment["raw_range"] = json!({"start":raw.start+piece.start-original.start,"end":raw.start+piece.end-original.start});
+                projected_map.push(segment);
+            }
+        }
+        reading["source_map"] = json!(projected_map);
+        let mut correction_map = vec![];
+        for (block, list) in &edits {
+            for (range, value, id) in list {
+                let shift = list
+                    .iter()
+                    .filter(|(r, _, _)| r.end <= range.start && r != range)
+                    .map(|(r, value, _)| value.len() as i128 - (r.end - r.start) as i128)
+                    .sum::<i128>();
+                let start = usize::try_from(range.start as i128 + shift)
+                    .map_err(|_| Error::domain("invalid_range", "correction map overflow"))?;
+                let record = s
+                    .corrections
+                    .iter()
+                    .find(|r| &r.correction.correction_id == id)
+                    .unwrap();
+                correction_map.push(json!({"correction_id":id,"block_id":block,"reading_range":{"start":start,"end":start+value.len()},"original_reading_range":range,"anchor":record.correction.anchor}));
+            }
+        }
+        reading["correction_map"] = json!(correction_map);
+    }
+    let projected_reading = if edits.is_empty() {
+        s.reading_book.clone()
+    } else {
+        reading["projection_of"] = json!(s.reading_book);
+        reading["correction_ids"] = json!(edits
+            .values()
+            .flatten()
+            .map(|(_, _, id)| id)
+            .collect::<Vec<_>>());
+        Some(if let Some(store) = store {
+            store.write_json(&reading)?
+        } else {
+            crate::artifact::reference(&reading)?
+        })
+    };
+    for mut script in s.scripts.values().cloned().collect::<Vec<_>>() {
+        let chapter = field_str(&script, "chapter_id")?.to_owned();
+        let originals = arr(&script, "utterances")?.clone();
+        let mut effective = vec![];
+        for original in originals {
+            let id = field_str(&original, "utterance_id")?;
+            if let Some(u) = s
+                .utterances
+                .iter()
+                .find(|u| u.chapter_id == chapter && u.script_utterance_id == id)
+            {
+                if !u.included {
+                    continue;
+                }
+                let mut item = original;
+                item["text"] = json!(u.text);
+                item["voice_id"] = json!(u.voice_id);
+                let delta = edits
+                    .get(&u.block_id)
+                    .map(|list| {
+                        list.iter()
+                            .filter(|(r, _, _)| r.end <= u.range.start)
+                            .map(|(r, value, _)| value.len() as i128 - (r.end - r.start) as i128)
+                            .sum::<i128>()
+                    })
+                    .unwrap_or(0);
+                let start = usize::try_from(u.range.start as i128 + delta)
+                    .map_err(|_| Error::domain("invalid_range", "projected range overflow"))?;
+                item["range"] = json!({"start":start,"end":start+u.text.len()});
+                if u.logical_character_id == "narrator" || u.logical_character_id == "unknown" {
+                    item["speaker_kind"] = json!(u.logical_character_id);
+                    item.as_object_mut().unwrap().remove("candidate_id");
+                } else if let Some((candidate, _)) = s
+                    .candidate_bindings
+                    .iter()
+                    .find(|(_, id)| *id == &u.logical_character_id)
+                {
+                    item["speaker_kind"] = json!("candidate");
+                    item["candidate_id"] = json!(candidate);
+                }
+                effective.push(item);
+            }
+        }
+        script["utterances"] = json!(effective);
+        script["reading_book"] = json!(projected_reading);
+        let reference = if let Some(store) = store {
+            store.write_json(&script)?
+        } else {
+            crate::artifact::reference(&script)?
+        };
+        s.script_refs.insert(chapter, reference.clone());
+        s.script_ref = Some(reference);
+    }
+    Ok(())
+}
+fn record_playback(s: &mut BookState, p: PlaybackRange) -> Result<Value> {
+    if p.start_frame >= p.end_frame {
+        return Err(Error::domain(
+            "invalid_range",
+            "playback range must be nonempty",
+        ));
+    }
+    let pinned = s
+        .playback
+        .active_take
+        .as_ref()
+        .filter(|_| s.playback.logical_utterance_id.as_ref() == Some(&p.logical_utterance_id));
+    if pinned.is_some_and(|take| take.take != p.take) {
+        return Err(Error::domain("stale_take","playback evidence must bind the exact pinned sounding take, not a later adopted replacement"));
+    }
+    let active = s
+        .playback
+        .active_take
+        .as_ref()
+        .filter(|t| {
+            t.take == p.take
+                && s.playback.logical_utterance_id.as_ref() == Some(&p.logical_utterance_id)
+        })
+        .cloned();
+    let u = find_u_mut(s, &p.logical_utterance_id)?;
+    let take = u
+        .adopted_take
+        .as_ref()
+        .filter(|t| t.take == p.take)
+        .cloned()
+        .or(active)
+        .ok_or_else(|| {
+            Error::domain(
+                "stale_take",
+                "playback evidence must bind adopted or pinned active take",
+            )
+        })?;
+    if p.end_frame > take.sample_frames {
+        return Err(Error::domain(
+            "invalid_range",
+            "playback frames beyond exact take",
+        ));
+    }
+    let ranges = u.heard_ranges.entry(p.take.sha256.clone()).or_default();
+    ranges.push([p.start_frame, p.end_frame]);
+    ranges.sort_by_key(|r| r[0]);
+    let mut merged: Vec<[u64; 2]> = vec![];
+    for range in ranges.iter() {
+        if let Some(last) = merged.last_mut() {
+            if range[0] <= last[1] {
+                last[1] = last[1].max(range[1]);
+                continue;
+            }
+        }
+        merged.push(*range);
+    }
+    *ranges = merged;
+    u.heard_complete = ranges.len() == 1
+        && ranges[0] == [0, take.sample_frames]
+        && take.semantic_text_sha256 == crate::artifact::digest(u.text.as_bytes());
+    let complete = u.heard_complete;
+    if s.playback.logical_utterance_id.as_ref() == Some(&p.logical_utterance_id) {
+        s.playback.sample_frame = p.end_frame;
+        if p.end_frame == take.sample_frames {
+            let pos = s
+                .utterances
+                .iter()
+                .position(|u| u.logical_utterance_id == p.logical_utterance_id)
+                .unwrap();
+            s.playback.logical_utterance_id = s
+                .utterances
+                .iter()
+                .skip(pos + 1)
+                .find(|u| u.included)
+                .map(|u| u.logical_utterance_id.clone());
+            s.playback.sample_frame = 0;
+            s.playback.active_take = None;
+        }
+    }
+    Ok(
+        json!({"logical_utterance_id":p.logical_utterance_id,"heard_complete":complete,"playback":s.playback}),
+    )
+}
+
+fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
+    let u = find_u(s, &p.logical_utterance_id)?;
+    if !u.included {
+        return Err(Error::domain("excluded_utterance", "utterance is skipped"));
+    }
+    if !p.quality.accepted || p.quality.diagnostic || p.quality.reason.trim().is_empty() {
+        return Err(Error::domain(
+            "quality_rejected",
+            "take needs explicit non-diagnostic quality acceptance",
+        ));
+    }
+    let take = crate::validation::json(store, &p.take, "whisperbook.take", &p.input_artifacts)?;
+    crate::validation::take(&take)?;
+    store.verify_closure(&take, &p.input_artifacts)?;
+    let render_ref: ArtifactRef = decode(&take["render_request"])?;
+    let render = crate::validation::json(
+        store,
+        &render_ref,
+        "whisperbook.render_request",
+        &p.input_artifacts,
+    )?;
+    crate::validation::render(&render)?;
+    let profile = work_profile(&s.profile, &u.variant_id);
+    validate_render_profile(&render, &profile)?;
+    let canonical_key = render_key(&render, &profile)?;
+    if u.render_request.is_none()
+        || u.wanted_key != canonical_key
+        || p.derivation_key != canonical_key
+    {
+        return Err(Error::domain("stale_wanted_key","accept prepared render binding before take adoption; current realized derivation must match"));
+    }
+    let script_ref: ArtifactRef = decode(&render["script"])?;
+    let script =
+        crate::validation::json(store, &script_ref, "whisperbook.script", &p.input_artifacts)?;
+    crate::validation::script(&script)?;
+    let source_utterance = arr(&script, "utterances")?
+        .iter()
+        .find(|v| v["utterance_id"] == render["utterance_id"])
+        .ok_or_else(|| Error::domain("invalid_take", "render utterance absent from script"))?;
+    let realized_range: TextRange = decode(&source_utterance["range"])?;
+    // A different whole-book revision is fine when this utterance's effective inputs match.
+    if source_utterance["text"] != u.text
+        || source_utterance["voice_id"] != render["voice_id"]
+        || actual_voice_binding(&render) != u.voice_binding
+        || render["variant_id"] != u.variant_id
+        || take["variant_id"] != u.variant_id
+    {
+        return Err(Error::domain(
+            "dependency_mismatch",
+            "take text/voice/variant differs from scoped wanted work",
+        ));
+    }
+    let engine = field_str(&render, "engine_id")?;
+    if engine.contains("diagnostic") || render["settings"]["diagnostic"] == true {
+        return Err(Error::domain(
+            "quality_rejected",
+            "diagnostic audio is not narration",
+        ));
+    }
+    let map_ref: ArtifactRef = decode(&render["realized_text_map"])?;
+    let map = crate::validation::json(
+        store,
+        &map_ref,
+        "whisperbook.realized_text_map",
+        &p.input_artifacts,
+    )?;
+    crate::validation::realization(&map)?;
+    if map["script"] != render["script"]
+        || map["utterance_id"] != render["utterance_id"]
+        || map["engine_text"] != render["engine_text"]
+    {
+        return Err(Error::domain(
+            "dependency_mismatch",
+            "realization map does not bind actual render request",
+        ));
+    }
+    let engine_text = field_str(&render, "engine_text")?;
+    if engine_text.trim().is_empty() {
+        return Err(Error::domain("invalid_take", "empty engine text"));
+    }
+    let mut reading_end = realized_range.start;
+    let mut engine_end = 0;
+    for segment in arr(&map, "segments")? {
+        let rr: TextRange = decode(&segment["reading_range"])?;
+        let er: TextRange = decode(&segment["engine_range"])?;
+        if rr.start < realized_range.start || rr.end < realized_range.start {
+            return Err(Error::domain(
+                "invalid_realization_map",
+                "reading map precedes utterance",
+            ));
+        }
+        TextRange {
+            start: rr.start - realized_range.start,
+            end: rr.end - realized_range.start,
+        }
+        .slice(&u.text)?;
+        er.slice(engine_text)?;
+        if rr.start != reading_end || er.start != engine_end {
+            return Err(Error::domain(
+                "invalid_realization_map",
+                "map has gaps or overlaps",
+            ));
+        }
+        reading_end = rr.end;
+        engine_end = er.end;
+    }
+    if reading_end != realized_range.start + u.text.len() || engine_end != engine_text.len() {
+        return Err(Error::domain(
+            "invalid_realization_map",
+            "map does not cover submitted text",
+        ));
+    }
+    let audio: ArtifactRef = decode(&take["audio"])?;
+    crate::validation::audio(&audio, field_str(&take, "encoding")?)?;
+    let bytes = store.read(&audio, &p.input_artifacts)?;
+    let frames = field_u64(&take, "sample_frames")?;
+    let rate = field_u64(&take, "sample_rate")?;
+    let channels = field_u64(&take, "channels")?;
+    if frames == 0 || rate == 0 || channels == 0 || channels > 32 {
+        return Err(Error::domain("invalid_audio", "invalid frame metadata"));
+    }
+    validate_audio(
+        &bytes,
+        field_str(&take, "encoding")?,
+        frames,
+        rate,
+        channels,
+    )?;
+    if let Some(timing_ref) = &p.timing {
+        let timing =
+            crate::validation::json(store, timing_ref, "whisperbook.timing", &p.input_artifacts)?;
+        crate::validation::timing(&timing)?;
+        store.verify_closure(&timing, &p.input_artifacts)?;
+        if timing["take"] != serde_json::to_value(&p.take)?
+            || timing["audio"] != serde_json::to_value(&audio)?
+            || timing["render_request"] != serde_json::to_value(&render_ref)?
+            || timing["sample_rate"] != rate
+        {
+            return Err(Error::domain(
+                "stale_timing",
+                "timing must bind exact take/audio/render timeline",
+            ));
+        }
+        let confidence = timing["confidence"]
+            .as_f64()
+            .ok_or_else(|| Error::domain("invalid_timing", "confidence missing"))?;
+        if !(0.0..=1.0).contains(&confidence) {
+            return Err(Error::domain("invalid_timing", "confidence outside [0,1]"));
+        }
+        let mut last_frame = 0;
+        let mut last_text = 0;
+        for interval in arr(&timing, "intervals")? {
+            let text: TextRange = decode(&interval["text_range"])?;
+            text.slice(engine_text)?;
+            let start = field_u64(interval, "start_frame")?;
+            let end = field_u64(interval, "end_frame")?;
+            if start < last_frame
+                || start >= end
+                || end > frames
+                || text.start < last_text
+                || text.start >= text.end
+            {
+                return Err(Error::domain(
+                    "invalid_timing",
+                    "overlapping or out-of-bounds interval",
+                ));
+            }
+            last_frame = end;
+            last_text = text.end;
+        }
+    }
+    let wanted = canonical_key;
+    let adopted = AdoptedTake {
+        take: p.take.clone(),
+        audio,
+        timing: p.timing,
+        wanted_key: wanted,
+        sample_frames: frames,
+        sample_rate: rate,
+        channels,
+        semantic_text_sha256: crate::artifact::digest(u.text.as_bytes()),
+    };
+    let u = find_u_mut(s, &p.logical_utterance_id)?;
+    u.wanted_key = adopted.wanted_key.clone();
+    u.render_request = Some(render_ref);
+    if let Some(old) = u.adopted_take.replace(adopted) {
+        if old.take != p.take {
+            u.prior_takes.push(old);
+        }
+    }
+    Ok(
+        json!({"logical_utterance_id":p.logical_utterance_id,"take":p.take,"playback_intent":s.playback.intent,"autoplay_requested":false}),
+    )
+}
+fn validate_audio(
+    bytes: &[u8],
+    encoding: &str,
+    frames: u64,
+    rate: u64,
+    channels: u64,
+) -> Result<()> {
+    if encoding == "pcm_s16le" {
+        if frames.checked_mul(channels).and_then(|n| n.checked_mul(2)) != Some(bytes.len() as u64) {
+            return Err(Error::domain(
+                "invalid_audio",
+                "PCM frame metadata differs from bytes",
+            ));
+        }
+        return Ok(());
+    }
+    if encoding != "wav" {
+        return Err(Error::domain(
+            "unsupported_audio",
+            "only PCM s16le and PCM WAV are supported",
+        ));
+    }
+    if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err(Error::domain("invalid_audio", "invalid RIFF/WAVE header"));
+    }
+    if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize + 8 != bytes.len() {
+        return Err(Error::domain("invalid_audio", "RIFF length mismatch"));
+    }
+    let mut offset = 12;
+    let mut format = None;
+    let mut data_len = None;
+    while offset + 8 <= bytes.len() {
+        let len = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+        let start = offset + 8;
+        let end = start
+            .checked_add(len)
+            .ok_or_else(|| Error::domain("invalid_audio", "WAV size overflow"))?;
+        if end > bytes.len() {
+            return Err(Error::domain("invalid_audio", "truncated WAV chunk"));
+        }
+        if &bytes[offset..offset + 4] == b"fmt " {
+            if len < 16 {
+                return Err(Error::domain("invalid_audio", "short WAV fmt"));
+            }
+            format = Some((
+                u16::from_le_bytes(bytes[start..start + 2].try_into().unwrap()),
+                u16::from_le_bytes(bytes[start + 2..start + 4].try_into().unwrap()) as u64,
+                u32::from_le_bytes(bytes[start + 4..start + 8].try_into().unwrap()) as u64,
+                u16::from_le_bytes(bytes[start + 12..start + 14].try_into().unwrap()) as u64,
+                u16::from_le_bytes(bytes[start + 14..start + 16].try_into().unwrap()) as u64,
+            ));
+        }
+        if &bytes[offset..offset + 4] == b"data" && data_len.replace(len).is_some() {
+            return Err(Error::domain("invalid_audio", "multiple WAV data chunks"));
+        }
+        offset = end + (len % 2);
+    }
+    let Some((code, ch, sr, align, bits)) = format else {
+        return Err(Error::domain("invalid_audio", "missing WAV fmt"));
+    };
+    if code != 1
+        || ch != channels
+        || sr != rate
+        || bits != 16
+        || align != channels * 2
+        || data_len.map(|n| n as u64) != frames.checked_mul(align)
+    {
+        return Err(Error::domain("invalid_audio", "WAV PCM metadata mismatch"));
+    }
+    Ok(())
+}
+fn desired_work(s: &BookState) -> Result<Value> {
+    let current = s.playback.logical_utterance_id.as_ref();
+    let current_index = current
+        .and_then(|id| {
+            s.utterances
+                .iter()
+                .position(|u| &u.logical_utterance_id == id)
+        })
+        .unwrap_or(0);
+    let scope: Scope = decode(&s.requested_scope)?;
+    let mut work = vec![];
+    for (index, u) in s.utterances.iter().enumerate() {
+        if !u.included
+            || u.adopted_take
+                .as_ref()
+                .is_some_and(|t| t.wanted_key == u.wanted_key)
+        {
+            continue;
+        }
+        if !scope.utterance_ids.is_empty() && !scope.utterance_ids.contains(&u.logical_utterance_id)
+        {
+            continue;
+        }
+        if !scope.chapter_ids.is_empty() && !scope.chapter_ids.contains(&u.chapter_id) {
+            continue;
+        }
+        // Preserve the sounding take through its boundary; prioritize the next unheard work.
+        let finish_current =
+            current == Some(&u.logical_utterance_id) && s.playback.active_take.is_some();
+        if finish_current {
+            continue;
+        }
+        let priority = if u.heard_complete {
+            2 * s.utterances.len() as u64 + index as u64
+        } else if index == current_index {
+            0
+        } else if index > current_index {
+            1 + (index - current_index) as u64
+        } else {
+            s.utterances.len() as u64 + index as u64
+        };
+        let script = s
+            .script_refs
+            .get(&u.chapter_id)
+            .ok_or_else(|| Error::domain("script_required", "missing accepted chapter script"))?;
+        let profile = work_profile(&s.profile, &u.variant_id);
+        let (operation, payload) = if let Some(render) = &u.render_request {
+            ("voice.synthesize", json!({"render_request":render}))
+        } else {
+            (
+                "voice.prepare",
+                json!({"script":script,"utterance_id":u.script_utterance_id}),
+            )
+        };
+        work.push(json!({"logical_utterance_id":u.logical_utterance_id,"script_utterance_id":u.script_utterance_id,"wanted_key":u.wanted_key,"semantic_key":u.semantic_key,"key_phase":if u.render_request.is_some(){"realized"}else{"semantic"},"placement_epoch":u.placement_epoch,"priority":priority,"operation_id":operation,"operation_version":1,"payload":payload,"execution_profile":profile,"dependency_scope":{"text":u.text,"logical_character_id":u.logical_character_id,"voice_id":u.voice_id,"variant_id":u.variant_id}}));
+    }
+    work.sort_by_key(|v| v["priority"].as_u64().unwrap());
+    let runnable =
+        s.conditions["thermal_state"] != "critical" && s.conditions["background_allowed"] == true;
+    Ok(
+        json!({"schema_version":1,"book_id":s.book_id,"revision":s.revision,"runnable":runnable,"work":work,"render_dependency_order":["voice.prepare","voice.synthesize","voice.timing"],"note":"Canonical render identity is fixed only after voice.prepare realization; wanted_key scopes book adoption."}),
+    )
+}
+fn work_profile(profile: &Value, variant: &str) -> Value {
+    let mut p = profile.clone();
+    if p["settings"]["variant_id"].as_str().unwrap_or("initial") != variant {
+        p["settings"]["variant_id"] = json!(variant);
+    }
+    p
+}
+// Defaults may add render settings, but every explicit effective profile input must agree.
+fn validate_render_profile(render: &Value, profile: &Value) -> Result<()> {
+    if render["model_assets"] != profile["model_assets"] {
+        return Err(Error::domain(
+            "profile_mismatch",
+            "model assets differ from pinned profile",
+        ));
+    }
+    let settings = profile["settings"]
+        .as_object()
+        .ok_or_else(|| Error::domain("invalid_profile", "settings must be object"))?;
+    for (setting, expected) in settings {
+        let actual = if setting == "variant_id" {
+            render.get("variant_id")
+        } else {
+            render["settings"].get(setting)
+        };
+        // Stored artifacts use JCS, which normalizes numbers such as 1.0 to 1.
+        let matches = match actual {
+            Some(actual) => {
+                crate::artifact::canonical(actual)? == crate::artifact::canonical(expected)?
+            }
+            None => false,
+        };
+        if !matches {
+            return Err(Error::domain(
+                "profile_mismatch",
+                format!("{setting} differs from pinned setting"),
+            ));
+        }
+    }
+    Ok(())
+}
+/// Canonical v1 synthesis projection. Artifact/provenance/display identities do not select compute.
+pub fn render_key(render: &Value, profile: &Value) -> Result<String> {
+    synthesis_key(render, profile, &[])
+}
+pub fn synthesis_key(
+    render: &Value,
+    profile: &Value,
+    required_features: &[String],
+) -> Result<String> {
+    let features = required_features
+        .iter()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut settings = render["settings"]
+        .as_object()
+        .ok_or_else(|| Error::domain("invalid_render", "settings must be object"))?
+        .clone();
+    settings.remove("profile_hash");
+    settings.remove("effective_key");
+    key(
+        &json!({"operation_id":"voice.synthesize","operation_version":1,"engine_text":render["engine_text"],"language":render["language"],"voice_binding":{"engine_id":render["engine_id"],"preset_id":render["preset_id"],"model_assets":render["model_assets"]},"execution_profile":profile,"output_settings":settings,"context":render.get("context").cloned().unwrap_or(json!([])),"variant_id":render["variant_id"],"required_features":features}),
+    )
+}
+fn bind_render(
+    s: &mut BookState,
+    reference: ArtifactRef,
+    render: &Value,
+    store: &Store,
+    grants: &[ArtifactRef],
+) -> Result<()> {
+    crate::validation::reference(&reference, "whisperbook.render_request", "application/json")?;
+    crate::validation::render(render)?;
+    let script_ref: ArtifactRef = decode(&render["script"])?;
+    let script = crate::validation::json(store, &script_ref, "whisperbook.script", grants)?;
+    crate::validation::script(&script)?;
+    let map_ref: ArtifactRef = decode(&render["realized_text_map"])?;
+    let map = crate::validation::json(store, &map_ref, "whisperbook.realized_text_map", grants)?;
+    crate::validation::realization(&map)?;
+    if map["script"] != render["script"]
+        || map["utterance_id"] != render["utterance_id"]
+        || map["engine_text"] != render["engine_text"]
+    {
+        return Err(Error::domain(
+            "invalid_render",
+            "realization map must bind the exact render script, utterance and engine text",
+        ));
+    }
+    let chapter = field_str(&script, "chapter_id")?;
+    let script_id = field_str(render, "utterance_id")?;
+    let source = arr(&script, "utterances")?
+        .iter()
+        .find(|u| u["utterance_id"] == script_id)
+        .ok_or_else(|| Error::domain("invalid_render", "utterance not in script"))?;
+    let index = s
+        .utterances
+        .iter()
+        .position(|u| u.chapter_id == chapter && u.script_utterance_id == script_id)
+        .ok_or_else(|| Error::domain("stale_render", "utterance placement no longer accepted"))?;
+    let u = &s.utterances[index];
+    let profile = work_profile(&s.profile, &u.variant_id);
+    validate_render_profile(render, &profile)?;
+    if source["text"] != u.text
+        || source["voice_id"] != render["voice_id"]
+        || source["block_id"] != u.block_id
+        || actual_voice_binding(render) != u.voice_binding
+        || render["variant_id"] != u.variant_id
+    {
+        return Err(Error::domain(
+            "stale_render",
+            "prepared render does not bind current scoped text/voice/placement/profile",
+        ));
+    }
+    let derived = render_key(render, &profile)?;
+    if render["settings"]
+        .get("effective_key")
+        .is_some_and(|v| v != &json!(derived))
+    {
+        return Err(Error::domain(
+            "invalid_render",
+            "render effective key differs from canonical projection",
+        ));
+    }
+    let u = &mut s.utterances[index];
+    if u.wanted_key != derived {
+        if let Some(t) = u.adopted_take.take() {
+            u.prior_takes.push(t);
+        }
+    }
+    u.wanted_key = derived;
+    u.render_request = Some(reference);
+    if u.adopted_take.is_none() {
+        if let Some(index) = u
+            .prior_takes
+            .iter()
+            .rposition(|t| t.wanted_key == u.wanted_key)
+        {
+            u.adopted_take = Some(u.prior_takes.remove(index));
+        }
+    }
+    Ok(())
+}
+fn snapshot(s: &BookState) -> Result<Value> {
+    let mut value = serde_json::to_value(s)?;
+    value["schema_version"] = json!(1);
+    value["cast_snapshot"] = cast_snapshot(s);
+    value["cast_snapshot_ref"] = json!(crate::artifact::reference(&cast_snapshot(s))?);
+    value["readiness"]=json!(s.utterances.iter().map(|u|{
+        let take=u.adopted_take.as_ref().filter(|t|t.wanted_key==u.wanted_key);
+        json!({"logical_utterance_id":u.logical_utterance_id,"status":if !u.included{"skipped"}else if take.is_some(){"ready"}else{"missing_audio"},"timing_ready":take.is_some_and(|t|t.timing.is_some()),"heard_complete":u.heard_complete,"wanted_key":u.wanted_key,"placement_epoch":u.placement_epoch})
+    }).collect::<Vec<_>>());
+    let current = s
+        .playback
+        .logical_utterance_id
+        .as_ref()
+        .and_then(|id| s.utterances.iter().find(|u| &u.logical_utterance_id == id));
+    let available = s.playback.active_take.is_some()
+        || current.is_some_and(|u| {
+            u.adopted_take
+                .as_ref()
+                .is_some_and(|t| t.wanted_key == u.wanted_key)
+        });
+    value["playback"]["can_play"] = json!(s.playback.intent == "playing" && available);
+    value["playback"]["finish_current_utterance"] = json!(s
+        .playback
+        .active_take
+        .as_ref()
+        .is_some_and(|t| current.is_some_and(|u| t.wanted_key != u.wanted_key)));
+    let start = current
+        .and_then(|u| {
+            s.utterances
+                .iter()
+                .position(|v| v.logical_utterance_id == u.logical_utterance_id)
+        })
+        .unwrap_or(0);
+    let contiguous = s
+        .utterances
+        .iter()
+        .skip(start)
+        .take_while(|u| {
+            !u.included
+                || u.adopted_take
+                    .as_ref()
+                    .is_some_and(|t| t.wanted_key == u.wanted_key)
+        })
+        .filter(|u| u.included)
+        .count();
+    value["contiguous_ready_utterances"] = json!(contiguous);
+    Ok(value)
+}

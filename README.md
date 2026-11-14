@@ -1,0 +1,149 @@
+# Whisperbook Conductor
+
+Independent Rust book authority and pure semantic script planner, version 0.1.0.
+It has no processor implementation dependencies, shared runtime, inference model
+or worker database access. Portable interfaces follow Whisperbook wire v1.0.0.
+
+```sh
+cargo test --locked
+cargo build --release --locked
+target/release/whisperbook-conductor describe
+target/release/whisperbook-conductor --store ./artifacts execute < invocation.json
+target/release/whisperbook-conductor --db ./books.db --store ./artifacts command < command.json
+target/release/whisperbook-conductor --db ./books.db observe book-1 0
+target/release/whisperbook-conductor --db ./books.db work book-1
+```
+
+`conductor.plan` reads one Invocation from stdin and emits NDJSON events only on
+stdout. It derives source-ordered utterances from the accepted reading,
+segmentation, attribution and voice assignment inputs. Its advertised default
+profile is pure and has empty settings/model assets. Unsupported operations,
+profiles, settings, required features and unenforceable memory limits fail
+explicitly. The library execution context provides cancellation and byte/time
+limits; hosts own process isolation and hard memory enforcement.
+
+Artifacts live at `STORE/objects/SHA256`. Reads verify the complete reference
+tuple, bytes, canonical JSON and all transitively declared grants. JSON is RFC
+8785 canonicalized. Writes are atomic, durable and never replace existing
+different bytes. Android uses `renameat2(RENAME_NOREPLACE)` because its app-data
+SELinux policy disallows hard links. Local paths configure adapters only.
+
+## Durable authority
+
+The library exposes `Conductor::command(BookCommand)` and
+`Conductor::observe(book_id, cursor)`. SQLite stores book decisions, receipts and
+events in one transaction with WAL and FULL synchronization. Commands have this
+envelope; payloads are closed objects:
+
+```json
+{"command_id":"pause-1","book_id":"book-1","expected_revision":2,"type":"set_playback","payload":{"intent":"paused"}}
+```
+
+Command IDs are global durable idempotency keys. Reusing an ID with exactly the
+same command returns its original receipt, including after process restart.
+Changed payloads or expected revisions conflict. Rejected commands also have
+durable receipts. A new attempt with changed intent needs a new ID.
+
+The initial host flow is:
+
+1. `open_book` with `source_snapshot`, a pinned Voice `profile` and full
+   `input_artifacts` grants. Accept a `reading_book` and proposal artifacts using
+   `accept_artifacts {artifacts,input_artifacts}`.
+2. Accept candidate-to-logical-character mappings explicitly using `accept_cast
+   {proposal,base_revision,characters:[{candidate_id,logical_character_id,aliases}]}`.
+   The proposal's immutable `base_cast` must match the current cast snapshot;
+   changing only its integer command revision cannot reconcile a stale proposal.
+3. Accept each planned `script` artifact. Use snapshot `script_refs[chapter_id]`
+   for rendering; these refer to effective, corrected scripts. Snapshot `script`
+   is the last accepted base input. Accepted utterance IDs are stable hashes of
+   book/source placement, independent of worker completion order.
+4. `work` first returns ordered `voice.prepare` dependencies. Accept the returned
+   `render_request` artifact before synthesizing. This binds its verified actual
+   voice/library/model/profile inputs to the canonical synthesis key; work then
+   returns `voice.synthesize`. Before prepare, `key_phase` is `semantic`; after
+   prepare it is `realized`. `semantic_key` is never a synthesis acceptance key.
+5. `adopt_take` supplies `logical_utterance_id`, canonical `derivation_key`, `take`,
+   optional `timing`, explicit full `input_artifacts` grants, and
+   `quality:{accepted,diagnostic,reason}`. Adoption requires a previously bound
+   prepared request, verified audio framing, realization coverage and exact
+   take/audio timing binding. Diagnostic or rejected quality cannot be adopted.
+
+Normal commands compare `expected_revision`. `adopt_take` deliberately permits
+an older book revision when the current scoped canonical synthesis identity
+still matches. Its key projects actual engine text, language, engine/preset/model
+binding, pinned execution profile, effective output settings, bounded context,
+variant and sorted required features. Whole-script hashes, logical/display IDs,
+global book revisions, execution IDs and provenance hashes do not select compute.
+Unrelated text edits preserve accepted valid takes. Already accepted takes with
+the same canonical key may be reused after a new equivalent preparation.
+
+## Corrections and listening
+
+`correct {correction}` preserves its immutable original source anchor, quote,
+context and history. Anchors index the original RawBook `source_text`, including
+for EPUB/PDF captures whose original snapshot bytes are binary. Reconciliation
+retains `attached`, `unplaced` or `ambiguous` placements rather than guessing.
+The correction receipt commits before any new synthesis finishes.
+
+Text corrections produce immutable ReadingBook/Script projections. Exact
+`source_map` segments are clipped and shifted for unchanged bytes; edited spans
+have explicit `correction_map` provenance. Original `raw_book`, `source_ranges`,
+snapshot and correction anchors remain intact. Script ranges match projected
+reading bytes. Role changes currently fail `unsupported_correction`; accepting
+a new reading/segmentation is required for that behavior.
+
+`set_voice`, `set_profile`, `reanchor`, `request_work`, `set_conditions`,
+`set_alternatives`, `compact_events`, `set_listening_position`, `set_playback` and
+`record_playback` are available. A profile changes only by explicit command;
+installed model discovery cannot silently change desired identity. Alternatives
+are metadata and do not trigger synthesis.
+
+Playback uses native-host sample-frame evidence. `set_listening_position` changes
+position without marking skipped ranges heard. `record_playback` merges only
+verified nonempty ranges on the named exact take. A voice correction pins the
+currently sounding take through its utterance boundary and prioritizes the next
+unheard utterance. Already heard material whose wanted audio changed remains queued after every
+unheard item; listening evidence never suppresses required regeneration.
+Routine playback ticks should only record evidence. Seeking
+within the same utterance retains and validates the pinned take's timeline;
+changing utterance clears the pin. A later adopted replacement cannot supply
+heard evidence while a different exact take remains pinned and sounding.
+Pausing retains intent and the active take; late audio adoption never requests
+autoplay. Readiness reports each gap separately and a contiguous ready count.
+
+Observations contain a full versioned snapshot, ordered events and a cursor.
+After compaction, a too-old cursor receives `reset_required:true` with the current
+snapshot. Command receipts are retained independently. The private bounded
+scheduler supports priority changes and exact completion tokens. Execution leases,
+attempt retries and fences belong to the Companion, not this database.
+
+## Android and native hosts
+
+`cargo build --target aarch64-linux-android --release` produces
+`libwhisperbook_conductor.so` with a configured Android NDK linker. A static
+library and normal Rust library are also built. The C header is
+[`include/whisperbook_conductor.h`](include/whisperbook_conductor.h).
+
+`wb_conductor_call(db_path, request_json)` accepts
+`{"schema_version":1,"action":"command","store_path":"HOST_LOCAL","command":...}`,
+or actions `observe` (`book_id,cursor`), `work` (`book_id`), `describe`, and
+`execute` (`invocation`, `store_path`). The response is `{ok:true,result:...}` or
+`{ok:false,error:...}`. Release its owned UTF-8 result exactly once with
+`wb_conductor_free`. No Rust object layout crosses JNI/C. The CLI `call` command
+uses the same dispatcher.
+
+## Verification scope
+
+Tests cover published authored EN/FR artifact graphs and canonical key vectors,
+process restart, durable duplicate/conflicting commands, atomic correction
+receipts, nonzero UTF-8 map offsets, binary source anchors, corrected source-map
+provenance, stale and unrelated worker results, strict preparation binding,
+quality/timing rejection, seek gaps, paused late audio, current-take pinning,
+frozen cast bases, alternative metadata, cursor compaction and bounded scheduling.
+Fixture PCM is synthetic and asserts host adoption policy only. It is not
+speech-quality evidence. Native TTS and physical playback belong to host
+integration validation. There is no claim of byte-deterministic model output.
+
+Published contract fixtures are copied under `tests/fixtures`; they are data,
+not a shared runtime or build dependency. No source checkout of another
+Whisperbook implementation is needed to build or run this repository.

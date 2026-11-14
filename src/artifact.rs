@@ -1,0 +1,241 @@
+//! Local artifact adapter. Paths never enter portable artifact identities.
+use crate::{Error, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactRef {
+    pub schema_id: String,
+    pub schema_version: u32,
+    pub sha256: String,
+    pub media_type: String,
+    pub byte_length: u64,
+}
+pub fn canonical(value: &Value) -> Result<Vec<u8>> {
+    serde_jcs::to_vec(value).map_err(|e| Error::domain("invalid_json", e.to_string()))
+}
+pub fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+pub fn key(value: &Value) -> Result<String> {
+    Ok(digest(&canonical(value)?))
+}
+pub fn reference(value: &Value) -> Result<ArtifactRef> {
+    let bytes = canonical(value)?;
+    Ok(ArtifactRef {
+        schema_id: value["schema_id"]
+            .as_str()
+            .ok_or_else(|| Error::domain("invalid_artifact", "missing schema_id"))?
+            .into(),
+        schema_version: value["schema_version"]
+            .as_u64()
+            .ok_or_else(|| Error::domain("invalid_artifact", "missing schema_version"))?
+            as u32,
+        sha256: digest(&bytes),
+        media_type: "application/json".into(),
+        byte_length: bytes.len() as u64,
+    })
+}
+impl ArtifactRef {
+    pub fn validate(&self) -> Result<()> {
+        let schema_suffix = self.schema_id.strip_prefix("whisperbook.");
+        let schema_valid = schema_suffix.is_some_and(|suffix| {
+            !suffix.is_empty()
+                && suffix.as_bytes()[0].is_ascii_lowercase()
+                && suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        });
+        if self.schema_version != 1
+            || self.sha256.len() != 64
+            || !self
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || !schema_valid
+            || self.media_type.is_empty()
+        {
+            return Err(Error::domain(
+                "invalid_artifact_ref",
+                "invalid v1 reference",
+            ));
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone)]
+pub struct Store {
+    root: PathBuf,
+}
+impl Store {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+    pub fn read(&self, artifact: &ArtifactRef, grants: &[ArtifactRef]) -> Result<Vec<u8>> {
+        artifact.validate()?;
+        if !grants.contains(artifact) {
+            return Err(Error::domain(
+                "artifact_not_granted",
+                artifact.sha256.clone(),
+            ));
+        }
+        let bytes = fs::read(self.root.join("objects").join(&artifact.sha256))?;
+        if bytes.len() as u64 != artifact.byte_length || digest(&bytes) != artifact.sha256 {
+            return Err(Error::domain("artifact_integrity", artifact.sha256.clone()));
+        }
+        Ok(bytes)
+    }
+    pub fn json(&self, artifact: &ArtifactRef, grants: &[ArtifactRef]) -> Result<Value> {
+        if artifact.media_type != "application/json" {
+            return Err(Error::domain("invalid_artifact", "expected JSON"));
+        }
+        let bytes = self.read(artifact, grants)?;
+        let value: Value = serde_json::from_slice(&bytes)?;
+        if value["schema_id"] != artifact.schema_id
+            || value["schema_version"] != artifact.schema_version
+            || canonical(&value)? != bytes
+        {
+            return Err(Error::domain(
+                "artifact_integrity",
+                "JSON identity/canonicalization mismatch",
+            ));
+        }
+        Ok(value)
+    }
+    pub fn write_json(&self, value: &Value) -> Result<ArtifactRef> {
+        let artifact = reference(value)?;
+        self.write(&artifact, &canonical(value)?)?;
+        Ok(artifact)
+    }
+    pub fn write(&self, artifact: &ArtifactRef, bytes: &[u8]) -> Result<()> {
+        artifact.validate()?;
+        if digest(bytes) != artifact.sha256 || bytes.len() as u64 != artifact.byte_length {
+            return Err(Error::domain(
+                "artifact_integrity",
+                "output bytes disagree with reference",
+            ));
+        }
+        let objects = self.root.join("objects");
+        fs::create_dir_all(&objects)?;
+        let path = objects.join(&artifact.sha256);
+        if path.exists() {
+            if fs::read(path)? != bytes {
+                return Err(Error::domain("digest_collision", "existing object differs"));
+            }
+            return Ok(());
+        }
+        let temp = objects.join(format!(
+            ".{}-{}-{}.tmp",
+            artifact.sha256,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        // Linking is atomic and never overwrites an existing digest.
+        match publish_no_clobber(&temp, &path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if fs::read(&path)? != bytes {
+                    let _ = fs::remove_file(&temp);
+                    return Err(Error::domain("digest_collision", "existing object differs"));
+                }
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&temp);
+                return Err(e.into());
+            }
+        }
+        if temp.exists() {
+            fs::remove_file(temp)?;
+        }
+        fs::File::open(objects)?.sync_all()?;
+        Ok(())
+    }
+    /// Verify every nested ArtifactRef against explicit grants and existing bytes.
+    /// A digest traversal guard permits shared dependencies and detects cycles.
+    pub fn verify_closure(&self, value: &Value, grants: &[ArtifactRef]) -> Result<()> {
+        let mut seen = std::collections::BTreeSet::new();
+        self.verify_value(value, grants, &mut seen)
+    }
+    fn verify_value(
+        &self,
+        value: &Value,
+        grants: &[ArtifactRef],
+        seen: &mut std::collections::BTreeSet<ArtifactRef>,
+    ) -> Result<()> {
+        match value {
+            Value::Object(map) if map.contains_key("sha256") && map.contains_key("schema_id") => {
+                let r: ArtifactRef = serde_json::from_value(value.clone())?;
+                if seen.insert(r.clone()) {
+                    let bytes = self.read(&r, grants)?;
+                    if r.media_type == "application/json" {
+                        let doc = self.json(&r, grants)?;
+                        self.verify_value(&doc, grants, seen)?;
+                    } else {
+                        drop(bytes);
+                    }
+                }
+            }
+            Value::Object(map) => {
+                for v in map.values() {
+                    self.verify_value(v, grants, seen)?;
+                }
+            }
+            Value::Array(list) => {
+                for v in list {
+                    self.verify_value(v, grants, seen)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn publish_no_clobber(temp: &Path, path: &Path) -> std::io::Result<()> {
+    fs::hard_link(temp, path)
+}
+#[cfg(target_os = "android")]
+fn publish_no_clobber(temp: &Path, path: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let old = std::ffi::CString::new(temp.as_os_str().as_bytes())
+        .map_err(|_| std::io::ErrorKind::InvalidInput)?;
+    let new = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| std::io::ErrorKind::InvalidInput)?;
+    // Android app-data SELinux forbids hard links. Kernel renameat2 preserves
+    // the same atomic no-replace property without a non-atomic existence check.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            old.as_ptr(),
+            libc::AT_FDCWD,
+            new.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
