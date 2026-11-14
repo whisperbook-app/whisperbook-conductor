@@ -489,7 +489,9 @@ fn slice_mode_grants_only_slices_and_reuses_unchanged_chapters_across_revisions(
             ("cast.segment", "c2"),
             ("cast.mentions", "c1"),
             ("cast.mentions", "c2"),
-            ("cast.reconcile", "book"),
+            // One reconcile per chapter, over that chapter and the ones before it.
+            ("cast.reconcile", "c1"),
+            ("cast.reconcile", "c2"),
             ("cast.attribute", "c1"),
             ("cast.attribute", "c2"),
         ])
@@ -518,7 +520,9 @@ fn slice_mode_grants_only_slices_and_reuses_unchanged_chapters_across_revisions(
     assert!(book.requests().is_empty());
     assert_eq!(book.ready(), before);
 
-    // Editing chapter 2 leaves chapter 1's segmentation and mentions untouched.
+    // Editing chapter 2 leaves chapter 1 entirely untouched: chapter 1's
+    // candidates are reconciled from chapter 1 only (R5), so neither its
+    // reconcile nor its attribution key changes and no work is scheduled.
     let edited = book.reading(CHAPTERS, &blocks(C1, C2_EDITED));
     book.accept(&edited);
     let executed = book.drain();
@@ -527,18 +531,14 @@ fn slice_mode_grants_only_slices_and_reuses_unchanged_chapters_across_revisions(
         ops(&[
             ("cast.segment", "c2"),
             ("cast.mentions", "c2"),
-            ("cast.reconcile", "book"),
-            ("cast.attribute", "c1"),
+            ("cast.reconcile", "c2"),
             ("cast.attribute", "c2"),
         ])
     );
-    // Chapter 1's attribution reran only because the book-wide cast_candidates
-    // changed: its slice and segmentation inputs are the very same artifacts.
     let after = book.ready();
-    assert_eq!(after[0]["segmentation"], before[0]["segmentation"]);
-    assert_eq!(after[0]["mentions"], before[0]["mentions"]);
-    assert_ne!(after[0]["cast_candidates"], before[0]["cast_candidates"]);
+    assert_eq!(after[0], before[0]);
     assert_ne!(after[1]["segmentation"], before[1]["segmentation"]);
+    assert_ne!(after[1]["cast_candidates"], before[1]["cast_candidates"]);
 }
 
 #[test]

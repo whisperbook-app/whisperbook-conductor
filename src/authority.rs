@@ -1,4 +1,5 @@
 //! Durable book decisions. Execution attempts, leases and worker ownership live in hosts.
+mod register;
 use crate::{
     artifact::{key, ArtifactRef, Store},
     planner::TextRange,
@@ -179,6 +180,10 @@ pub struct BookState {
     /// Advertised capabilities of the pinned Voice adapter, if the host supplied them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_capabilities: Option<Value>,
+    /// Character identity register and derived cast view (src/authority/register.rs).
+    /// Additive and private: absent in older databases, never in snapshots.
+    #[serde(default)]
+    identity: register::IdentityState,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -224,6 +229,7 @@ impl BookState {
             cast_processor: None,
             analyses: BTreeMap::new(),
             voice_capabilities: None,
+            identity: register::IdentityState::new(),
         }
     }
 }
@@ -448,6 +454,21 @@ struct CastBinding {
     candidate_id: String,
     logical_character_id: String,
     aliases: Vec<String>,
+    /// Local extension: the listener confirmed that this candidate is the
+    /// accepted character it is mapped to although their lines do not overlap.
+    #[serde(default)]
+    confirmed_merge: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MergeCharacters {
+    logical_character_id: String,
+    into_logical_character_id: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SeparateCharacters {
+    logical_character_ids: [String; 2],
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -570,6 +591,7 @@ struct Alternative {
 }
 
 fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Result<Value> {
+    register::migrate(state);
     match cmd.command_type.as_str() {
         "open_book" => {
             let p: Open = decode(&cmd.payload)?;
@@ -673,12 +695,19 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 .iter()
                 .map(|v| field_str(v, "candidate_id"))
                 .collect::<Result<BTreeSet<_>>>()?;
+            let st = store_required(store)?;
+            let docs = register::Docs::new(st);
+            let placer = state
+                .reading
+                .as_ref()
+                .map(|reading| register::Placer::new(reading, &docs))
+                .transpose()?;
             let mut seen = BTreeSet::new();
             for binding in p.characters {
                 if !candidates.contains(binding.candidate_id.as_str())
                     || !seen.insert(binding.candidate_id.clone())
                     || binding.logical_character_id.is_empty()
-                    || ["narrator", "unknown"].contains(&binding.logical_character_id.as_str())
+                    || register::NOT_CHARACTERS.contains(&binding.logical_character_id.as_str())
                 {
                     return Err(Error::domain(
                         "invalid_cast",
@@ -689,16 +718,88 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     .iter()
                     .find(|c| c["candidate_id"] == binding.candidate_id)
                     .unwrap();
-                let anchors = candidate_anchors(state, candidate, store_required(store)?)?;
-                let character = state
+                let resolved = candidate_anchors(state, candidate, &docs)?;
+                let lines = resolved
+                    .iter()
+                    .map(|r| placer.as_ref().map(|p| p.evidence(r)))
+                    .collect::<Vec<_>>();
+                // A speaker known only by a description is accepted in the
+                // chapter of its first line, with that chapter's anchors (R6).
+                let description = !resolved.is_empty()
+                    && resolved
+                        .iter()
+                        .all(|r| r.kind != Some(crate::identity::MentionKind::Name));
+                let scope = lines
+                    .iter()
+                    .flatten()
+                    .filter_map(|l| l.at)
+                    .min()
+                    .map(|p| p.chapter)
+                    .filter(|_| description);
+                let (anchors, kept): (Vec<_>, Vec<_>) = resolved
+                    .into_iter()
+                    .zip(lines)
+                    .filter(|(_, l)| {
+                        !description || l.as_ref().and_then(|l| l.at).map(|p| p.chapter) == scope
+                    })
+                    .map(|(r, l)| (r.anchor, l))
+                    .unzip();
+                let kept = kept.into_iter().flatten().collect::<Vec<_>>();
+                // Binding is by overlap of anchored lines, never by label (R1).
+                let overlapping = state
                     .characters
-                    .entry(binding.logical_character_id.clone())
-                    .or_insert(Character {
-                        logical_character_id: binding.logical_character_id.clone(),
-                        aliases: vec![],
-                        voice_id: None,
-                        anchors: vec![],
-                    });
+                    .values()
+                    .filter(|c| {
+                        !register::NOT_CHARACTERS.contains(&c.logical_character_id.as_str())
+                    })
+                    .filter(|c| {
+                        placer.as_ref().is_some_and(|p| {
+                            let theirs = c.anchors.iter().map(|a| p.anchor(a)).collect::<Vec<_>>();
+                            crate::identity::overlap(&kept, &theirs).holds()
+                        })
+                    })
+                    .map(|c| c.logical_character_id.clone())
+                    .collect::<Vec<_>>();
+                let target = register::resolve(state, &binding.logical_character_id);
+                if state.characters.contains_key(&target) {
+                    // Two identities become one only by the listener (R3).
+                    let rebinding = state.candidate_bindings.get(&binding.candidate_id)
+                        == Some(&target)
+                        && state.candidate_proposals.get(&binding.candidate_id)
+                            == Some(&p.proposal);
+                    if !overlapping.contains(&target) && !rebinding && !binding.confirmed_merge {
+                        return Err(Error::domain(
+                            "unconfirmed_merge",
+                            format!("candidate {} shares no anchored lines with accepted character {target}; mapping it there merges two people, which needs confirmed_merge from the listener", binding.candidate_id),
+                        ));
+                    }
+                } else {
+                    if let Some(other) = overlapping.first() {
+                        return Err(Error::domain(
+                            "invalid_cast",
+                            format!("the anchored lines of candidate {} are accepted character {other}'s; map it to {other}", binding.candidate_id),
+                        ));
+                    }
+                    state.characters.insert(
+                        target.clone(),
+                        Character {
+                            logical_character_id: target.clone(),
+                            aliases: vec![],
+                            voice_id: None,
+                            anchors: vec![],
+                        },
+                    );
+                    let scope_chapter = scope
+                        .zip(placer.as_ref())
+                        .map(|(index, p)| p.order.chapters[index].clone());
+                    state
+                        .identity
+                        .register
+                        .entry(target.clone())
+                        .or_insert_with(|| register::RegisterEntry::committed("accepted"))
+                        .scope_chapter = scope_chapter;
+                }
+                let character = state.characters.get_mut(&target).expect("accepted");
                 for alias in binding.aliases {
                     if !character.aliases.contains(&alias) {
                         character.aliases.push(alias);
@@ -718,22 +819,91 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     .insert(binding.candidate_id.clone(), p.proposal.clone());
                 state
                     .candidate_bindings
-                    .insert(binding.candidate_id, binding.logical_character_id);
+                    .insert(binding.candidate_id, target);
             }
             state.cast_proposal = Some(p.proposal);
             state.cast_revision += 1;
-            store_required(store)?.write_json(&cast_snapshot(state))?;
-            Ok(json!({"cast_snapshot":cast_snapshot(state)}))
+            st.write_json(&cast_snapshot(state))?;
+            let result = json!({"cast_snapshot":cast_snapshot(state)});
+            // Lines already planned may now speak as an accepted character.
+            if state.scripts.is_empty() {
+                register::refresh(state, st)?;
+            } else {
+                rebuild_overlays(state, st)?;
+                refresh_script(state, store)?;
+            }
+            Ok(result)
+        }
+        "merge_characters" => {
+            let p: MergeCharacters = decode(&cmd.payload)?;
+            let st = store_required(store)?;
+            let from = register::accept_for_listener(state, &p.logical_character_id, "merged", st)?;
+            let into =
+                register::accept_for_listener(state, &p.into_logical_character_id, "merged", st)?;
+            if from == into {
+                return Err(Error::domain(
+                    "invalid_cast",
+                    "a character cannot be merged into itself",
+                ));
+            }
+            let before = state.utterances.clone();
+            register::merge(state, &from, &into);
+            state.cast_revision += 1;
+            st.write_json(&cast_snapshot(state))?;
+            rebuild_overlays(state, st)?;
+            refresh_script(state, store)?;
+            let affected = state
+                .utterances
+                .iter()
+                .filter(|u| {
+                    before.iter().any(|old| {
+                        old.logical_utterance_id == u.logical_utterance_id
+                            && (old.logical_character_id != u.logical_character_id
+                                || old.voice_id != u.voice_id)
+                    })
+                })
+                .map(|u| u.logical_utterance_id.clone())
+                .collect::<Vec<_>>();
+            Ok(
+                json!({"logical_character_id":from,"into_logical_character_id":into,"affected_utterance_ids":affected,"cast_snapshot":cast_snapshot(state)}),
+            )
+        }
+        "separate_characters" => {
+            let p: SeparateCharacters = decode(&cmd.payload)?;
+            let st = store_required(store)?;
+            let [a, b] = p.logical_character_ids;
+            let a = register::accept_for_listener(state, &a, "separated", st)?;
+            let b = register::accept_for_listener(state, &b, "separated", st)?;
+            if a == b {
+                return Err(Error::domain(
+                    "invalid_cast",
+                    "a character cannot be separated from itself",
+                ));
+            }
+            register::separate(state, &a, &b);
+            if state.scripts.is_empty() {
+                register::refresh(state, st)?;
+            } else {
+                rebuild_overlays(state, st)?;
+                refresh_script(state, store)?;
+            }
+            Ok(json!({"logical_character_ids":[a,b]}))
         }
         "set_voice" => {
-            let p: Voice = decode(&cmd.payload)?;
+            let mut p: Voice = decode(&cmd.payload)?;
             if p.voice_id.is_empty() {
                 return Err(Error::domain("invalid_voice", "empty voice"));
             }
-            if !["narrator", "unknown"].contains(&p.logical_character_id.as_str())
-                && !state.characters.contains_key(&p.logical_character_id)
-            {
-                return Err(Error::domain("unknown_character", p.logical_character_id));
+            if !register::NOT_CHARACTERS.contains(&p.logical_character_id.as_str()) {
+                let id = register::resolve(state, &p.logical_character_id);
+                // Choosing a voice for a derived identity accepts it (R2).
+                if !state.characters.contains_key(&id) {
+                    if !state.identity.derived.contains_key(&id) {
+                        return Err(Error::domain("unknown_character", p.logical_character_id));
+                    }
+                    register::promote(state, &id, "voice", store_required(store)?)?;
+                }
+                p.logical_character_id = id;
             }
             state
                 .characters
@@ -826,6 +996,14 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 ));
             }
             validate_anchor(state, &p.correction.anchor, store)?;
+            // Naming a derived identity as the speaker accepts it (R2).
+            let speaker = register::resolve(state, &p.correction.value);
+            if p.correction.kind == "speaker"
+                && !state.characters.contains_key(&speaker)
+                && state.identity.derived.contains_key(&speaker)
+            {
+                register::promote(state, &speaker, "corrected", store_required(store)?)?;
+            }
             let placement = place(state, &p.correction.anchor, store_required(store)?)?;
             let affected = apply_correction(state, &p.correction, &placement, store)?;
             let correction_id = p.correction.correction_id.clone();
@@ -1007,7 +1185,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             }
             Ok(json!({"playback":state.playback}))
         }
-        "record_playback" => record_playback(state, decode(&cmd.payload)?),
+        "record_playback" => record_playback(state, decode(&cmd.payload)?, store),
         "set_conditions" => {
             let p: Conditions = decode(&cmd.payload)?;
             if !["normal", "warm", "hot", "critical"].contains(&p.thermal_state.as_str()) {
@@ -1223,12 +1401,19 @@ fn frozen_speaker_voice(
             continue;
         }
         let candidate = field_str(item, "candidate_id")?;
-        if s.candidate_bindings
+        // Explicitly bound for this analysis, or bound by its lines in this chapter.
+        let explicit = s
+            .candidate_bindings
             .get(candidate)
-            .is_some_and(|id| id == logical_character_id)
+            .is_some_and(|id| register::resolve(s, id) == logical_character_id)
             && s.candidate_proposals
                 .get(candidate)
-                .is_some_and(|proposal| json!(proposal) == assignment["cast_candidates"])
+                .is_some_and(|proposal| json!(proposal) == assignment["cast_candidates"]);
+        let by_lines = script["chapter_id"].as_str().is_some_and(|chapter| {
+            register::chapter_speaker(s, chapter, candidate)
+                .is_some_and(|id| id == logical_character_id)
+        });
+        if (explicit || by_lines)
             && assigned
                 .insert(candidate, field_str(item, "voice_id")?)
                 .is_some()
@@ -1270,6 +1455,10 @@ fn speaker_voice(
         .get(logical_character_id)
         .and_then(|c| c.voice_id.clone())
     {
+        return Ok(voice);
+    }
+    // A heard character keeps the voice it was heard in (R7).
+    if let Some(voice) = register::character_voice(s, logical_character_id) {
         return Ok(voice);
     }
     if let Some(voice) = s
@@ -1335,118 +1524,25 @@ fn refresh_wanted(u: &mut Utterance, profile: &Value) -> Result<()> {
     Ok(())
 }
 fn cast_snapshot(s: &BookState) -> Value {
-    json!({"schema_id":"whisperbook.cast_snapshot","schema_version":1,"revision_id":format!("{}:cast:{}",s.book_id,s.cast_revision),"characters":s.characters.values().filter(|c|!["narrator","unknown"].contains(&c.logical_character_id.as_str())).map(|c|{let mut v=json!({"logical_character_id":c.logical_character_id,"labels":c.aliases,"anchors":c.anchors});if let Some(voice)=&c.voice_id{v["voice_id"]=json!(voice);}v}).collect::<Vec<_>>(),"bindings":s.candidate_bindings.iter().map(|(candidate,id)|json!({"candidate_id":candidate,"logical_character_id":id,"cast_candidates":s.candidate_proposals.get(candidate)})).collect::<Vec<_>>(),"redirects":[]})
+    json!({"schema_id":"whisperbook.cast_snapshot","schema_version":1,"revision_id":format!("{}:cast:{}",s.book_id,s.cast_revision),"characters":s.characters.values().filter(|c|!["narrator","unknown"].contains(&c.logical_character_id.as_str())).map(|c|{let mut v=json!({"logical_character_id":c.logical_character_id,"labels":c.aliases,"anchors":c.anchors});if let Some(voice)=&c.voice_id{v["voice_id"]=json!(voice);}v}).collect::<Vec<_>>(),"bindings":s.candidate_bindings.iter().map(|(candidate,id)|json!({"candidate_id":candidate,"logical_character_id":id,"cast_candidates":s.candidate_proposals.get(candidate)})).collect::<Vec<_>>(),"redirects":s.identity.redirects})
 }
 
-fn candidate_anchors(s: &BookState, candidate: &Value, store: &Store) -> Result<Vec<Anchor>> {
-    let mut anchors = vec![];
+/// A candidate's evidence, strictly: every item must name a present mention
+/// whose text and source endpoints verify. Version-2 evidence whose slice the
+/// accepted reading no longer projects gives no anchor and is never re-placed.
+fn candidate_anchors(
+    s: &BookState,
+    candidate: &Value,
+    docs: &register::Docs,
+) -> Result<Vec<register::Resolved>> {
+    let mut resolved = vec![];
     for evidence in arr(candidate, "evidence")? {
-        let mentions_ref: ArtifactRef = decode(&evidence["mentions"])?;
-        crate::validation::reference(&mentions_ref, "whisperbook.mentions", "application/json")?;
-        let mentions = store.json(&mentions_ref, std::slice::from_ref(&mentions_ref))?;
-        let mention = arr(&mentions, "mentions")?
-            .iter()
-            .find(|m| m["mention_id"] == evidence["mention_id"])
-            .ok_or_else(|| {
-                Error::domain("invalid_cast", "candidate evidence names an absent mention")
-            })?;
-        let reading = if mentions_ref.schema_version == 2 {
-            // Version-2 mentions name a chapter slice, never a reading_book.
-            // Evidence resolves against the accepted reading only when its
-            // chapter projection reproduces that slice; stale evidence gives
-            // no anchor and is never re-placed by guessing.
-            let Some(reading) = s.reading.as_ref().filter(|reading| {
-                crate::analysis::slice_binds(
-                    reading,
-                    mentions["chapter_id"].as_str().unwrap_or_default(),
-                    &mentions["chapter_slice"],
-                )
-                .unwrap_or(false)
-            }) else {
-                continue;
-            };
-            reading.clone()
-        } else {
-            let reading_ref: ArtifactRef = decode(&mentions["reading_book"])?;
-            store.json(&reading_ref, std::slice::from_ref(&reading_ref))?
-        };
-        let raw_ref: ArtifactRef = decode(&reading["raw_book"])?;
-        let raw = store.json(&raw_ref, std::slice::from_ref(&raw_ref))?;
-        let block_id = field_str(mention, "block_id")?;
-        let block = arr(&reading, "blocks")?
-            .iter()
-            .find(|b| b["block_id"] == block_id)
-            .ok_or_else(|| Error::domain("invalid_cast", "mention block absent from reading"))?;
-        let range: TextRange = decode(&mention["range"])?;
-        if range.slice(field_str(block, "text")?)? != field_str(mention, "text")? {
-            return Err(Error::domain(
-                "invalid_cast",
-                "mention text differs from evidence range",
-            ));
+        if let Some(r) = register::resolve_mention(s, docs, evidence)? {
+            validate_anchor(s, &r.anchor, Some(docs.store()))?;
+            resolved.push(r);
         }
-        let mut starts = BTreeSet::new();
-        let mut ends = BTreeSet::new();
-        for map in arr(&reading, "source_map")?
-            .iter()
-            .filter(|m| m["block_id"] == block_id)
-        {
-            let prepared: TextRange = decode(&map["reading_range"])?;
-            let raw_range: TextRange = decode(&map["raw_range"])?;
-            let raw_block = arr(&raw, "blocks")?
-                .iter()
-                .find(|b| b["block_id"] == map["raw_block_id"])
-                .ok_or_else(|| Error::domain("invalid_source_map", "unknown raw evidence block"))?;
-            if prepared.slice(field_str(block, "text")?)?
-                != raw_range.slice(field_str(raw_block, "text")?)?
-            {
-                return Err(Error::domain(
-                    "invalid_source_map",
-                    "cast source-map bytes differ",
-                ));
-            }
-            let source: TextRange = decode(&raw_block["source_range"])?;
-            if prepared.start <= range.start && range.start < prepared.end {
-                starts.insert(source.start + raw_range.start + range.start - prepared.start);
-            }
-            if prepared.start < range.end && range.end <= prepared.end {
-                ends.insert(source.start + raw_range.start + range.end - prepared.start);
-            }
-        }
-        if starts.len() != 1 || ends.len() != 1 {
-            return Err(Error::domain(
-                "invalid_cast",
-                "cast evidence lacks unambiguous original source endpoints",
-            ));
-        }
-        let source_range = TextRange {
-            start: *starts.first().unwrap(),
-            end: *ends.first().unwrap(),
-        };
-        let source_ref: ArtifactRef = decode(&raw["source_text"])?;
-        let bytes = store.read(&source_ref, std::slice::from_ref(&source_ref))?;
-        let source = std::str::from_utf8(&bytes)
-            .map_err(|_| Error::domain("invalid_cast", "source text is not UTF8"))?;
-        let quote = source_range.slice(source)?.to_owned();
-        let prefix = source[..source_range.start]
-            .chars()
-            .rev()
-            .take(32)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        let suffix = source[source_range.end..].chars().take(32).collect();
-        let anchor = Anchor {
-            source_snapshot: decode(&raw["source_snapshot"])?,
-            range: source_range,
-            quote,
-            prefix,
-            suffix,
-        };
-        validate_anchor(s, &anchor, Some(store))?;
-        anchors.push(anchor);
     }
-    Ok(anchors)
+    Ok(resolved)
 }
 
 fn accept_reading(
@@ -1522,10 +1618,17 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
         ));
     }
     let chapter = field_str(&doc, "chapter_id")?.to_owned();
-    let reading = s
-        .reading
-        .as_ref()
-        .ok_or_else(|| Error::domain("reading_required", "accept reading before script"))?;
+    if s.reading.is_none() {
+        return Err(Error::domain(
+            "reading_required",
+            "accept reading before script",
+        ));
+    }
+    // Who speaks each candidate's lines is decided with this Script among the
+    // accepted ones; a candidate nobody accepted stays a derived identity (R2).
+    s.scripts.insert(chapter.clone(), doc.clone());
+    register::refresh(s, store)?;
+    let reading = s.reading.as_ref().expect("checked");
     let blocks: BTreeMap<&str, &Value> = arr(reading, "blocks")?
         .iter()
         .map(|v| Ok((field_str(v, "block_id")?, v)))
@@ -1557,25 +1660,17 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
                 "duplicate script utterance ID",
             ));
         }
-        let logical_character_id = match field_str(item, "speaker_kind")? {
-            "candidate" => s
-                .candidate_bindings
-                .get(field_str(item, "candidate_id")?)
-                .cloned()
-                .ok_or_else(|| {
-                    Error::domain(
-                        "unaccepted_character",
-                        "accept candidate mapping before script",
-                    )
-                })?,
-            "narrator" => "narrator".into(),
-            "unknown" => "unknown".into(),
-            _ => return Err(Error::domain("invalid_script", "invalid speaker kind")),
+        // Identity is an accepted source placement, never a worker completion counter.
+        let id = format!(
+            "lu-{}",
+            &key(&json!({"book":s.book_id,"block":block,"range":range}))?[..24]
+        );
+        // A heard line keeps the speaker it was heard as (R7).
+        let logical_character_id = match register::heard_speaker(s, &id) {
+            Some(heard) => heard,
+            None => register::speaker(s, &chapter, item)?,
         };
-        let voice = s
-            .characters
-            .get(&logical_character_id)
-            .and_then(|c| c.voice_id.clone())
+        let voice = register::character_voice(s, &logical_character_id)
             .unwrap_or(field_str(item, "voice_id")?.to_owned());
         let binding = crate::language::utterance_binding(
             voice_binding(&doc, &voice, store)?,
@@ -1586,11 +1681,6 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
         if voice.is_empty() {
             return Err(Error::domain("invalid_voice", "empty script voice"));
         }
-        // Identity is an accepted source placement, never a worker completion counter.
-        let id = format!(
-            "lu-{}",
-            &key(&json!({"book":s.book_id,"block":block,"range":range}))?[..24]
-        );
         let old = s.utterances.iter().find(|u| u.logical_utterance_id == id);
         let mut u = if let Some(old) = old {
             old.clone()
@@ -1867,11 +1957,12 @@ fn apply_correction(
         .map(|(i, _)| i)
         .collect::<Vec<_>>();
     let mut affected = vec![];
+    // A speaker named before a confirmed merge speaks as the surviving character.
+    let speaker = register::resolve(s, &c.value);
     for index in targets {
         if c.kind == "speaker"
-            && c.value != "narrator"
-            && c.value != "unknown"
-            && !s.characters.contains_key(&c.value)
+            && !register::NOT_CHARACTERS.contains(&speaker.as_str())
+            && !s.characters.contains_key(&speaker)
         {
             return Err(Error::domain("unknown_character", &c.value));
         }
@@ -1879,7 +1970,7 @@ fn apply_correction(
             Some(speaker_voice(
                 s,
                 &s.utterances[index].chapter_id,
-                &c.value,
+                &speaker,
                 store_required(store)?,
             )?)
         } else {
@@ -1891,7 +1982,7 @@ fn apply_correction(
         }
         match c.kind.as_str() {
             "speaker" => {
-                u.logical_character_id = c.value.clone();
+                u.logical_character_id = speaker.clone();
                 u.voice_id = corrected_voice.unwrap();
             }
             "voice" => {
@@ -2028,9 +2119,33 @@ fn apply_chapter_selection(s: &mut BookState) {
 // Rebuild from accepted suggestions, then replay only live source-anchored edits.
 // Taking a correction out never writes a compensating edit over its old result.
 fn rebuild_overlays(s: &mut BookState, store: &Store) -> Result<()> {
+    register::refresh(s, store)?;
     let previous = s.utterances.clone();
     let rule = read_as_rule(s)?;
-    for u in &mut s.utterances {
+    let speakers = s
+        .utterances
+        .iter()
+        .map(|u| {
+            let item = s
+                .scripts
+                .get(&u.chapter_id)
+                .ok_or_else(|| Error::domain("script_required", "missing chapter"))?["utterances"]
+                .as_array()
+                .and_then(|items| {
+                    items
+                        .iter()
+                        .find(|item| item["utterance_id"] == u.script_utterance_id)
+                })
+                .ok_or_else(|| Error::domain("invalid_script", "missing base utterance"))?;
+            let speaker = match register::heard_speaker(s, &u.logical_utterance_id) {
+                Some(heard) => heard,
+                None => register::speaker(s, &u.chapter_id, item)?,
+            };
+            let voice = register::character_voice(s, &speaker);
+            Ok((speaker, voice))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for (u, (speaker, voice)) in s.utterances.iter_mut().zip(speakers) {
         let script = s
             .scripts
             .get(&u.chapter_id)
@@ -2039,21 +2154,8 @@ fn rebuild_overlays(s: &mut BookState, store: &Store) -> Result<()> {
             .iter()
             .find(|item| item["utterance_id"] == u.script_utterance_id)
             .ok_or_else(|| Error::domain("invalid_script", "missing base utterance"))?;
-        u.logical_character_id = match field_str(item, "speaker_kind")? {
-            "candidate" => s
-                .candidate_bindings
-                .get(field_str(item, "candidate_id")?)
-                .cloned()
-                .ok_or_else(|| {
-                    Error::domain("unaccepted_character", "candidate no longer bound")
-                })?,
-            kind => kind.into(),
-        };
-        u.voice_id = s
-            .characters
-            .get(&u.logical_character_id)
-            .and_then(|c| c.voice_id.clone())
-            .unwrap_or(field_str(item, "voice_id")?.into());
+        u.logical_character_id = speaker;
+        u.voice_id = voice.unwrap_or(field_str(item, "voice_id")?.into());
         u.voice_binding = crate::language::utterance_binding(
             voice_binding(script, &u.voice_id, store)?,
             script,
@@ -2453,7 +2555,7 @@ fn advance_playback(s: &mut BookState, position: usize) {
         resume_progressive_playback(s);
     }
 }
-fn record_playback(s: &mut BookState, p: PlaybackRange) -> Result<Value> {
+fn record_playback(s: &mut BookState, p: PlaybackRange, store: Option<&Store>) -> Result<Value> {
     if p.start_frame >= p.end_frame {
         return Err(Error::domain(
             "invalid_range",
@@ -2514,6 +2616,12 @@ fn record_playback(s: &mut BookState, p: PlaybackRange) -> Result<Value> {
         && ranges[0] == [0, take.sample_frames]
         && take.semantic_text_sha256 == crate::artifact::digest(u.text.as_bytes());
     let complete = u.heard_complete;
+    // Hearing a line commits its speaker's identity and voice (R2, R7).
+    if register::record_heard(s, &p.logical_utterance_id, store)? {
+        let store = store_required(store)?;
+        rebuild_overlays(s, store)?;
+        refresh_script(s, Some(store))?;
+    }
     if s.playback.logical_utterance_id.as_ref() == Some(&p.logical_utterance_id) {
         s.playback.sample_frame = p.end_frame;
         if p.end_frame == take.sample_frames {
@@ -3287,6 +3395,12 @@ fn snapshot(s: &BookState) -> Result<Value> {
         .as_object_mut()
         .unwrap()
         .remove("completed_through_chapter_id");
+    value.as_object_mut().unwrap().remove("identity");
+    // Local extension: merge proposals the listener may see now (reached, ranked, capped).
+    let proposals = register::visible_proposals(s);
+    if !proposals.is_empty() {
+        value["identity_proposals"] = json!(proposals);
+    }
     value["schema_version"] = json!(2);
     if let Some(policy) = voice_policy(s)? {
         value["voice_language_policy"] = json!(policy);

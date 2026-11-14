@@ -148,23 +148,74 @@ impl Real {
             }
         }
     }
-    /// Adopt the real cast.reconcile output, or with `request_order` the run's
-    /// host rewrite of it (same set, mention_sets in request order).
-    fn reconcile(&mut self, request_order: bool) {
-        let [item] = self.requests().try_into().unwrap();
-        let output = if request_order {
-            self.run["artifacts"]["cast_candidates_request_order"].clone()
-        } else {
-            self.real_run(&item["derivation_key"])["output"].clone()
-        };
-        let receipt = self.adopt("cast.reconcile", &item["derivation_key"], &output);
-        assert!(receipt.accepted, "{:?}", receipt.error);
+    /// The real Cast output for a planned reconcile of the chapters up to and
+    /// including the request's chapter. The run holds the book-wide one, which
+    /// is the last chapter's prefix (or, with `request_order`, the run's host
+    /// rewrite of it: same set, mention_sets in request order). The real rules
+    /// never group across chapters, so a shorter prefix's output is that output
+    /// restricted to the prefix's mention sets, written as Cast writes it.
+    fn reconcile_output(&self, item: &Value, request_order: bool) -> Value {
+        let key = &item["derivation_key"];
+        if let Some(run) = self.run["analysis_runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|run| run["derivation_key"] == *key)
+        {
+            return if request_order {
+                self.run["artifacts"]["cast_candidates_request_order"].clone()
+            } else {
+                run["output"].clone()
+            };
+        }
+        let full = r(&self.run["artifacts"]["cast_candidates"]);
+        let mut doc = self.store.json(&full, std::slice::from_ref(&full)).unwrap();
+        let mut sets = req(item)["payload"]["mention_sets"]
+            .as_array()
+            .unwrap()
+            .clone();
+        sets.sort_by(|a, b| a["sha256"].as_str().cmp(&b["sha256"].as_str()));
+        doc["candidates"] = json!(doc["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["evidence"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|e| sets.contains(&e["mentions"])))
+            .cloned()
+            .collect::<Vec<_>>());
+        doc["mention_sets"] = json!(sets);
+        json!(self.store.write_json(&doc).unwrap())
     }
-    fn accept_real_cast(&mut self) -> CommandReceipt {
+    /// Adopt the reconcile of every chapter prefix (R5: chapter N's attribution
+    /// uses candidates reconciled from chapters 1..=N only).
+    fn reconcile(&mut self, request_order: bool) {
+        let requests = self.requests();
+        assert_eq!(requests.len(), 2, "one reconcile per chapter prefix");
+        for item in requests {
+            assert_eq!(req(&item)["operation_id"], "cast.reconcile");
+            let output = self.reconcile_output(&item, request_order);
+            let receipt = self.adopt("cast.reconcile", &item["derivation_key"], &output);
+            assert!(receipt.accepted, "{:?}", receipt.error);
+        }
+    }
+    /// The run's own accept_cast: chapter-1 and chapter-2 candidates of each
+    /// name mapped onto one character. Their lines do not overlap, so this is
+    /// a merge, which the rules allow only when the listener confirmed it (R3).
+    fn accept_real_cast(&mut self, confirmed: bool) -> CommandReceipt {
         let candidates = r(&self.run["artifacts"]["cast_candidates"]);
         self.accept(std::slice::from_ref(&candidates));
         let revision = self.snapshot()["revision"].clone();
-        let characters = self.run["accept_cast_characters"].clone();
+        let mut characters = self.run["accept_cast_characters"].clone();
+        let mut seen = std::collections::BTreeSet::new();
+        for binding in characters.as_array_mut().unwrap() {
+            let id = binding["logical_character_id"].as_str().unwrap().to_owned();
+            if !seen.insert(id) && confirmed {
+                binding["confirmed_merge"] = json!(true);
+            }
+        }
         self.send(
             "accept_cast",
             json!({"proposal":candidates,"base_revision":revision,"characters":characters}),
@@ -245,7 +296,16 @@ fn real_cast_describe_cannot_read_the_version_2_reading_so_nothing_is_planned() 
 fn real_reconcile_output_is_adopted_comparing_mention_sets_as_a_set() {
     let mut book = Real::open();
     book.analyse_to_reconcile();
-    let [item] = book.requests().try_into().unwrap();
+    // One reconcile per chapter prefix; the last is the real run's book-wide one.
+    let requests = book.requests();
+    assert_eq!(
+        requests
+            .iter()
+            .map(|q| q["chapter_id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["chapter-1", "chapter-2"]
+    );
+    let item = requests[1].clone();
     let run = book.real_run(&item["derivation_key"]);
     let output = book
         .store
@@ -259,12 +319,21 @@ fn real_reconcile_output_is_adopted_comparing_mention_sets_as_a_set() {
     book.reconcile(false);
     // Attribution is planned on the real candidates, granted the payload and
     // the mention sets it dereferences: no reading_book, raw_book or source.
+    // Chapter 1 uses candidates reconciled from chapter 1 only (R5).
     let requests = book.requests();
     assert_eq!(requests.len(), 2);
-    for item in &requests {
+    for (index, item) in requests.iter().enumerate() {
         let request = req(item);
         assert_eq!(request["operation_id"], "cast.attribute");
-        assert_eq!(request["payload"]["cast_candidates"], run["output"]);
+        let candidates = r(&request["payload"]["cast_candidates"]);
+        let doc = book
+            .store
+            .json(&candidates, std::slice::from_ref(&candidates))
+            .unwrap();
+        assert_eq!(doc["mention_sets"].as_array().unwrap().len(), index + 1);
+        if index == 1 {
+            assert_eq!(request["payload"]["cast_candidates"], run["output"]);
+        }
         assert!(request["payload"].get("constraints").is_none());
         let grants: Vec<ArtifactRef> =
             serde_json::from_value(request["input_artifacts"].clone()).unwrap();
@@ -273,16 +342,14 @@ fn real_reconcile_output_is_adopted_comparing_mention_sets_as_a_set() {
             .map(|g| g.schema_id.as_str())
             .collect::<Vec<_>>();
         kinds.sort();
-        assert_eq!(
-            kinds,
-            [
-                "whisperbook.cast_candidates",
-                "whisperbook.chapter_slice",
-                "whisperbook.mentions",
-                "whisperbook.mentions",
-                "whisperbook.segmentation"
-            ]
-        );
+        let mut expected = vec![
+            "whisperbook.cast_candidates",
+            "whisperbook.chapter_slice",
+            "whisperbook.segmentation",
+        ];
+        expected.extend(std::iter::repeat_n("whisperbook.mentions", index + 1));
+        expected.sort();
+        assert_eq!(kinds, expected);
     }
 }
 
@@ -291,7 +358,19 @@ fn real_reconcile_output_is_adopted_comparing_mention_sets_as_a_set() {
 #[test]
 fn accept_cast_binds_real_slice_candidates_through_slice_recomputation() {
     let mut book = Real::open();
-    let receipt = book.accept_real_cast();
+    // The run mapped each name's chapter-1 and chapter-2 candidates onto one
+    // character without saying the listener confirmed it: a silent merge (R3).
+    let before = book.snapshot();
+    let refused = book.accept_real_cast(false);
+    assert!(!refused.accepted);
+    let error = refused.error.unwrap();
+    assert_eq!(error["code"], "invalid_input");
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("unconfirmed_merge"));
+    assert_eq!(book.snapshot()["characters"], before["characters"]);
+    let receipt = book.accept_real_cast(true);
     assert!(receipt.accepted, "{:?}", receipt.error);
     let source = std::fs::read(
         root().join("objects").join(
@@ -332,7 +411,7 @@ fn accept_cast_binds_real_slice_candidates_through_slice_recomputation() {
     reading["chapters"][1]["title"] = json!("Chapitre deux");
     let retitled = stale.store.write_json(&reading).unwrap();
     stale.accept(&[retitled]);
-    let receipt = stale.accept_real_cast();
+    let receipt = stale.accept_real_cast(true);
     assert!(receipt.accepted, "{:?}", receipt.error);
     let characters = stale.snapshot()["characters"].clone();
     for id in ["char-marie", "char-pierre"] {
@@ -433,7 +512,7 @@ fn only_speaker_corrections_reach_real_attribution_requests_by_span_id() {
 #[test]
 fn real_scripts_follow_the_pinned_voice_entry_languages() {
     let mut book = Real::open();
-    assert!(book.accept_real_cast().accepted);
+    assert!(book.accept_real_cast(true).accepted);
     let scripts = [
         r(&book.run["scripts"]["chapter-1"]),
         r(&book.run["scripts"]["chapter-2"]),

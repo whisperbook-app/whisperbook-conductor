@@ -346,11 +346,14 @@ impl AnalysisPlan {
     }
 }
 
-/// Wanted analysis of the accepted reading: per chapter segment then mentions,
-/// one book-wide reconcile over every chapter's mention set (as hosts do today),
-/// then per chapter attribute. A request is wanted once its inputs are adopted.
-/// Its key is computed from current inputs only, so an unchanged chapter of a
-/// new revision finds its earlier results by key and needs no new work.
+/// Wanted analysis of the accepted reading: per chapter segment then mentions;
+/// then, per chapter N in reading order, one reconcile over the mention sets of
+/// chapters 1..=N and the attribution of N with those candidates. Chapter N's
+/// attribution therefore uses nothing from beyond chapter N (the spoiler rule),
+/// and an edit in a later chapter changes no earlier chapter's key. A request
+/// is wanted once its inputs are adopted; chapter N's reconcile waits for the
+/// mentions of every chapter up to N. Keys are computed from current inputs
+/// only, so an unchanged chapter of a new revision finds its earlier results.
 pub fn plan(input: &AnalysisInputs<'_>) -> Result<AnalysisPlan> {
     let mut plan = AnalysisPlan {
         mode: input.mode,
@@ -378,7 +381,7 @@ pub fn plan(input: &AnalysisInputs<'_>) -> Result<AnalysisPlan> {
                 .ok_or_else(|| invalid("chapter_id must be a string"))
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut analysed = vec![];
+    let mut analysed = BTreeMap::new();
     for chapter in &chapters {
         let (basis_field, basis) = if slice_mode {
             let slice = chapter_slice(input.reading, chapter)?;
@@ -410,35 +413,36 @@ pub fn plan(input: &AnalysisInputs<'_>) -> Result<AnalysisPlan> {
         let mention_set = input.adopted.get(&mentions.derivation_key).cloned();
         plan.wanted.push(mentions);
         if let Some(mention_set) = mention_set {
-            analysed.push((
-                chapter,
-                basis_field,
-                basis,
-                segmentation.output,
-                mention_set.output,
-            ));
+            analysed.insert(
+                *chapter,
+                (basis_field, basis, segmentation.output, mention_set.output),
+            );
         }
     }
-    if chapters.is_empty() || analysed.len() != chapters.len() {
-        return Ok(plan);
-    }
-    let reconcile = request(
-        "cast.reconcile",
-        None,
-        json!({"mention_sets":analysed.iter().map(|a|&a.4).collect::<Vec<_>>()}),
-        &[],
-        profile,
-    )?;
-    let candidates = input.adopted.get(&reconcile.derivation_key).cloned();
-    plan.wanted.push(reconcile);
-    let Some(candidates) = candidates else {
-        return Ok(plan);
-    };
     let has_speaker = input
         .corrections
         .iter()
         .any(|c| c.correction["kind"] == "speaker");
-    for (chapter, basis_field, basis, segmentation, mentions) in analysed {
+    let mut prefix = vec![];
+    for chapter in &chapters {
+        // Chapters up to and including this one, in reading order; a chapter
+        // whose mentions are missing holds back every later chapter.
+        let Some((basis_field, basis, segmentation, mentions)) = analysed.remove(chapter) else {
+            break;
+        };
+        prefix.push(mentions.clone());
+        let reconcile = request(
+            "cast.reconcile",
+            Some(chapter),
+            json!({"mention_sets":prefix}),
+            &[],
+            profile,
+        )?;
+        let candidates = input.adopted.get(&reconcile.derivation_key).cloned();
+        plan.wanted.push(reconcile);
+        let Some(candidates) = candidates else {
+            continue;
+        };
         let mut payload = json!({basis_field:basis,"segmentation":segmentation,"cast_candidates":candidates.output});
         // Slice mode only: this chapter's speaker corrections, each placed on
         // the one span that governs it (docs/protocol.md). A chapter with none
@@ -563,7 +567,13 @@ pub fn adoption_decision(
     {
         return Err(invalid(format!("expected {schema} version {version}")));
     }
-    if let Some(chapter) = &wanted.chapter_id {
+    // A reconcile request names the chapter whose prefix it covers; its output
+    // carries no chapter or text of its own, only the requested mention sets.
+    if let Some(chapter) = wanted
+        .chapter_id
+        .as_ref()
+        .filter(|_| operation_id != "cast.reconcile")
+    {
         if operation_id != "cast.attribute" && document["chapter_id"] != json!(chapter) {
             return Err(Error::domain(
                 "dependency_mismatch",

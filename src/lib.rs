@@ -6,6 +6,7 @@ pub mod authority;
 pub mod capabilities;
 pub mod ffi;
 pub mod grants;
+pub mod identity;
 pub mod language;
 pub mod planner;
 pub mod protocol;

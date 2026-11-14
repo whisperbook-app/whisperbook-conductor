@@ -49,14 +49,17 @@ The initial host flow is:
 1. `open_book` with `source_snapshot`, a pinned Voice `profile` and full
    `input_artifacts` grants. Accept a `reading_book` and proposal artifacts using
    `accept_artifacts {artifacts,input_artifacts}`.
-2. Accept candidate-to-logical-character mappings explicitly using `accept_cast
-   {proposal,base_revision,characters:[{candidate_id,logical_character_id,aliases}]}`.
+2. Optionally accept characters explicitly using `accept_cast
+   {proposal,base_revision,characters:[{candidate_id,logical_character_id,aliases,confirmed_merge?}]}`.
    The proposal's immutable `base_cast` must match the current cast snapshot;
    changing only its integer command revision cannot reconcile a stale proposal.
    Verified mention evidence is projected through its exact source map into
-   immutable source anchors on accepted characters. Equal labels do not merge
-   characters; bindings remain explicit host decisions. Evidence-free manual
-   identities remain legal and carry no invented anchors.
+   immutable source anchors on accepted characters. Mapping a candidate onto an
+   existing character is accepted only when their anchored lines overlap, or
+   with `confirmed_merge:true` from the listener; mapping it to a new id when
+   its lines are another character's is refused. Equal labels never bind.
+   Evidence-free manual identities remain legal and carry no invented anchors.
+   A Script may also name candidates nobody accepted (see "Character identity").
 3. Accept each planned `script` artifact. Use snapshot `script_refs[chapter_id]`
    for rendering; these refer to effective, corrected scripts. Snapshot `script`
    is the last accepted base input. Accepted utterance IDs are stable hashes of
@@ -88,8 +91,11 @@ the same canonical key may be reused after a new equivalent preparation.
 adapter and version, and advertise the profile on all four Cast operations.
 `work` then adds `analysis:{mode,requests,ready}`, each request
 `{chapter_id|null,derivation_key,request}` with a complete dispatchable Request:
-per chapter `cast.segment` and `cast.mentions`, one book-wide `cast.reconcile`,
-then per chapter `cast.attribute`. The mode is `chapter_slice` when segment,
+per chapter `cast.segment` and `cast.mentions`; then per chapter N, in reading
+order, a `cast.reconcile` over the mention sets of chapters 1..=N (its
+`chapter_id` is N) and N's `cast.attribute` with those candidates. Chapter N's
+attribution therefore uses nothing from beyond chapter N, and an edit in a
+later chapter neither changes an earlier chapter's keys nor schedules work for it. The mode is `chapter_slice` when segment,
 mentions and attribute honour `cast.chapter_slice.v1` (on the pinned entry when
 it lists `features`), read `chapter_slice` and version-2 segmentation, attribute
 and reconcile read version-2 mentions, and outputs are version 2. Requests then
@@ -122,6 +128,36 @@ its voice binding language becomes the render language, and
 when nothing matching is recorded. Text corrections keep block languages:
 replacement text takes the language of the last byte it replaces. Voice
 `voice.prepare` work items for a Script v2 carry `required_features`.
+
+## Character identity
+
+Accepted characters are a register the Conductor keeps; cast candidates are
+derived and recomputed freely (docs/adr/0006). The rules live in the pure
+module `identity` and are applied by `authority::register`:
+
+- A candidate is an accepted character by an explicit listener act, or when its
+  anchored lines (mentions resolved to source anchors) overlap the character's:
+  within the chapters where both have lines, at least half of each side's lines
+  are the other's (`identity::overlap`). Labels never bind, so two Catherines
+  stay two characters.
+- A candidate nobody accepted is a derived identity (`lc-…`) that Scripts may
+  name. It becomes an accepted character, keeping its id, when one of its lines
+  is first heard (`record_playback`) or the listener acts on it (`set_voice`, a
+  speaker correction, `merge_characters`, `separate_characters`).
+- Accepted characters are never merged automatically. Unaccepted candidates of
+  two analyses merge only on strong evidence: at least two shared lines and two
+  thirds of each side, counted before the listening position.
+- Evidence that two identities are one person (overlapping lines, or an equal
+  label without overlap) is a proposal. Snapshot `identity_proposals` lists the
+  ones whose evidence the listener has already passed, ranked and capped at
+  five; the rest wait. `merge_characters {logical_character_id,
+  into_logical_character_id}` merges (published as a cast_snapshot redirect);
+  `separate_characters {logical_character_ids:[a,b]}` says they are two people.
+- A speaker known only by descriptions is one identity per chapter.
+- A line keeps the speaker it was heard as, and a character keeps the voice it
+  was first heard in, until the listener chooses another with `set_voice`.
+
+`describe` advertises `conductor.character_identity.v1` for these extensions.
 
 ## Corrections and listening
 

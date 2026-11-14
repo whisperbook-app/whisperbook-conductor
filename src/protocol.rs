@@ -10,7 +10,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-pub const FEATURES: [&str; 8] = [
+pub const FEATURES: [&str; 9] = [
     "conductor.chapter_selection.v1",
     "conductor.undo_correction.v1",
     "conductor.snapshot.v2",
@@ -22,6 +22,10 @@ pub const FEATURES: [&str; 8] = [
     "conductor.cast_analysis.v1",
     // set_voice_capabilities, voice_language_policy and read_as in effective Scripts.
     "conductor.voice_languages.v1",
+    // Local extension: identity by anchored lines, derived candidates until heard,
+    // accept_cast confirmed_merge, merge_characters, separate_characters and
+    // snapshot identity_proposals (docs/adr/0006).
+    "conductor.character_identity.v1",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

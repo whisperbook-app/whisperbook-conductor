@@ -1,0 +1,677 @@
+//! Character identity through the Conductor's commands: derived candidates
+//! until heard (R2), listener-only merges (R3), proposals withheld until
+//! reached (R5), description-scoped speakers (R6), heard voices that never
+//! change by themselves (R7), and a database from before these rules.
+use serde_json::{json, Value};
+use whisperbook_conductor::{
+    artifact::{digest, ArtifactRef, Store},
+    authority::render_key,
+    planner::{self, PlanPayload},
+    BookCommand, CommandReceipt, Conductor,
+};
+
+/// Chapter blocks: a narration sentence, then dialogue sentences.
+const BLOCKS: [(&str, &str, &[&str]); 3] = [
+    (
+        "c1",
+        "Marie came in. Hello, said Marie. Fine, said Marie.",
+        &["Marie came in.", "Hello, said Marie.", "Fine, said Marie."],
+    ),
+    (
+        "c2",
+        "Marie came back. Hi, said Marie.",
+        &["Marie came back.", "Hi, said Marie."],
+    ),
+    (
+        "c3",
+        "The waiter bowed. Soup, said the waiter.",
+        &["The waiter bowed.", "Soup, said the waiter."],
+    ),
+];
+
+/// (candidate id, labels, evidence as (mention set, mention id)).
+type CandidateSpec<'a> = (&'a str, &'a [&'a str], Vec<(ArtifactRef, String)>);
+
+struct Book {
+    dir: tempfile::TempDir,
+    store: Store,
+    conductor: Conductor,
+    reading: ArtifactRef,
+    reading_doc: Value,
+    library: ArtifactRef,
+    next: u64,
+}
+fn profile() -> Value {
+    json!({"profile_id":"external-native-v1","adapter_id":"whisperbook-voice","adapter_version":"0.1.0","model_assets":[],"settings":{}})
+}
+fn block_id(chapter: &str) -> String {
+    format!("b{}", &chapter[1..])
+}
+fn block_text(chapter: &str) -> &'static str {
+    BLOCKS.iter().find(|b| b.0 == chapter).unwrap().1
+}
+/// Byte range of the `nth` occurrence of `word` in a chapter's block.
+fn find(chapter: &str, word: &str, nth: usize) -> (usize, usize) {
+    let start = block_text(chapter).match_indices(word).nth(nth).unwrap().0;
+    (start, start + word.len())
+}
+
+impl Book {
+    fn open() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("store"));
+        let text = BLOCKS.iter().map(|b| b.1).collect::<Vec<_>>().join("\n");
+        let source_text = ArtifactRef {
+            schema_id: "whisperbook.source_bytes".into(),
+            schema_version: 1,
+            sha256: digest(text.as_bytes()),
+            media_type: "text/plain".into(),
+            byte_length: text.len() as u64,
+        };
+        store.write(&source_text, text.as_bytes()).unwrap();
+        let source = store.write_json(&json!({"schema_id":"whisperbook.source_snapshot","schema_version":1,"source_name":"identity.txt","media_type":"text/plain","language":"en","content":source_text})).unwrap();
+        let (mut raw_blocks, mut reading_blocks, mut map, mut chapters) =
+            (vec![], vec![], vec![], vec![]);
+        let mut offset = 0;
+        for (chapter, text, _) in BLOCKS {
+            let id = block_id(chapter);
+            raw_blocks.push(json!({"block_id":id,"text":text,"source_range":{"start":offset,"end":offset+text.len()}}));
+            reading_blocks.push(json!({"block_id":id,"text":text,"role":"narration","source_ranges":[{"start":offset,"end":offset+text.len()}]}));
+            map.push(json!({"block_id":id,"reading_range":{"start":0,"end":text.len()},"raw_block_id":id,"raw_range":{"start":0,"end":text.len()}}));
+            chapters.push(json!({"chapter_id":chapter,"title":chapter,"block_ids":[id]}));
+            offset += text.len() + 1;
+        }
+        let raw = store.write_json(&json!({"schema_id":"whisperbook.raw_book","schema_version":1,"source_snapshot":source,"source_text":source_text,"blocks":raw_blocks,"language":"en","coverage":{"status":"complete"}})).unwrap();
+        let reading_doc = json!({"schema_id":"whisperbook.reading_book","schema_version":1,"raw_book":raw,"language":"en","chapters":chapters,"blocks":reading_blocks,"coverage":{"status":"complete"},"source_map":map});
+        let reading = store.write_json(&reading_doc).unwrap();
+        let voices = ["v1", "v2", "v3"].iter().map(|v| json!({"voice_id":v,"engine_id":"test-fixture","preset_id":v,"language":"en","license":"test-only","model_assets":[]})).collect::<Vec<_>>();
+        let library = store.write_json(&json!({"schema_id":"whisperbook.voice_library","schema_version":1,"voices":voices})).unwrap();
+        let conductor =
+            Conductor::open_with_store(dir.path().join("book.db"), store.clone()).unwrap();
+        let mut book = Self {
+            dir,
+            store,
+            conductor,
+            reading: reading.clone(),
+            reading_doc,
+            library,
+            next: 0,
+        };
+        let grants = book.store.closure(std::slice::from_ref(&source)).unwrap();
+        book.ok(
+            "open_book",
+            json!({"source_snapshot":source,"profile":profile(),"input_artifacts":grants}),
+        );
+        book.accept(&reading);
+        book
+    }
+    fn snap(&self) -> Value {
+        self.conductor.observe("book", 0).unwrap().snapshot
+    }
+    fn send(&mut self, kind: &str, payload: Value) -> CommandReceipt {
+        self.next += 1;
+        let expected_revision = if kind == "open_book" {
+            0
+        } else {
+            self.snap()["revision"].as_u64().unwrap()
+        };
+        self.conductor
+            .command(BookCommand {
+                command_id: format!("cmd-{}", self.next),
+                book_id: "book".into(),
+                expected_revision,
+                command_type: kind.into(),
+                payload,
+            })
+            .unwrap()
+    }
+    fn ok(&mut self, kind: &str, payload: Value) -> CommandReceipt {
+        let receipt = self.send(kind, payload);
+        assert!(receipt.accepted, "{kind}: {:?}", receipt.error);
+        receipt
+    }
+    fn accept(&mut self, artifact: &ArtifactRef) -> CommandReceipt {
+        let grants = self.store.closure(std::slice::from_ref(artifact)).unwrap();
+        self.ok(
+            "accept_artifacts",
+            json!({"artifacts":[artifact],"input_artifacts":grants}),
+        )
+    }
+    fn segmentation(&self, chapter: &str) -> Value {
+        let text = block_text(chapter);
+        let spans = BLOCKS.iter().find(|b| b.0 == chapter).unwrap().2.iter().enumerate().map(|(i, sentence)| {
+            let start = text.find(sentence).unwrap();
+            json!({"span_id":format!("{chapter}-s{i}"),"block_id":block_id(chapter),"range":{"start":start,"end":start+sentence.len()},"kind":if i == 0 {"narration"} else {"dialogue"}})
+        }).collect::<Vec<_>>();
+        json!({"schema_id":"whisperbook.segmentation","schema_version":1,"reading_book":self.reading,"chapter_id":chapter,"spans":spans})
+    }
+    /// A chapter's mention set: each (word, occurrence, kind).
+    fn mentions(&mut self, chapter: &str, words: &[(&str, usize, &str)]) -> ArtifactRef {
+        let segmentation = self.store.write_json(&self.segmentation(chapter)).unwrap();
+        let mentions = words.iter().map(|(word, nth, kind)| {
+            let (start, end) = find(chapter, word, *nth);
+            json!({"mention_id":format!("{chapter}-{word}-{nth}"),"block_id":block_id(chapter),"range":{"start":start,"end":end},"text":word,"kind":kind})
+        }).collect::<Vec<_>>();
+        self.store.write_json(&json!({"schema_id":"whisperbook.mentions","schema_version":1,"reading_book":self.reading,"segmentation":segmentation,"chapter_id":chapter,"mentions":mentions})).unwrap()
+    }
+    /// A cast_candidates artifact: (candidate id, labels, evidence (mention set, mention id)).
+    fn candidates(
+        &mut self,
+        sets: &[&ArtifactRef],
+        candidates: &[CandidateSpec<'_>],
+        base: Value,
+    ) -> ArtifactRef {
+        let candidates = candidates.iter().map(|(id, labels, evidence)| json!({"candidate_id":id,"labels":labels,"evidence":evidence.iter().map(|(set, mention)| json!({"mentions":set,"mention_id":mention})).collect::<Vec<_>>()})).collect::<Vec<_>>();
+        self.store.write_json(&json!({"schema_id":"whisperbook.cast_candidates","schema_version":1,"mention_sets":sets,"candidates":candidates,"base_cast":base})).unwrap()
+    }
+    /// Plan and accept a chapter's Script: every dialogue span spoken by
+    /// `speaker`, suggested `voice`; the narrator is v1.
+    fn script(
+        &mut self,
+        chapter: &str,
+        cast: &ArtifactRef,
+        speaker: &str,
+        voice: &str,
+    ) -> ArtifactRef {
+        let segmentation = self.segmentation(chapter);
+        let segmentation_ref = self.store.write_json(&segmentation).unwrap();
+        let decisions = segmentation["spans"].as_array().unwrap().iter().map(|s| {
+            if s["kind"] == "narration" {
+                json!({"span_id":s["span_id"],"speaker_kind":"narrator","confidence":null,"alternatives":[]})
+            } else {
+                json!({"span_id":s["span_id"],"speaker_kind":"candidate","candidate_id":speaker,"confidence":null,"alternatives":[]})
+            }
+        }).collect::<Vec<_>>();
+        let attribution = json!({"schema_id":"whisperbook.attribution","schema_version":1,"reading_book":self.reading,"segmentation":segmentation_ref,"cast_candidates":cast,"decisions":decisions});
+        let attribution_ref = self.store.write_json(&attribution).unwrap();
+        let assignment = json!({"schema_id":"whisperbook.voice_assignment","schema_version":1,"cast_candidates":cast,"voice_library":self.library,"assignments":[{"speaker_kind":"candidate","candidate_id":speaker,"voice_id":voice}],"narrator_voice_id":"v1"});
+        let assignment_ref = self.store.write_json(&assignment).unwrap();
+        let payload: PlanPayload = serde_json::from_value(json!({"reading_book":self.reading,"segmentation":segmentation_ref,"attribution":attribution_ref,"voice_assignment":assignment_ref})).unwrap();
+        let script = planner::plan(
+            &payload,
+            &self.reading_doc,
+            &segmentation,
+            &attribution,
+            &assignment,
+        )
+        .unwrap();
+        let script = self.store.write_json(&script).unwrap();
+        self.accept(&script);
+        script
+    }
+    fn utterance(&self, chapter: &str, index: usize) -> Value {
+        self.snap()["utterances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|u| u["chapter_id"] == chapter)
+            .nth(index)
+            .unwrap()
+            .clone()
+    }
+    /// Prepare, synthesize, adopt and hear one line completely.
+    fn hear(&mut self, chapter: &str, index: usize) {
+        let u = self.utterance(chapter, index);
+        let snap = self.snap();
+        let script_ref: ArtifactRef =
+            serde_json::from_value(snap["script_refs"][chapter].clone()).unwrap();
+        let text = u["text"].as_str().unwrap();
+        let base = u["range"]["start"].as_u64().unwrap() as usize;
+        let segments = text.char_indices().map(|(i, c)| json!({"reading_range":{"start":base+i,"end":base+i+c.len_utf8()},"engine_range":{"start":i,"end":i+c.len_utf8()}})).collect::<Vec<_>>();
+        let map = self.store.write_json(&json!({"schema_id":"whisperbook.realized_text_map","schema_version":1,"script":script_ref,"utterance_id":u["script_utterance_id"],"engine_text":text,"segments":segments,"realization_version":"test-v1"})).unwrap();
+        let mut render = json!({"schema_id":"whisperbook.render_request","schema_version":1,"script":script_ref,"realized_text_map":map,"utterance_id":u["script_utterance_id"],"engine_text":text,"voice_id":u["voice_id"],"engine_id":u["voice_binding"]["engine_id"],"preset_id":u["voice_binding"]["preset_id"],"language":u["voice_binding"]["language"],"model_assets":u["voice_binding"]["model_assets"],"settings":{"sample_rate":16000,"rate_wpm":175,"voice_binding_version":"1","engine_state_sha256":"test-fixture-only","profile_hash":"test-fixture-only"},"variant_id":u["variant_id"]});
+        let key = render_key(&render, &snap["profile"]).unwrap();
+        render["settings"]["effective_key"] = json!(key);
+        let render = self.store.write_json(&render).unwrap();
+        self.accept(&render);
+        let audio = vec![0u8; 200];
+        let audio_ref = ArtifactRef {
+            schema_id: "whisperbook.audio_bytes".into(),
+            schema_version: 1,
+            sha256: digest(&audio),
+            media_type: "audio/pcm".into(),
+            byte_length: 200,
+        };
+        self.store.write(&audio_ref, &audio).unwrap();
+        let take = self.store.write_json(&json!({"schema_id":"whisperbook.take","schema_version":1,"render_request":render,"audio":audio_ref,"take_id":format!("take-{}", self.next),"sample_rate":16000,"channels":1,"sample_frames":100,"encoding":"pcm_s16le","variant_id":u["variant_id"]})).unwrap();
+        let grants = self.store.closure(std::slice::from_ref(&take)).unwrap();
+        self.ok("adopt_take", json!({"logical_utterance_id":u["logical_utterance_id"],"take":take,"derivation_key":key,"quality":{"accepted":true,"diagnostic":false,"reason":"Synthetic fixture tests host policy only"},"input_artifacts":grants}));
+        self.ok(
+            "record_playback",
+            json!({"logical_utterance_id":u["logical_utterance_id"],"take":take,"start_frame":0,"end_frame":100}),
+        );
+    }
+    fn proposals(&self) -> Value {
+        self.snap()
+            .get("identity_proposals")
+            .cloned()
+            .unwrap_or(json!([]))
+    }
+}
+fn ids(evidence: &[(&ArtifactRef, &str)]) -> Vec<(ArtifactRef, String)> {
+    evidence
+        .iter()
+        .map(|(set, id)| ((*set).clone(), id.to_string()))
+        .collect()
+}
+
+/// R2, R1, R7: a candidate stays derived until its first line is heard; then
+/// it is an accepted character, recognised by its lines under a new label,
+/// and its voice survives a re-analysis and a new chapter that suggest others.
+#[test]
+fn a_heard_line_commits_its_speaker_and_its_voice() {
+    let mut book = Book::open();
+    let m1 = book.mentions(
+        "c1",
+        &[
+            ("Marie", 0, "name"),
+            ("Marie", 1, "name"),
+            ("Marie", 2, "name"),
+        ],
+    );
+    let cast = book.candidates(
+        &[&m1],
+        &[(
+            "marie-1",
+            &["Marie"],
+            ids(&[
+                (&m1, "c1-Marie-0"),
+                (&m1, "c1-Marie-1"),
+                (&m1, "c1-Marie-2"),
+            ]),
+        )],
+        Value::Null,
+    );
+    book.script("c1", &cast, "marie-1", "v2");
+    // Nobody heard or accepted Marie: no accepted character, a derived identity.
+    let snap = book.snap();
+    assert_eq!(snap["characters"], json!({}));
+    assert_eq!(snap["cast_snapshot"]["characters"], json!([]));
+    let derived = book.utterance("c1", 1)["logical_character_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(derived.starts_with("lc-"));
+    assert_eq!(
+        book.utterance("c1", 2)["logical_character_id"],
+        derived.as_str()
+    );
+    assert_eq!(book.utterance("c1", 1)["voice_id"], "v2");
+
+    book.hear("c1", 1);
+    let snap = book.snap();
+    let marie = &snap["characters"][&derived];
+    assert_eq!(marie["aliases"], json!(["Marie"]));
+    assert_eq!(marie["anchors"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        snap["cast_snapshot"]["bindings"][0]["candidate_id"],
+        "marie-1"
+    );
+    let unheard_key = book.utterance("c1", 2)["wanted_key"].clone();
+
+    // A re-analysis of chapter 1 with another label and id, same lines, suggesting v3.
+    let relabelled = book.candidates(
+        &[&m1],
+        &[(
+            "arnoux",
+            &["Mme Arnoux"],
+            ids(&[
+                (&m1, "c1-Marie-0"),
+                (&m1, "c1-Marie-1"),
+                (&m1, "c1-Marie-2"),
+            ]),
+        )],
+        Value::Null,
+    );
+    book.script("c1", &relabelled, "arnoux", "v3");
+    for index in [1, 2] {
+        let u = book.utterance("c1", index);
+        assert_eq!(
+            u["logical_character_id"],
+            derived.as_str(),
+            "bound by its lines"
+        );
+        assert_eq!(u["voice_id"], "v2", "heard voice kept");
+    }
+    assert_eq!(book.utterance("c1", 2)["wanted_key"], unheard_key);
+
+    // A new chapter whose analysis groups chapter 1's Marie with chapter 3's speaker.
+    let m3 = book.mentions("c3", &[("waiter", 0, "name")]);
+    let wide = book.candidates(
+        &[&m1, &m3],
+        &[(
+            "marie-wide",
+            &["Marie"],
+            ids(&[
+                (&m1, "c1-Marie-0"),
+                (&m1, "c1-Marie-1"),
+                (&m3, "c3-waiter-0"),
+            ]),
+        )],
+        Value::Null,
+    );
+    book.script("c3", &wide, "marie-wide", "v3");
+    let u = book.utterance("c3", 1);
+    assert_eq!(u["logical_character_id"], derived.as_str());
+    assert_eq!(u["voice_id"], "v2");
+    assert_eq!(book.utterance("c1", 2)["wanted_key"], unheard_key);
+}
+
+/// R1, R3, R5: the same name in a later chapter is a separate derived
+/// identity; the question appears only once the listener has reached that
+/// name; accept_cast cannot merge them silently; the listener's merge can.
+#[test]
+fn the_same_name_later_is_asked_once_reached_and_merged_only_by_the_listener() {
+    let mut book = Book::open();
+    let m1 = book.mentions(
+        "c1",
+        &[
+            ("Marie", 0, "name"),
+            ("Marie", 1, "name"),
+            ("Marie", 2, "name"),
+        ],
+    );
+    let cast1 = book.candidates(
+        &[&m1],
+        &[(
+            "marie-1",
+            &["Marie"],
+            ids(&[(&m1, "c1-Marie-0"), (&m1, "c1-Marie-1")]),
+        )],
+        Value::Null,
+    );
+    book.script("c1", &cast1, "marie-1", "v2");
+    book.hear("c1", 1);
+    let marie = book.utterance("c1", 1)["logical_character_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // Chapter 2, analysed per chapter: its Marie shares no line with chapter 1's.
+    let m2 = book.mentions("c2", &[("Marie", 0, "name"), ("Marie", 1, "name")]);
+    let cast2 = book.candidates(
+        &[&m1, &m2],
+        &[(
+            "marie-2",
+            &["Marie"],
+            ids(&[(&m2, "c2-Marie-0"), (&m2, "c2-Marie-1")]),
+        )],
+        Value::Null,
+    );
+    book.script("c2", &cast2, "marie-2", "v3");
+    let later = book.utterance("c2", 1)["logical_character_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(later, marie, "an equal name never binds");
+    assert_eq!(book.utterance("c2", 1)["voice_id"], "v3");
+    assert_eq!(
+        book.proposals(),
+        json!([]),
+        "chapter 2's Marie is not reached yet"
+    );
+
+    // The listener reaches chapter 2's first "Marie": now it may be asked.
+    book.hear("c2", 0);
+    let proposals = book.proposals();
+    assert_eq!(proposals.as_array().unwrap().len(), 1);
+    assert_eq!(proposals[0]["basis"], "same_label");
+    assert_eq!(proposals[0]["label"], "marie");
+    let parties = proposals[0]["parties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["logical_character_id"].as_str().unwrap().to_owned(),
+                p["accepted"].as_bool().unwrap(),
+            )
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        parties,
+        [(marie.clone(), true), (later.clone(), false)].into()
+    );
+    // Its evidence is only what the listener has passed.
+    assert!(proposals[0]["evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|a| a["quote"] == "Marie"));
+
+    // Mapping chapter 2's candidate onto Marie by accept_cast is a merge: refused...
+    book.accept(&cast2);
+    let base = book.snap()["cast_snapshot_ref"].clone();
+    let proposal = book.candidates(
+        &[&m1, &m2],
+        &[(
+            "marie-2",
+            &["Marie"],
+            ids(&[(&m2, "c2-Marie-0"), (&m2, "c2-Marie-1")]),
+        )],
+        base,
+    );
+    book.accept(&proposal);
+    let refused = book.send("accept_cast", json!({"proposal":proposal,"base_revision":book.snap()["revision"],"characters":[{"candidate_id":"marie-2","logical_character_id":marie,"aliases":["Marie"]}]}));
+    assert!(!refused.accepted);
+    assert!(refused.error.unwrap()["message"]
+        .as_str()
+        .unwrap()
+        .contains("unconfirmed_merge"));
+    // ...and the listener's merge command merges, with the heard character's voice.
+    let receipt = book.ok(
+        "merge_characters",
+        json!({"logical_character_id":later,"into_logical_character_id":marie}),
+    );
+    assert!(receipt.result["affected_utterance_ids"]
+        .as_array()
+        .unwrap()
+        .contains(&book.utterance("c2", 1)["logical_utterance_id"]));
+    let u = book.utterance("c2", 1);
+    assert_eq!(u["logical_character_id"], marie.as_str());
+    assert_eq!(u["voice_id"], "v2");
+    let snap = book.snap();
+    assert_eq!(
+        snap["cast_snapshot"]["redirects"],
+        json!([{"from_logical_character_id":later,"to_logical_character_id":marie}])
+    );
+    assert!(snap["characters"].get(&later).is_none());
+    assert_eq!(book.proposals(), json!([]));
+}
+
+/// The listener says two same-named characters are two people: not asked again.
+#[test]
+fn separated_characters_are_not_asked_about_again() {
+    let mut book = Book::open();
+    let m1 = book.mentions("c1", &[("Marie", 0, "name"), ("Marie", 1, "name")]);
+    let cast1 = book.candidates(
+        &[&m1],
+        &[(
+            "marie-1",
+            &["Marie"],
+            ids(&[(&m1, "c1-Marie-0"), (&m1, "c1-Marie-1")]),
+        )],
+        Value::Null,
+    );
+    book.script("c1", &cast1, "marie-1", "v2");
+    book.hear("c1", 1);
+    let m2 = book.mentions("c2", &[("Marie", 0, "name"), ("Marie", 1, "name")]);
+    let cast2 = book.candidates(
+        &[&m1, &m2],
+        &[(
+            "marie-2",
+            &["Marie"],
+            ids(&[(&m2, "c2-Marie-0"), (&m2, "c2-Marie-1")]),
+        )],
+        Value::Null,
+    );
+    book.script("c2", &cast2, "marie-2", "v3");
+    book.hear("c2", 0);
+    assert_eq!(book.proposals().as_array().unwrap().len(), 1);
+    let a = book.utterance("c1", 1)["logical_character_id"].clone();
+    let b = book.utterance("c2", 1)["logical_character_id"].clone();
+    book.ok(
+        "separate_characters",
+        json!({"logical_character_ids":[a,b]}),
+    );
+    assert_eq!(book.proposals(), json!([]));
+    // Acting on the derived one accepted it, under its own id and voice.
+    let snap = book.snap();
+    assert!(snap["characters"].get(b.as_str().unwrap()).is_some());
+    assert_eq!(book.utterance("c2", 1)["voice_id"], "v3");
+}
+
+/// R6: a speaker known only by a description is one identity per chapter,
+/// even when one analysis groups the waiters of two chapters.
+#[test]
+fn a_description_only_speaker_stays_in_its_chapter() {
+    let mut book = Book::open();
+    let m1 = book.mentions("c1", &[("Marie", 0, "description")]);
+    let m3 = book.mentions(
+        "c3",
+        &[("waiter", 0, "description"), ("waiter", 1, "description")],
+    );
+    // A book-wide analysis whose one description-only group spans both chapters.
+    let cast = book.candidates(
+        &[&m1, &m3],
+        &[(
+            "someone",
+            &["someone"],
+            ids(&[
+                (&m1, "c1-Marie-0"),
+                (&m3, "c3-waiter-0"),
+                (&m3, "c3-waiter-1"),
+            ]),
+        )],
+        Value::Null,
+    );
+    book.script("c1", &cast, "someone", "v2");
+    book.script("c3", &cast, "someone", "v2");
+    let first = book.utterance("c1", 1)["logical_character_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let third = book.utterance("c3", 1)["logical_character_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(first, third, "one identity per chapter");
+    book.hear("c1", 1);
+    let snap = book.snap();
+    let accepted = &snap["characters"][&first];
+    // Accepted with chapter 1's anchor only, and chapter 3's waiter stays derived.
+    assert_eq!(accepted["anchors"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        book.utterance("c3", 1)["logical_character_id"],
+        third.as_str()
+    );
+    assert!(snap["characters"].get(&third).is_none());
+    book.hear("c3", 0);
+    assert_eq!(
+        book.proposals(),
+        json!([]),
+        "descriptions are never asked across chapters"
+    );
+}
+
+/// A database written before these rules: no identity state and no stored
+/// anchors. It opens, keeps its accepted characters, recognises them by the
+/// evidence of the proposals they were accepted from, and freezes the voice
+/// of a character it had already heard.
+#[test]
+fn a_database_from_before_the_identity_rules_keeps_its_characters() {
+    let mut book = Book::open();
+    let m1 = book.mentions(
+        "c1",
+        &[
+            ("Marie", 0, "name"),
+            ("Marie", 1, "name"),
+            ("Marie", 2, "name"),
+        ],
+    );
+    let cast = book.candidates(
+        &[&m1],
+        &[(
+            "marie-1",
+            &["Marie"],
+            ids(&[
+                (&m1, "c1-Marie-0"),
+                (&m1, "c1-Marie-1"),
+                (&m1, "c1-Marie-2"),
+            ]),
+        )],
+        Value::Null,
+    );
+    book.accept(&cast);
+    book.ok("accept_cast", json!({"proposal":cast,"base_revision":book.snap()["revision"],"characters":[{"candidate_id":"marie-1","logical_character_id":"marie","aliases":["Marie"]}]}));
+    book.script("c1", &cast, "marie-1", "v2");
+    book.hear("c1", 1);
+    let before = book.snap();
+
+    // Rewrite the stored state as an older release wrote it.
+    let path = book.dir.path().join("book.db");
+    book.conductor =
+        Conductor::open_with_store(book.dir.path().join("other.db"), book.store.clone()).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let raw: String = db
+        .query_row("SELECT state FROM books WHERE book_id='book'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let mut state: Value = serde_json::from_str(&raw).unwrap();
+    state.as_object_mut().unwrap().remove("identity");
+    state["characters"]["marie"]["anchors"] = json!([]);
+    db.execute(
+        "UPDATE books SET state=?1 WHERE book_id='book'",
+        [serde_json::to_string(&state).unwrap()],
+    )
+    .unwrap();
+    drop(db);
+    book.conductor = Conductor::open_with_store(&path, book.store.clone()).unwrap();
+    assert_eq!(
+        book.snap()["characters"]["marie"]["aliases"],
+        before["characters"]["marie"]["aliases"]
+    );
+    assert_eq!(
+        book.snap()["characters"]["marie"]["anchors"],
+        json!([]),
+        "anchors are not fabricated"
+    );
+
+    // A re-analysis with another label suggesting v3: the unheard line is still
+    // Marie's by the evidence of the stored binding, in the voice she was heard in.
+    let relabelled = book.candidates(
+        &[&m1],
+        &[(
+            "arnoux",
+            &["Mme Arnoux"],
+            ids(&[
+                (&m1, "c1-Marie-0"),
+                (&m1, "c1-Marie-1"),
+                (&m1, "c1-Marie-2"),
+            ]),
+        )],
+        Value::Null,
+    );
+    book.script("c1", &relabelled, "arnoux", "v3");
+    for index in [1, 2] {
+        let u = book.utterance("c1", index);
+        assert_eq!(u["logical_character_id"], "marie");
+        assert_eq!(u["voice_id"], "v2");
+    }
+    assert_eq!(
+        book.snap()["cast_snapshot"]["characters"],
+        before["cast_snapshot"]["characters"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .map(|c| {
+                        let mut c = c.clone();
+                        c["anchors"] = json!([]);
+                        c
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .map(Value::from)
+            .unwrap()
+    );
+}
