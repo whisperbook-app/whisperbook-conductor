@@ -3,11 +3,14 @@
 //! result adoption decisions. No store, clock or database; the authority runs it.
 use crate::{
     artifact::{key, reference, ArtifactRef},
+    capabilities::Capabilities,
+    planner::TextRange,
+    protocol::Request,
     Error, Result,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const CHAPTER_SLICE_FEATURE: &str = "cast.chapter_slice.v1";
 /// The only reading block fields a slice carries (docs/payloads.md).
@@ -126,99 +129,137 @@ pub fn derivation_projection(
     json!({"operation_id":operation_id,"operation_version":1,"payload":payload,"execution_profile":execution_profile,"required_features":features})
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnalysisMode {
     WholeBook,
     ChapterSlice,
+    /// The pinned Cast processor cannot read what this book would send it;
+    /// nothing is planned (docs/conductor-api.md#cast-analysis).
+    Unavailable,
 }
 
-/// Slice mode needs the whole analysis chain to understand slices: segment,
-/// mentions and attribute advertise the feature, accept `chapter_slice` v1 and
-/// the version-2 inputs they will receive, and emit version 2; reconcile accepts
-/// version-2 mention sets. Anything less keeps today's whole-book requests, so
-/// one book never mixes modes inside its dependency chain.
-pub fn analysis_mode(capabilities: &Value) -> AnalysisMode {
-    /// (operation, required input versions, required version-2 output).
-    type Need = (
-        &'static str,
-        &'static [(&'static str, u64)],
-        Option<(&'static str, u64)>,
-    );
-    const NEEDS: [Need; 4] = [
-        (
-            "cast.segment",
-            &[("whisperbook.chapter_slice", 1)],
-            Some(("whisperbook.segmentation", 2)),
-        ),
-        (
-            "cast.mentions",
-            &[
-                ("whisperbook.chapter_slice", 1),
-                ("whisperbook.segmentation", 2),
-            ],
-            Some(("whisperbook.mentions", 2)),
-        ),
+/// An input artifact version a whole-book request needs and the processor does not advertise.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MissingInput {
+    pub operation_id: String,
+    pub schema_id: String,
+    pub version: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModeDecision {
+    pub mode: AnalysisMode,
+    /// Nonempty exactly when `mode` is `unavailable`.
+    pub missing_input_versions: Vec<MissingInput>,
+}
+
+/// (operation, input versions it must accept, version-2 output it must emit).
+type Need = (
+    &'static str,
+    &'static [(&'static str, u64)],
+    Option<(&'static str, u64)>,
+);
+const SLICE_NEEDS: [Need; 4] = [
+    (
+        "cast.segment",
+        &[("whisperbook.chapter_slice", 1)],
+        Some(("whisperbook.segmentation", 2)),
+    ),
+    (
+        "cast.mentions",
+        &[
+            ("whisperbook.chapter_slice", 1),
+            ("whisperbook.segmentation", 2),
+        ],
+        Some(("whisperbook.mentions", 2)),
+    ),
+    (
+        "cast.attribute",
+        &[
+            ("whisperbook.chapter_slice", 1),
+            ("whisperbook.segmentation", 2),
+            // It dereferences cast_candidates.mention_sets.
+            ("whisperbook.mentions", 2),
+        ],
+        Some(("whisperbook.attribution", 2)),
+    ),
+    ("cast.reconcile", &[("whisperbook.mentions", 2)], None),
+];
+
+/// The analysis mode for the pinned Cast processor and the accepted reading's
+/// schema version (docs/conductor-api.md#cast-analysis):
+/// `chapter_slice` when segment, mentions and attribute honour
+/// `cast.chapter_slice.v1` (on the pinned entry when it lists `features`), read
+/// `chapter_slice` v1 and version-2 segmentation (and attribute version-2
+/// mentions) and emit version 2, and reconcile reads version-2 mentions;
+/// otherwise `whole_book` when segment, mentions and attribute read the
+/// accepted reading_book version (mentions and attribute also segmentation v1)
+/// and reconcile reads version-1 mentions; otherwise `unavailable`, listing the
+/// whole-book input versions the processor does not advertise.
+pub fn analysis_mode(
+    capabilities: &Capabilities,
+    profile: &Value,
+    reading_version: u64,
+) -> ModeDecision {
+    let slice = SLICE_NEEDS.iter().all(|(operation, inputs, output)| {
+        capabilities.operation(operation).is_some_and(|op| {
+            inputs.iter().all(|(schema, v)| op.accepts(schema, *v))
+                && output.is_none_or(|(schema, v)| {
+                    op.emits(schema, v) && op.supports(op.entry(profile), CHAPTER_SLICE_FEATURE)
+                })
+        })
+    });
+    if slice {
+        return ModeDecision {
+            mode: AnalysisMode::ChapterSlice,
+            missing_input_versions: vec![],
+        };
+    }
+    let whole: [(&str, &str, u64); 6] = [
+        ("cast.segment", "whisperbook.reading_book", reading_version),
+        ("cast.mentions", "whisperbook.reading_book", reading_version),
+        ("cast.mentions", "whisperbook.segmentation", 1),
+        ("cast.reconcile", "whisperbook.mentions", 1),
         (
             "cast.attribute",
-            &[
-                ("whisperbook.chapter_slice", 1),
-                ("whisperbook.segmentation", 2),
-            ],
-            Some(("whisperbook.attribution", 2)),
+            "whisperbook.reading_book",
+            reading_version,
         ),
-        ("cast.reconcile", &[("whisperbook.mentions", 2)], None),
+        ("cast.attribute", "whisperbook.segmentation", 1),
     ];
-    let has = |list: &Value, schema: &str, version: u64| {
-        list.as_array().into_iter().flatten().any(|entry| {
-            entry["schema_id"] == schema
-                && entry["versions"]
-                    .as_array()
-                    .is_some_and(|v| v.iter().any(|n| n == version))
+    let missing = whole
+        .iter()
+        .filter(|(operation, schema, v)| {
+            !capabilities
+                .operation(operation)
+                .is_some_and(|op| op.accepts(schema, *v))
         })
-    };
-    let supported = NEEDS.iter().all(|(operation, inputs, output)| {
-        capabilities["operations"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|op| {
-                op["operation_id"] == *operation
-                    && op["operation_versions"]
-                        .as_array()
-                        .is_some_and(|v| v.iter().any(|n| n == 1))
-                    && (output.is_none()
-                        || op["features"]
-                            .as_array()
-                            .is_some_and(|f| f.iter().any(|f| f == CHAPTER_SLICE_FEATURE)))
-                    && inputs.iter().all(|(schema, version)| {
-                        has(&op["input_schema_versions"], schema, *version)
-                    })
-                    && output.is_none_or(|(schema, version)| {
-                        has(&op["output_schema_versions"], schema, version)
-                    })
-            })
-    });
-    if supported {
-        AnalysisMode::ChapterSlice
-    } else {
-        AnalysisMode::WholeBook
+        .map(|(operation, schema, version)| MissingInput {
+            operation_id: (*operation).into(),
+            schema_id: (*schema).into(),
+            version: *version,
+        })
+        .collect::<Vec<_>>();
+    ModeDecision {
+        mode: if missing.is_empty() {
+            AnalysisMode::WholeBook
+        } else {
+            AnalysisMode::Unavailable
+        },
+        missing_input_versions: missing,
     }
 }
 
-/// One wanted Cast request. `input_artifacts` holds the payload's direct
-/// references; the runner adds their transitive closure before dispatch.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// One wanted Cast request in the contract's work shape
+/// `{chapter_id|null, derivation_key, request}`. `request.input_artifacts`
+/// holds the payload's direct references; the runner replaces it with the
+/// dereferenced set or the transitive closure before handing it out.
+#[derive(Debug, Clone, Serialize)]
 pub struct AnalysisRequest {
-    pub operation_id: String,
-    pub operation_version: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub chapter_id: Option<String>,
     pub derivation_key: String,
-    pub payload: Value,
-    pub required_features: Vec<String>,
-    pub execution_profile: Value,
-    pub input_artifacts: Vec<ArtifactRef>,
+    pub request: Request,
 }
 fn request(
     operation_id: &str,
@@ -229,37 +270,19 @@ fn request(
 ) -> Result<AnalysisRequest> {
     let projection =
         derivation_projection(operation_id, &payload, execution_profile, required_features);
-    let mut input_artifacts = vec![];
-    collect_refs(&payload, &mut input_artifacts)?;
+    let input_artifacts = crate::grants::payload_refs(&payload)?;
     Ok(AnalysisRequest {
-        operation_id: operation_id.into(),
-        operation_version: 1,
         chapter_id: chapter_id.map(Into::into),
         derivation_key: key(&projection)?,
-        payload,
-        required_features: projection["required_features"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|f| f.as_str().map(Into::into))
-            .collect(),
-        execution_profile: execution_profile.clone(),
-        input_artifacts,
+        request: Request {
+            operation_id: operation_id.into(),
+            operation_version: 1,
+            payload,
+            input_artifacts,
+            required_features: serde_json::from_value(projection["required_features"].clone())?,
+            execution_profile: serde_json::from_value(execution_profile.clone())?,
+        },
     })
-}
-fn collect_refs(value: &Value, out: &mut Vec<ArtifactRef>) -> Result<()> {
-    match value {
-        Value::Object(map) if map.contains_key("sha256") && map.contains_key("schema_id") => {
-            let r: ArtifactRef = serde_json::from_value(value.clone())?;
-            if !out.contains(&r) {
-                out.push(r);
-            }
-        }
-        Value::Object(map) => map.values().try_for_each(|v| collect_refs(v, out))?,
-        Value::Array(list) => list.iter().try_for_each(|v| collect_refs(v, out))?,
-        _ => {}
-    }
-    Ok(())
 }
 
 /// A result adopted by the Conductor for exactly one derivation key.
@@ -271,15 +294,24 @@ pub struct AdoptedAnalysis {
     pub output: ArtifactRef,
 }
 
+/// An active correction attached to one reading block range, in durable order.
+#[derive(Debug, Clone)]
+pub struct PlacedCorrection {
+    pub block_id: String,
+    pub range: TextRange,
+    pub correction: Value,
+}
+
 /// Inputs of one planning pass; everything is already accepted durable state.
 pub struct AnalysisInputs<'a> {
     pub mode: AnalysisMode,
     pub execution_profile: &'a Value,
     pub reading_ref: &'a ArtifactRef,
     pub reading: &'a Value,
-    /// Active corrections attached inside each chapter, in durable order.
-    pub chapter_constraints: &'a BTreeMap<String, Vec<Value>>,
+    pub corrections: &'a [PlacedCorrection],
     pub adopted: &'a BTreeMap<String, AdoptedAnalysis>,
+    /// Reads an adopted artifact (segmentation, to place speaker corrections on spans).
+    pub load: &'a dyn Fn(&ArtifactRef) -> Result<Value>,
 }
 
 /// Every chapter whose segmentation and attribution are adopted for the current text.
@@ -292,7 +324,7 @@ pub struct ChapterAnalysis {
     pub attribution: ArtifactRef,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct AnalysisPlan {
     pub mode: AnalysisMode,
     /// Every request whose inputs exist, adopted or not, in dependency order.
@@ -320,6 +352,15 @@ impl AnalysisPlan {
 /// Its key is computed from current inputs only, so an unchanged chapter of a
 /// new revision finds its earlier results by key and needs no new work.
 pub fn plan(input: &AnalysisInputs<'_>) -> Result<AnalysisPlan> {
+    let mut plan = AnalysisPlan {
+        mode: input.mode,
+        wanted: vec![],
+        artifacts: vec![],
+        ready: vec![],
+    };
+    if input.mode == AnalysisMode::Unavailable {
+        return Ok(plan);
+    }
     let slice_mode = input.mode == AnalysisMode::ChapterSlice;
     let features = if slice_mode {
         vec![CHAPTER_SLICE_FEATURE.to_owned()]
@@ -327,12 +368,6 @@ pub fn plan(input: &AnalysisInputs<'_>) -> Result<AnalysisPlan> {
         vec![]
     };
     let profile = input.execution_profile;
-    let mut plan = AnalysisPlan {
-        mode: input.mode,
-        wanted: vec![],
-        artifacts: vec![],
-        ready: vec![],
-    };
     let chapters = input.reading["chapters"]
         .as_array()
         .ok_or_else(|| invalid("missing reading chapters"))?
@@ -399,17 +434,22 @@ pub fn plan(input: &AnalysisInputs<'_>) -> Result<AnalysisPlan> {
     let Some(candidates) = candidates else {
         return Ok(plan);
     };
+    let has_speaker = input
+        .corrections
+        .iter()
+        .any(|c| c.correction["kind"] == "speaker");
     for (chapter, basis_field, basis, segmentation, mentions) in analysed {
         let mut payload = json!({basis_field:basis,"segmentation":segmentation,"cast_candidates":candidates.output});
-        // Speaker knowledge placed in this chapter only; see docs/protocol.md.
-        if let Some(corrections) = input
-            .chapter_constraints
-            .get(*chapter)
-            .filter(|list| slice_mode && !list.is_empty())
-        {
-            let constraints = json!({"schema_id":"whisperbook.corrections","schema_version":1,"corrections":corrections});
-            payload["constraints"] = json!(reference(&constraints)?);
-            plan.artifacts.push(constraints);
+        // Slice mode only: this chapter's speaker corrections, each placed on
+        // the one span that governs it (docs/protocol.md). A chapter with none
+        // passes no constraints; whole-book requests never carry them.
+        if slice_mode && has_speaker {
+            let constraints = span_constraints(&(input.load)(&segmentation)?, input.corrections);
+            if !constraints.is_empty() {
+                let constraints = json!({"schema_id":"whisperbook.corrections","schema_version":1,"corrections":constraints});
+                payload["constraints"] = json!(reference(&constraints)?);
+                plan.artifacts.push(constraints);
+            }
         }
         let attribute = request("cast.attribute", Some(chapter), payload, &features, profile)?;
         if let Some(attribution) = input.adopted.get(&attribute.derivation_key) {
@@ -426,29 +466,40 @@ pub fn plan(input: &AnalysisInputs<'_>) -> Result<AnalysisPlan> {
     Ok(plan)
 }
 
-/// Group active attached corrections by the chapter containing their block.
-pub fn chapter_constraints(
-    reading: &Value,
-    placed: &[(String, Value)],
-) -> BTreeMap<String, Vec<Value>> {
-    let mut grouped: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    for chapter in reading["chapters"].as_array().into_iter().flatten() {
-        let Some(id) = chapter["chapter_id"].as_str() else {
-            continue;
-        };
-        for (block, correction) in placed {
-            if chapter["block_ids"]
-                .as_array()
-                .is_some_and(|ids| ids.iter().any(|b| b == block))
-            {
-                grouped
-                    .entry(id.into())
-                    .or_default()
-                    .push(correction.clone());
-            }
-        }
-    }
-    grouped
+/// Slice-mode constraints of one chapter: its speaker corrections only, each
+/// with `logical_target_id` set to the span id of the one segmentation span
+/// containing the correction's placement. Other kinds are never sent, and a
+/// correction no single span contains is not sent: the Conductor applies every
+/// accepted speaker correction to its own utterances regardless.
+pub fn span_constraints(segmentation: &Value, corrections: &[PlacedCorrection]) -> Vec<Value> {
+    let spans = segmentation["spans"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    corrections
+        .iter()
+        .filter(|c| c.correction["kind"] == "speaker")
+        .filter_map(|c| {
+            let containing = spans
+                .iter()
+                .filter(|s| {
+                    s["block_id"] == c.block_id.as_str()
+                        && s["range"]["start"]
+                            .as_u64()
+                            .is_some_and(|start| start as usize <= c.range.start)
+                        && s["range"]["end"]
+                            .as_u64()
+                            .is_some_and(|end| c.range.end <= end as usize)
+                })
+                .collect::<Vec<_>>();
+            let [span] = containing.as_slice() else {
+                return None;
+            };
+            let mut correction = c.correction.clone();
+            correction["logical_target_id"] = span["span_id"].clone();
+            Some(correction)
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -461,7 +512,8 @@ pub enum AdoptionDecision {
 /// Decide whether a processor result is adopted for the accepted reading.
 /// The key must be currently wanted; a version-2 result must name the slice
 /// that recomputing its chapter from `reading` yields; a version-1 result must
-/// name `reading_ref`; and its declared inputs must be the requested ones.
+/// name `reading_ref`; and its declared inputs must be the requested ones,
+/// `mention_sets` compared as a set (Cast writes it in ascending digest order).
 pub fn adoption_decision(
     plan: &AnalysisPlan,
     reading_ref: &ArtifactRef,
@@ -480,7 +532,7 @@ pub fn adoption_decision(
             "no wanted analysis of the accepted reading has this derivation key".into(),
         ));
     };
-    if wanted.operation_id != operation_id {
+    if wanted.request.operation_id != operation_id {
         return Err(Error::domain(
             "dependency_mismatch",
             "derivation key belongs to another operation",
@@ -531,7 +583,13 @@ pub fn adoption_decision(
         }
     }
     for link in links {
-        if document[*link] != wanted.payload[*link] {
+        let (actual, requested) = (&document[*link], &wanted.request.payload[*link]);
+        let same = if *link == "mention_sets" {
+            as_set(actual).is_some_and(|set| Some(set) == as_set(requested))
+        } else {
+            actual == requested
+        };
+        if !same {
             return Err(Error::domain(
                 "dependency_mismatch",
                 format!("result {link} differs from the requested input"),
@@ -544,121 +602,243 @@ pub fn adoption_decision(
         output: output.clone(),
     }))
 }
+/// A reference array as a set of exact references; None if it repeats one.
+fn as_set(list: &Value) -> Option<BTreeSet<ArtifactRef>> {
+    let items: Vec<ArtifactRef> = serde_json::from_value(list.clone()).ok()?;
+    let set = items.iter().cloned().collect::<BTreeSet<_>>();
+    (set.len() == items.len()).then_some(set)
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn s(id: &str, v: &[u64]) -> Value {
+        json!({"schema_id":format!("whisperbook.{id}"),"versions":v})
+    }
+    fn profile() -> Value {
+        json!({"profile_id":"p","adapter_id":"cast","adapter_version":"1","model_assets":[],"settings":{}})
+    }
     fn op(id: &str, features: &[&str], inputs: Value, outputs: Value) -> Value {
-        json!({"operation_id":id,"operation_versions":[1],"features":features,"input_schema_versions":inputs,"output_schema_versions":outputs})
+        json!({"operation_id":id,"operation_versions":[1],"features":features,"input_schema_versions":inputs,"output_schema_versions":outputs,"languages":["fr"],"media_types":[],"profiles":[profile()]})
     }
     fn full() -> Vec<Value> {
-        let s = |id: &str, v: &[u64]| json!({"schema_id":id,"versions":v});
         let f = &[CHAPTER_SLICE_FEATURE];
         vec![
             op(
                 "cast.segment",
                 f,
-                json!([
-                    s("whisperbook.chapter_slice", &[1]),
-                    s("whisperbook.reading_book", &[1, 2])
-                ]),
-                json!([s("whisperbook.segmentation", &[1, 2])]),
+                json!([s("chapter_slice", &[1]), s("reading_book", &[1, 2])]),
+                json!([s("segmentation", &[1, 2])]),
             ),
             op(
                 "cast.mentions",
                 f,
                 json!([
-                    s("whisperbook.chapter_slice", &[1]),
-                    s("whisperbook.segmentation", &[1, 2])
+                    s("chapter_slice", &[1]),
+                    s("reading_book", &[1, 2]),
+                    s("segmentation", &[1, 2])
                 ]),
-                json!([s("whisperbook.mentions", &[1, 2])]),
+                json!([s("mentions", &[1, 2])]),
             ),
             op(
                 "cast.attribute",
                 f,
                 json!([
-                    s("whisperbook.chapter_slice", &[1]),
-                    s("whisperbook.segmentation", &[1, 2])
+                    s("chapter_slice", &[1]),
+                    s("reading_book", &[1, 2]),
+                    s("segmentation", &[1, 2]),
+                    s("mentions", &[1, 2])
                 ]),
-                json!([s("whisperbook.attribution", &[1, 2])]),
+                json!([s("attribution", &[1, 2])]),
             ),
             op(
                 "cast.reconcile",
                 &[],
-                json!([s("whisperbook.mentions", &[1, 2])]),
-                json!([s("whisperbook.cast_candidates", &[1])]),
+                json!([s("mentions", &[1, 2])]),
+                json!([s("cast_candidates", &[1])]),
             ),
         ]
+    }
+    fn caps(ops: Vec<Value>) -> Capabilities {
+        Capabilities::parse(&json!({"wire_version":"1.2.0","adapter_id":"cast","adapter_version":"1","diagnostic":false,"operations":ops})).unwrap()
     }
 
     #[test]
     fn analysis_mode_table() {
-        let with = |ops: Vec<Value>| json!({"operations":ops});
         let edit = |index: usize, field: &str, value: Value| {
             let mut ops = full();
             ops[index][field] = value;
-            with(ops)
+            ops
         };
-        let cases = [
-            ("all advertised", with(full()), AnalysisMode::ChapterSlice),
-            ("no operations", with(vec![]), AnalysisMode::WholeBook),
+        let entry_features = |features: Value| {
+            let mut ops = full();
+            for op in &mut ops {
+                op["profiles"][0]["features"] = features.clone();
+            }
+            ops
+        };
+        let v1_only = || {
+            let mut ops = full();
+            for op in &mut ops {
+                op["features"] = json!([]);
+                for input in op["input_schema_versions"].as_array_mut().unwrap() {
+                    if input["schema_id"] == "whisperbook.reading_book" {
+                        input["versions"] = json!([1]);
+                    }
+                }
+            }
+            ops
+        };
+        use AnalysisMode::*;
+        let cases: Vec<(&str, Vec<Value>, u64, AnalysisMode)> = vec![
+            ("all advertised", full(), 2, ChapterSlice),
+            ("no operations", vec![], 1, Unavailable),
             (
                 "segment lacks feature",
                 edit(0, "features", json!([])),
-                AnalysisMode::WholeBook,
+                1,
+                WholeBook,
             ),
             (
                 "mentions lacks feature",
                 edit(1, "features", json!([])),
-                AnalysisMode::WholeBook,
+                2,
+                WholeBook,
             ),
             (
                 "attribute lacks feature",
                 edit(2, "features", json!([])),
-                AnalysisMode::WholeBook,
+                1,
+                WholeBook,
+            ),
+            (
+                "pinned entry lists features without the slice token",
+                entry_features(json!([])),
+                1,
+                WholeBook,
+            ),
+            (
+                "pinned entry honours the slice token",
+                entry_features(json!([CHAPTER_SLICE_FEATURE])),
+                1,
+                ChapterSlice,
             ),
             (
                 "segment cannot read slices",
                 edit(
                     0,
                     "input_schema_versions",
-                    json!([{"schema_id":"whisperbook.reading_book","versions":[1]}]),
+                    json!([s("reading_book", &[1, 2])]),
                 ),
-                AnalysisMode::WholeBook,
+                2,
+                WholeBook,
+            ),
+            (
+                "attribute cannot read version-2 mention sets",
+                edit(
+                    2,
+                    "input_schema_versions",
+                    json!([
+                        s("chapter_slice", &[1]),
+                        s("reading_book", &[1, 2]),
+                        s("segmentation", &[1, 2])
+                    ]),
+                ),
+                1,
+                WholeBook,
             ),
             (
                 "attribute emits only v1",
-                edit(
-                    2,
-                    "output_schema_versions",
-                    json!([{"schema_id":"whisperbook.attribution","versions":[1]}]),
-                ),
-                AnalysisMode::WholeBook,
+                edit(2, "output_schema_versions", json!([s("attribution", &[1])])),
+                1,
+                WholeBook,
             ),
             (
                 "reconcile rejects v2 mention sets",
-                edit(
-                    3,
-                    "input_schema_versions",
-                    json!([{"schema_id":"whisperbook.mentions","versions":[1]}]),
-                ),
-                AnalysisMode::WholeBook,
+                edit(3, "input_schema_versions", json!([s("mentions", &[1])])),
+                1,
+                WholeBook,
             ),
             (
                 "unknown operation version",
                 edit(1, "operation_versions", json!([2])),
-                AnalysisMode::WholeBook,
+                1,
+                Unavailable,
             ),
             (
                 "reconcile missing",
-                with(full().into_iter().take(3).collect()),
-                AnalysisMode::WholeBook,
+                full().into_iter().take(3).collect(),
+                1,
+                Unavailable,
+            ),
+            ("v1 reading, no slices", v1_only(), 1, WholeBook),
+            (
+                "v2 reading, neither slices nor reading_book 2",
+                v1_only(),
+                2,
+                Unavailable,
             ),
         ];
-        for (name, capabilities, expected) in cases {
-            assert_eq!(analysis_mode(&capabilities), expected, "{name}");
+        for (name, ops, version, expected) in cases {
+            let decision = analysis_mode(&caps(ops), &profile(), version);
+            assert_eq!(decision.mode, expected, "{name}");
+            assert_eq!(
+                decision.missing_input_versions.is_empty(),
+                expected != Unavailable,
+                "{name}"
+            );
         }
+        let decision = analysis_mode(&caps(v1_only()), &profile(), 2);
+        assert_eq!(
+            decision
+                .missing_input_versions
+                .iter()
+                .map(|m| (m.operation_id.as_str(), m.schema_id.as_str(), m.version))
+                .collect::<Vec<_>>(),
+            [
+                ("cast.segment", "whisperbook.reading_book", 2),
+                ("cast.mentions", "whisperbook.reading_book", 2),
+                ("cast.attribute", "whisperbook.reading_book", 2),
+            ]
+        );
+    }
+
+    #[test]
+    fn span_constraints_table() {
+        let segmentation = json!({"spans":[
+            {"span_id":"s1","block_id":"b1","range":{"start":0,"end":10},"kind":"narration"},
+            {"span_id":"s2","block_id":"b1","range":{"start":10,"end":20},"kind":"dialogue"},
+            {"span_id":"s3","block_id":"b2","range":{"start":0,"end":5},"kind":"narration"}]});
+        let placed = |id: &str, kind: &str, block: &str, start: usize, end: usize| {
+            PlacedCorrection {
+                block_id: block.into(),
+                range: TextRange { start, end },
+                correction: json!({"correction_id":id,"logical_target_id":"lu-x","kind":kind,"value":"lc-a"}),
+            }
+        };
+        let corrections = [
+            placed("inside-s2", "speaker", "b1", 12, 15),
+            placed("text", "text", "b1", 12, 15),
+            placed("inclusion", "inclusion", "b2", 0, 5),
+            placed("across-spans", "speaker", "b1", 5, 15),
+            placed("other-chapter", "speaker", "b9", 0, 1),
+            placed("exact-s3", "speaker", "b2", 0, 5),
+        ];
+        let result = span_constraints(&segmentation, &corrections);
+        assert_eq!(
+            result
+                .iter()
+                .map(|c| (
+                    c["correction_id"].as_str().unwrap(),
+                    c["logical_target_id"].as_str().unwrap()
+                ))
+                .collect::<Vec<_>>(),
+            [("inside-s2", "s2"), ("exact-s3", "s3")]
+        );
+        // Everything else in the correction is carried by value, unchanged.
+        assert_eq!(result[0]["value"], "lc-a");
+        assert!(span_constraints(&segmentation, &[]).is_empty());
     }
 
     #[test]
@@ -688,23 +868,5 @@ mod tests {
         );
         assert!(!slice_binds(&fixed, "c9", &json!(reference(&slice).unwrap())).unwrap());
         assert!(slice_binds(&fixed, "c1", &json!(reference(&slice).unwrap())).unwrap());
-    }
-
-    #[test]
-    fn chapter_constraints_group_by_containing_chapter() {
-        let reading = json!({"chapters":[{"chapter_id":"c1","block_ids":["b1"]},{"chapter_id":"c2","block_ids":["b2","b3"]}]});
-        let placed = vec![
-            ("b3".to_owned(), json!({"correction_id":"x"})),
-            ("b1".to_owned(), json!({"correction_id":"y"})),
-            ("b2".to_owned(), json!({"correction_id":"z"})),
-            ("gone".to_owned(), json!({"correction_id":"w"})),
-        ];
-        let grouped = chapter_constraints(&reading, &placed);
-        assert_eq!(grouped["c1"], vec![json!({"correction_id":"y"})]);
-        assert_eq!(
-            grouped["c2"],
-            vec![json!({"correction_id":"x"}), json!({"correction_id":"z"})]
-        );
-        assert_eq!(grouped.len(), 2);
     }
 }

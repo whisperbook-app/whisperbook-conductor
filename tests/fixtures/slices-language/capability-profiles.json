@@ -1,0 +1,296 @@
+{
+  "wire_version": "1.2.0",
+  "rule": "A request profile selects the one advertised entry with the identical execution_profile tuple. Its languages are the entry languages, else the operation languages; tags compare exactly, ASCII case-insensitively, with no prefix or region fallback. A required feature needs the entry to list it in features; an entry without features makes no claim.",
+  "tag_cases": [
+    {
+      "id": "same",
+      "requested": "fr",
+      "advertised": [
+        "fr"
+      ],
+      "expected": "match"
+    },
+    {
+      "id": "upper",
+      "requested": "FR",
+      "advertised": [
+        "fr"
+      ],
+      "expected": "match"
+    },
+    {
+      "id": "region-case",
+      "requested": "fr-FR",
+      "advertised": [
+        "FR-fr"
+      ],
+      "expected": "match"
+    },
+    {
+      "id": "no-region-fallback",
+      "requested": "fr",
+      "advertised": [
+        "fr-FR"
+      ],
+      "expected": "no_match"
+    },
+    {
+      "id": "no-prefix-fallback",
+      "requested": "en-GB",
+      "advertised": [
+        "en"
+      ],
+      "expected": "no_match"
+    },
+    {
+      "id": "no-widening",
+      "requested": "en",
+      "advertised": [
+        "en-GB",
+        "en-US"
+      ],
+      "expected": "no_match"
+    },
+    {
+      "id": "script-subtag",
+      "requested": "zh-Hant",
+      "advertised": [
+        "zh"
+      ],
+      "expected": "no_match"
+    }
+  ],
+  "capabilities": {
+    "wire_version": "1.2.0",
+    "adapter_id": "example-voice",
+    "adapter_version": "0.2.0",
+    "diagnostic": false,
+    "operations": [
+      {
+        "operation_id": "voice.prepare",
+        "operation_versions": [
+          1
+        ],
+        "input_schema_versions": [
+          {
+            "schema_id": "whisperbook.script",
+            "versions": [
+              1,
+              2
+            ]
+          }
+        ],
+        "output_schema_versions": [
+          {
+            "schema_id": "whisperbook.render_request",
+            "versions": [
+              1
+            ]
+          },
+          {
+            "schema_id": "whisperbook.realized_text_map",
+            "versions": [
+              1
+            ]
+          }
+        ],
+        "features": [
+          "reading.block_language.v1",
+          "grants.dereferenced.v1"
+        ],
+        "languages": [
+          "en",
+          "fr"
+        ],
+        "media_types": [
+          "application/json"
+        ],
+        "profiles": [
+          {
+            "profile_id": "default",
+            "adapter_id": "example-voice",
+            "adapter_version": "0.2.0",
+            "model_assets": [],
+            "settings": {},
+            "features": [
+              "reading.block_language.v1",
+              "grants.dereferenced.v1"
+            ]
+          },
+          {
+            "profile_id": "default",
+            "adapter_id": "example-voice",
+            "adapter_version": "0.2.0",
+            "model_assets": [],
+            "settings": {
+              "speed": 1.25
+            },
+            "features": [
+              "reading.block_language.v1",
+              "grants.dereferenced.v1"
+            ]
+          },
+          {
+            "profile_id": "french-only",
+            "adapter_id": "example-voice",
+            "adapter_version": "0.2.0",
+            "model_assets": [],
+            "settings": {},
+            "languages": [
+              "fr"
+            ],
+            "features": [
+              "reading.block_language.v1",
+              "grants.dereferenced.v1"
+            ]
+          },
+          {
+            "profile_id": "default",
+            "adapter_id": "example-voice",
+            "adapter_version": "0.1.0",
+            "model_assets": [],
+            "settings": {},
+            "features": []
+          },
+          {
+            "profile_id": "default",
+            "adapter_id": "example-voice",
+            "adapter_version": "0.0.9",
+            "model_assets": [],
+            "settings": {}
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "all-operation-languages",
+      "note": "An entry without languages speaks every operation language.",
+      "operation_id": "voice.prepare",
+      "profile": {
+        "profile_id": "default",
+        "adapter_id": "example-voice",
+        "adapter_version": "0.2.0",
+        "model_assets": [],
+        "settings": {}
+      },
+      "language": "en",
+      "expected": "accept"
+    },
+    {
+      "id": "entry-languages-restrict",
+      "note": "A French-only entry of a multilingual adapter does not speak English.",
+      "operation_id": "voice.prepare",
+      "profile": {
+        "profile_id": "french-only",
+        "adapter_id": "example-voice",
+        "adapter_version": "0.2.0",
+        "model_assets": [],
+        "settings": {}
+      },
+      "language": "en",
+      "expected": "unsupported"
+    },
+    {
+      "id": "entry-language-case-insensitive",
+      "note": "Tags compare ASCII case-insensitively.",
+      "operation_id": "voice.prepare",
+      "profile": {
+        "profile_id": "french-only",
+        "adapter_id": "example-voice",
+        "adapter_version": "0.2.0",
+        "model_assets": [],
+        "settings": {}
+      },
+      "language": "FR",
+      "expected": "accept"
+    },
+    {
+      "id": "setting-value-is-an-entry",
+      "note": "Each accepted value of a setting is its own entry; the same profile_id appears several times.",
+      "operation_id": "voice.prepare",
+      "profile": {
+        "profile_id": "default",
+        "adapter_id": "example-voice",
+        "adapter_version": "0.2.0",
+        "model_assets": [],
+        "settings": {
+          "speed": 1.25
+        }
+      },
+      "language": "fr",
+      "expected": "accept"
+    },
+    {
+      "id": "unadvertised-setting-value",
+      "note": "There is no setting-enum mechanism: a value without its own entry is not advertised.",
+      "operation_id": "voice.prepare",
+      "profile": {
+        "profile_id": "default",
+        "adapter_id": "example-voice",
+        "adapter_version": "0.2.0",
+        "model_assets": [],
+        "settings": {
+          "speed": 1.5
+        }
+      },
+      "language": "fr",
+      "expected": "unsupported"
+    },
+    {
+      "id": "feature-on-current-entry",
+      "operation_id": "voice.prepare",
+      "profile": {
+        "profile_id": "default",
+        "adapter_id": "example-voice",
+        "adapter_version": "0.2.0",
+        "model_assets": [],
+        "settings": {}
+      },
+      "required_feature": "reading.block_language.v1",
+      "expected": "accept"
+    },
+    {
+      "id": "feature-not-on-prior-version-entry",
+      "note": "The prior adapter_version entry of the same profile_id does not honour the feature: the processor answers unsupported.",
+      "operation_id": "voice.prepare",
+      "profile": {
+        "profile_id": "default",
+        "adapter_id": "example-voice",
+        "adapter_version": "0.1.0",
+        "model_assets": [],
+        "settings": {}
+      },
+      "required_feature": "reading.block_language.v1",
+      "expected": "unsupported"
+    },
+    {
+      "id": "feature-not-inferable-without-entry-claim",
+      "note": "An entry without features makes no claim; a host must not infer support from another entry, even of the same profile_id.",
+      "operation_id": "voice.prepare",
+      "profile": {
+        "profile_id": "default",
+        "adapter_id": "example-voice",
+        "adapter_version": "0.0.9",
+        "model_assets": [],
+        "settings": {}
+      },
+      "required_feature": "reading.block_language.v1",
+      "expected": "not_inferable"
+    },
+    {
+      "id": "unknown-feature",
+      "operation_id": "voice.prepare",
+      "profile": {
+        "profile_id": "default",
+        "adapter_id": "example-voice",
+        "adapter_version": "0.2.0",
+        "model_assets": [],
+        "settings": {}
+      },
+      "required_feature": "future.semantic_transform",
+      "expected": "unsupported"
+    }
+  ]
+}

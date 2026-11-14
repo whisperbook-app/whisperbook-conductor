@@ -1,10 +1,14 @@
 //! Pure language decisions for feature `reading.block_language.v1`: effective
 //! language runs of a reading block, span splitting at language boundaries and
 //! the book-voice language policy. No store, clock or database.
-use crate::{planner::TextRange, Error, Result};
+use crate::{
+    capabilities::{language_matches, Capabilities},
+    planner::TextRange,
+    Error, Result,
+};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::collections::BTreeSet;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const BLOCK_LANGUAGE_FEATURE: &str = "reading.block_language.v1";
 
@@ -152,49 +156,109 @@ pub fn validate_reading(reading: &Value) -> Result<()> {
     }
 }
 
-/// Keep a projected block's language ranges consistent with replaced text.
-/// `edits` are ascending, non-overlapping `(original range, replacement byte
-/// length)`. Unedited bytes keep their language; a replacement strictly inside a
-/// tagged range keeps that range's language; a range endpoint inside an edit
-/// moves to the edit's start. Emptied ranges are dropped, and an emptied list is
-/// removed (an empty `language_ranges` is redundant).
-pub fn project_ranges(block: &mut Value, edits: &[(TextRange, usize)]) {
-    let Some(ranges) = block
-        .get("language_ranges")
-        .and_then(Value::as_array)
-        .cloned()
-    else {
-        return;
+/// Apply accepted text replacements to one reading block, keeping its languages
+/// (docs/payloads.md, `conformance/language-projection.json`). `edits` are
+/// `(original range, replacement)` on original positions, ascending and
+/// non-overlapping. Unedited bytes keep their language; replacement text takes
+/// the effective language of the last byte it replaces, and an insertion that
+/// of the byte that follows it, or the block language at the end of the block.
+/// The result is written canonically: adjacent same-language runs merge, a
+/// range equal to the block language is dropped and an empty list is removed.
+/// A block without language fields only has its text replaced.
+pub fn project_block(
+    book_language: &str,
+    block: &Value,
+    edits: &[(TextRange, String)],
+) -> Result<Value> {
+    let text = block["text"]
+        .as_str()
+        .ok_or_else(|| invalid("reading block text must be a string"))?;
+    let block_language = block["language"].as_str().unwrap_or(book_language);
+    let runs = block_runs(book_language, block)?;
+    let language_at = |pos: usize| -> String {
+        runs.iter()
+            .find(|r| r.range.start <= pos && pos < r.range.end)
+            .map_or(block_language, |r| r.language.as_str())
+            .to_owned()
     };
-    let map = |pos: u64| -> u64 {
-        let pos = pos as usize;
-        let mut delta: i128 = 0;
-        for (edit, replacement) in edits {
-            if pos <= edit.start {
-                break;
-            }
-            if pos < edit.end {
-                return (edit.start as i128 + delta) as u64;
-            }
-            delta += *replacement as i128 - (edit.end - edit.start) as i128;
+    // (byte length, language) pieces of the projected text, in order.
+    let mut pieces: Vec<(usize, String)> = vec![];
+    let mut projected = String::with_capacity(text.len());
+    let mut cursor = 0;
+    let keep = |pieces: &mut Vec<(usize, String)>, range: TextRange| {
+        for part in split_by_language(&range, &runs) {
+            pieces.push((part.range.end - part.range.start, part.language));
         }
-        (pos as i128 + delta) as u64
     };
-    let projected = ranges
+    for (range, replacement) in edits {
+        if range.start < cursor || range.slice(text).is_err() {
+            return Err(invalid(
+                "text edits must be ascending, non-overlapping character ranges",
+            ));
+        }
+        keep(
+            &mut pieces,
+            TextRange {
+                start: cursor,
+                end: range.start,
+            },
+        );
+        projected.push_str(&text[cursor..range.start]);
+        let language = if range.end > range.start {
+            language_at(range.end - 1)
+        } else if range.start < text.len() {
+            language_at(range.start)
+        } else {
+            block_language.to_owned()
+        };
+        pieces.push((replacement.len(), language));
+        projected.push_str(replacement);
+        cursor = range.end;
+    }
+    keep(
+        &mut pieces,
+        TextRange {
+            start: cursor,
+            end: text.len(),
+        },
+    );
+    projected.push_str(&text[cursor..]);
+    let mut ranges = vec![];
+    let mut offset = 0;
+    let mut run: Option<(usize, usize, String)> = None;
+    for (length, language) in pieces.into_iter().filter(|(length, _)| *length > 0) {
+        run = match run {
+            Some((start, end, current)) if current == language => {
+                Some((start, end + length, current))
+            }
+            other => {
+                if let Some(done) = other {
+                    ranges.push(done);
+                }
+                Some((offset, offset + length, language))
+            }
+        };
+        offset += length;
+    }
+    ranges.extend(run);
+    let ranges = ranges
         .into_iter()
-        .filter_map(|mut item| {
-            let start = map(item["range"]["start"].as_u64()?);
-            let end = map(item["range"]["end"].as_u64()?);
-            item["range"] = serde_json::json!({"start":start,"end":end});
-            (start < end).then_some(item)
-        })
+        .filter(|(_, _, language)| language != block_language)
+        .map(
+            |(start, end, language)| json!({"range":{"start":start,"end":end},"language":language}),
+        )
         .collect::<Vec<_>>();
-    let object = block.as_object_mut().expect("block is an object");
-    if projected.is_empty() {
+    let mut out = block.clone();
+    let object = out
+        .as_object_mut()
+        .ok_or_else(|| invalid("reading block must be an object"))?;
+    object.insert("text".into(), Value::String(projected));
+    if ranges.is_empty() {
         object.remove("language_ranges");
     } else {
-        object.insert("language_ranges".into(), Value::Array(projected));
+        object.insert("language_ranges".into(), Value::Array(ranges));
     }
+    Ok(out)
 }
 
 fn book_language(reading: &Value) -> Result<&str> {
@@ -267,105 +331,164 @@ pub fn check_script_utterance(reading: &Value, script: &Value, utterance: &Value
     Ok(())
 }
 
-/// The language a voice is asked to speak for one Script utterance: the Script
-/// version 2 utterance language, otherwise the voice-library language already in
-/// `binding`.
+/// When the book voice cannot speak a passage's language, the Conductor reads
+/// it in the book language: `read_as` exists only under a `supported` policy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadAs {
+    pub book_language: String,
+    pub voice_languages: Vec<String>,
+}
+impl ReadAs {
+    /// The render language to set for a text language, if it differs.
+    pub fn read_as(&self, text_language: &str) -> Option<&str> {
+        (!language_matches(text_language, &self.voice_languages))
+            .then_some(self.book_language.as_str())
+    }
+}
+
+/// The Script version 2 utterance `read_as` an effective Script carries: the
+/// book language when the voice does not advertise the utterance language.
+pub fn utterance_read_as<'a>(
+    script: &Value,
+    utterance: &Value,
+    rule: Option<&'a ReadAs>,
+) -> Option<&'a str> {
+    if script["schema_version"] != 2 {
+        return None;
+    }
+    rule.and_then(|rule| rule.read_as(utterance["language"].as_str()?))
+}
+
+/// The render language a voice is asked to speak for one Script utterance:
+/// for Script version 2 `read_as` when the rule sets it, else the utterance
+/// language; for version 1 the voice-library language already in `binding`.
 pub fn utterance_binding(
     mut binding: Value,
     script: &Value,
     script_utterance_id: &str,
+    rule: Option<&ReadAs>,
 ) -> Result<Value> {
     if script["schema_version"] == 2 {
-        let language = script["utterances"]
+        let utterance = script["utterances"]
             .as_array()
             .and_then(|items| {
                 items
                     .iter()
                     .find(|u| u["utterance_id"] == script_utterance_id)
             })
-            .and_then(|u| u["language"].as_str())
+            .filter(|u| u["language"].is_string())
             .ok_or_else(|| Error::domain("invalid_script", "version 2 utterance needs language"))?;
+        let language = utterance_read_as(script, utterance, rule)
+            .or(utterance["language"].as_str())
+            .unwrap_or_default();
         binding["language"] = Value::String(language.into());
     }
     Ok(binding)
 }
 
-/// Outcome of the book-voice language policy.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// Outcome of the book-voice language policy (docs/conductor-api.md#voice-languages).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VoicePolicyStatus {
-    /// The voice adapter advertises every language present in the book.
+    /// The book language is advertised; other passages are read as it.
     Supported,
-    /// At least one language present in the book is not advertised; voice work is withheld.
+    /// The book language itself is not advertised; voice work is withheld.
     Unsupported,
-    /// No capabilities of the pinned voice adapter are known; nothing is withheld.
+    /// No matching capabilities are recorded; nothing is withheld or read_as.
     Unverified,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VoiceLanguagePolicy {
     pub status: VoicePolicyStatus,
-    pub book_languages: Vec<String>,
-    pub advertised_languages: Option<Vec<String>>,
+    pub book_language: String,
+    pub text_languages: Vec<String>,
+    pub voice_languages: Option<Vec<String>>,
     pub missing_languages: Vec<String>,
+    pub read_as_by_chapter: BTreeMap<String, u64>,
 }
 impl VoiceLanguagePolicy {
     pub fn blocks_voice_work(&self) -> bool {
         self.status == VoicePolicyStatus::Unsupported
     }
+    pub fn read_as_rule(&self) -> Option<ReadAs> {
+        match (&self.status, &self.voice_languages) {
+            (VoicePolicyStatus::Supported, Some(languages)) => Some(ReadAs {
+                book_language: self.book_language.clone(),
+                voice_languages: languages.clone(),
+            }),
+            _ => None,
+        }
+    }
 }
 
-/// Book-voice language policy. The engine stays fixed per book, so the pinned
-/// voice adapter must advertise every language present in the book for both
-/// `voice.prepare` and `voice.synthesize`. Tags compare as BCP 47 tags (ASCII
-/// case-insensitive) with no prefix fallback: the contract defines none, and a
-/// fallback would be exactly the silent substitution the protocol forbids.
-pub fn voice_language_policy(
-    book_languages: &BTreeSet<String>,
-    voice_profile: &Value,
-    capabilities: Option<&Value>,
-) -> VoiceLanguagePolicy {
-    let book: Vec<String> = book_languages.iter().cloned().collect();
-    let unverified = || VoiceLanguagePolicy {
-        status: VoicePolicyStatus::Unverified,
-        book_languages: book.clone(),
-        advertised_languages: None,
-        missing_languages: vec![],
-    };
-    let Some(capabilities) = capabilities else {
-        return unverified();
-    };
-    if capabilities["adapter_id"] != voice_profile["adapter_id"] {
-        return unverified();
+/// The languages the pinned voice profile speaks, from a recorded `describe`
+/// document: the pinned entry's `languages`, else its operation's, for both
+/// voice.prepare and voice.synthesize (tags kept in voice.prepare's spelling).
+/// None when the document does not advertise the pinned profile on both.
+pub fn voice_languages(capabilities: &Value, voice_profile: &Value) -> Option<Vec<String>> {
+    let caps = Capabilities::parse(capabilities).ok()?;
+    if caps.adapter_id != voice_profile["adapter_id"].as_str()?
+        || caps.adapter_version != voice_profile["adapter_version"].as_str()?
+    {
+        return None;
     }
-    let advertised = |operation: &str| -> BTreeSet<String> {
-        capabilities["operations"]
+    let speaks = |operation: &str| -> Option<Vec<String>> {
+        let op = caps.operation(operation)?;
+        Some(op.entry_languages(op.entry(voice_profile)?).to_vec())
+    };
+    let synthesize = speaks("voice.synthesize")?;
+    let languages = speaks("voice.prepare")?
+        .into_iter()
+        .filter(|l| language_matches(l, &synthesize))
+        .collect::<BTreeSet<_>>();
+    Some(languages.into_iter().collect())
+}
+
+/// Book-voice language policy. The engine stays fixed per book: without
+/// recorded languages it is `unverified`; when they lack the book language it
+/// is `unsupported` (no fallback); otherwise `supported`, and every Script
+/// version 2 utterance in a language the voice lacks is read in the book
+/// language, counted per chapter with an accepted Script.
+pub fn voice_language_policy(
+    reading: &Value,
+    voice_languages: Option<&[String]>,
+    scripts: &BTreeMap<String, Value>,
+) -> Result<VoiceLanguagePolicy> {
+    let book_language = reading["language"]
+        .as_str()
+        .filter(|l| !l.is_empty())
+        .ok_or_else(|| invalid("reading book language must be a nonempty string"))?
+        .to_owned();
+    let mut policy = VoiceLanguagePolicy {
+        status: VoicePolicyStatus::Unverified,
+        book_language: book_language.clone(),
+        text_languages: book_languages(reading)?.into_iter().collect(),
+        voice_languages: voice_languages.map(<[String]>::to_vec),
+        missing_languages: vec![],
+        read_as_by_chapter: BTreeMap::new(),
+    };
+    let Some(languages) = voice_languages else {
+        return Ok(policy);
+    };
+    if !language_matches(&book_language, languages) {
+        policy.status = VoicePolicyStatus::Unsupported;
+        policy.missing_languages = vec![book_language];
+        return Ok(policy);
+    }
+    policy.status = VoicePolicyStatus::Supported;
+    let rule = policy.read_as_rule();
+    for (chapter, script) in scripts {
+        let count = script["utterances"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|o| o["operation_id"] == operation)
-            .flat_map(|o| o["languages"].as_array().into_iter().flatten())
-            .filter_map(|l| l.as_str().map(|l| l.to_ascii_lowercase()))
-            .collect()
-    };
-    let common: BTreeSet<String> = advertised("voice.prepare")
-        .intersection(&advertised("voice.synthesize"))
-        .cloned()
-        .collect();
-    let missing: Vec<String> = book
-        .iter()
-        .filter(|l| !common.contains(&l.to_ascii_lowercase()))
-        .cloned()
-        .collect();
-    VoiceLanguagePolicy {
-        status: if missing.is_empty() {
-            VoicePolicyStatus::Supported
-        } else {
-            VoicePolicyStatus::Unsupported
-        },
-        book_languages: book,
-        advertised_languages: Some(common.into_iter().collect()),
-        missing_languages: missing,
+            .filter(|u| utterance_read_as(script, u, rule.as_ref()).is_some())
+            .count();
+        policy
+            .read_as_by_chapter
+            .insert(chapter.clone(), count as u64);
     }
+    Ok(policy)
 }
 
 #[cfg(test)]
@@ -518,123 +641,156 @@ mod tests {
 
     #[test]
     fn voice_language_policy_table() {
-        let profile = json!({"adapter_id":"whisperbook-voice"});
-        let caps = |prepare: &[&str], synthesize: &[&str]| {
-            json!({"adapter_id":"whisperbook-voice","operations":[
-                {"operation_id":"voice.prepare","languages":prepare},
-                {"operation_id":"voice.synthesize","languages":synthesize}]})
-        };
-        let langs = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
-        let cases = [
-            (langs(&["fr"]), None, VoicePolicyStatus::Unverified, vec![]),
-            (
-                langs(&["en", "fr"]),
-                Some(caps(&["en", "fr"], &["en", "fr"])),
-                VoicePolicyStatus::Supported,
-                vec![],
-            ),
-            (
-                langs(&["en", "fr"]),
-                Some(caps(&["fr"], &["en", "fr"])),
-                VoicePolicyStatus::Unsupported,
-                vec!["en"],
-            ),
-            (
-                langs(&["en", "fr"]),
-                Some(caps(&["en", "fr"], &["fr"])),
-                VoicePolicyStatus::Unsupported,
-                vec!["en"],
-            ),
-            (
-                langs(&["fr-FR"]),
-                Some(caps(&["FR-fr"], &["fr-fr"])),
-                VoicePolicyStatus::Supported,
-                vec![],
-            ),
-            // No prefix fallback in either direction.
-            (
-                langs(&["fr"]),
-                Some(caps(&["fr-FR"], &["fr-FR"])),
-                VoicePolicyStatus::Unsupported,
-                vec!["fr"],
-            ),
-            (
-                langs(&["en-GB"]),
-                Some(caps(&["en"], &["en"])),
-                VoicePolicyStatus::Unsupported,
-                vec!["en-GB"],
-            ),
-            (
-                langs(&["fr"]),
-                Some(json!({"adapter_id":"other-voice","operations":[]})),
-                VoicePolicyStatus::Unverified,
-                vec![],
-            ),
-        ];
-        for (book, capabilities, status, missing) in cases {
-            let policy = voice_language_policy(&book, &profile, capabilities.as_ref());
-            assert_eq!(policy.status, status, "{book:?} {capabilities:?}");
-            assert_eq!(policy.missing_languages, missing);
-            assert_eq!(
-                policy.blocks_voice_work(),
-                status == VoicePolicyStatus::Unsupported
-            );
-        }
-    }
-
-    #[test]
-    fn projected_language_ranges_follow_replaced_text() {
-        let ranges = |list: &[(usize, usize)]| {
-            json!(list
-                .iter()
-                .map(|(s, e)| json!({"range":{"start":s,"end":e},"language":"en"}))
-                .collect::<Vec<_>>())
-        };
-        type Spans = &'static [(usize, usize)];
-        /// (ranges, edits, expected ranges or None when removed)
-        type Case = (Spans, Vec<(TextRange, usize)>, Option<Spans>);
+        let reading = json!({"schema_version":2,"language":"fr","blocks":[{"text":"a"},{"text":"b","language":"en"}]});
+        let script = json!({"schema_version":2,"utterances":[{"language":"fr"},{"language":"en"},{"language":"EN"}]});
+        let v1_script = json!({"schema_version":1,"utterances":[{}]});
+        let scripts = BTreeMap::from([("c1".to_owned(), script), ("c2".to_owned(), v1_script)]);
+        let langs = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        use VoicePolicyStatus::*;
+        type Case = (
+            Option<Vec<String>>,
+            VoicePolicyStatus,
+            Vec<&'static str>,
+            Vec<(&'static str, u64)>,
+        );
         let cases: Vec<Case> = vec![
-            (&[(0, 25)], vec![(r(16, 21), 6)], Some(&[(0, 26)])), // inside: keeps language
-            (&[(10, 20)], vec![(r(0, 4), 1)], Some(&[(7, 17)])),  // before: shifts
-            (&[(0, 10)], vec![(r(12, 14), 9)], Some(&[(0, 10)])), // after: unchanged
+            (None, Unverified, vec![], vec![]),
             (
-                &[(0, 10), (12, 20)],
-                vec![(r(8, 14), 3)],
-                Some(&[(0, 8), (8, 17)]),
+                Some(langs(&["en", "fr"])),
+                Supported,
+                vec![],
+                vec![("c1", 0), ("c2", 0)],
             ),
-            (&[(4, 6)], vec![(r(2, 8), 1)], None), // swallowed by the edit
+            // The book language is enough: other passages are read in it.
             (
-                &[(0, 5), (10, 15)],
-                vec![(r(1, 2), 0), (r(11, 12), 3)],
-                Some(&[(0, 4), (9, 16)]),
+                Some(langs(&["fr"])),
+                Supported,
+                vec![],
+                vec![("c1", 2), ("c2", 0)],
             ),
+            (
+                Some(langs(&["FR"])),
+                Supported,
+                vec![],
+                vec![("c1", 2), ("c2", 0)],
+            ),
+            // Without the book language there is no fallback.
+            (Some(langs(&["en"])), Unsupported, vec!["fr"], vec![]),
+            (Some(langs(&["fr-FR"])), Unsupported, vec!["fr"], vec![]),
+            (Some(vec![]), Unsupported, vec!["fr"], vec![]),
         ];
-        for (before, edits, expected) in cases {
-            let mut block = json!({"text":"x","language_ranges":ranges(before)});
-            project_ranges(&mut block, &edits);
-            match expected {
-                Some(after) => assert_eq!(block["language_ranges"], ranges(after), "{before:?}"),
-                None => assert!(block.get("language_ranges").is_none(), "{before:?}"),
-            }
+        for (voice, status, missing, read_as) in cases {
+            let policy = voice_language_policy(&reading, voice.as_deref(), &scripts).unwrap();
+            assert_eq!(policy.status, status, "{voice:?}");
+            assert_eq!(policy.book_language, "fr");
+            assert_eq!(policy.text_languages, ["en", "fr"]);
+            assert_eq!(policy.missing_languages, missing, "{voice:?}");
+            assert_eq!(
+                policy
+                    .read_as_by_chapter
+                    .iter()
+                    .map(|(c, n)| (c.as_str(), *n))
+                    .collect::<Vec<_>>(),
+                read_as,
+                "{voice:?}"
+            );
+            assert_eq!(policy.blocks_voice_work(), status == Unsupported);
+            assert_eq!(policy.read_as_rule().is_some(), status == Supported);
         }
-        let mut untagged = json!({"text":"x"});
-        project_ranges(&mut untagged, &[(r(0, 1), 3)]);
-        assert_eq!(untagged, json!({"text":"x"}));
     }
 
     #[test]
-    fn utterance_binding_follows_script_version() {
+    fn voice_languages_come_from_the_pinned_entry() {
+        let entry = |id: &str, languages: Option<&[&str]>| {
+            let mut e = json!({"profile_id":id,"adapter_id":"voice","adapter_version":"1.1.0","model_assets":[],"settings":{}});
+            if let Some(l) = languages {
+                e["languages"] = json!(l);
+            }
+            e
+        };
+        let op = |id: &str, languages: &[&str], entries: Vec<Value>| json!({"operation_id":id,"operation_versions":[1],"input_schema_versions":[],"output_schema_versions":[],"features":[],"languages":languages,"media_types":[],"profiles":entries});
+        let caps = |prepare: Value, synthesize: Value| json!({"wire_version":"1.2.0","adapter_id":"voice","adapter_version":"1.1.0","diagnostic":false,"operations":[prepare,synthesize]});
+        let pinned = |id: &str| json!({"profile_id":id,"adapter_id":"voice","adapter_version":"1.1.0","model_assets":[],"settings":{}});
+        let both = caps(
+            op(
+                "voice.prepare",
+                &["en", "fr"],
+                vec![entry("multi", None), entry("piper-fr", Some(&["fr"]))],
+            ),
+            op(
+                "voice.synthesize",
+                &["en", "fr"],
+                vec![entry("multi", None), entry("piper-fr", Some(&["fr"]))],
+            ),
+        );
+        assert_eq!(
+            voice_languages(&both, &pinned("multi")).unwrap(),
+            ["en", "fr"]
+        );
+        // The union over engines no longer hides a French-only profile.
+        assert_eq!(voice_languages(&both, &pinned("piper-fr")).unwrap(), ["fr"]);
+        assert_eq!(voice_languages(&both, &pinned("absent")), None);
+        let mut other_version = pinned("multi");
+        other_version["adapter_version"] = json!("1.0.0");
+        assert_eq!(voice_languages(&both, &other_version), None);
+        // Both operations must speak it.
+        let narrow = caps(
+            op("voice.prepare", &["en", "fr"], vec![entry("multi", None)]),
+            op("voice.synthesize", &["fr"], vec![entry("multi", None)]),
+        );
+        assert_eq!(voice_languages(&narrow, &pinned("multi")).unwrap(), ["fr"]);
+        assert_eq!(
+            voice_languages(&json!({"operations":[]}), &pinned("multi")),
+            None
+        );
+    }
+
+    #[test]
+    fn projected_block_keeps_unedited_languages() {
+        let mixed = json!({"text":"ab « Hi » cd","language_ranges":[{"range":{"start":3,"end":11},"language":"en"}]});
+        // A version-1 block only has its text replaced.
+        let plain = project_block(
+            "fr",
+            &json!({"block_id":"b","text":"abc"}),
+            &[(r(1, 2), "XY".into())],
+        )
+        .unwrap();
+        assert_eq!(plain, json!({"block_id":"b","text":"aXYc"}));
+        let shifted = project_block("fr", &mixed, &[(r(0, 2), "a".into())]).unwrap();
+        assert_eq!(
+            shifted["language_ranges"],
+            json!([{"range":{"start":2,"end":10},"language":"en"}])
+        );
+        assert!(project_block(
+            "fr",
+            &mixed,
+            &[(r(2, 4), "x".into()), (r(3, 5), "y".into())]
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn utterance_binding_follows_script_version_and_read_as() {
         let binding = json!({"engine_id":"e","language":"fr"});
         let v1 = json!({"schema_version":1,"utterances":[{"utterance_id":"u1"}]});
+        let rule = ReadAs {
+            book_language: "fr".into(),
+            voice_languages: vec!["fr".into()],
+        };
         assert_eq!(
-            utterance_binding(binding.clone(), &v1, "u1").unwrap()["language"],
+            utterance_binding(binding.clone(), &v1, "u1", Some(&rule)).unwrap()["language"],
             "fr"
         );
         let v2 = json!({"schema_version":2,"utterances":[{"utterance_id":"u1","language":"en"}]});
         assert_eq!(
-            utterance_binding(binding.clone(), &v2, "u1").unwrap()["language"],
+            utterance_binding(binding.clone(), &v2, "u1", None).unwrap()["language"],
             "en"
         );
-        assert!(utterance_binding(binding, &v2, "u2").is_err());
+        assert_eq!(
+            utterance_binding(json!({"language":"de"}), &v2, "u1", Some(&rule)).unwrap()
+                ["language"],
+            "fr"
+        );
+        assert!(utterance_binding(binding, &v2, "u2", None).is_err());
     }
 }

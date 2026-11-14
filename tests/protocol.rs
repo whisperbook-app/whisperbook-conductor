@@ -56,12 +56,26 @@ fn published_en_fr_artifacts_plan_without_processor_source_dependencies() {
 #[test]
 fn grants_features_limits_and_cancellation_have_typed_terminal_events() {
     let (_dir, store, inv, _) = fixture("fr");
+    // conductor.plan dereferences its payload references only (wire 1.2.0,
+    // docs/payloads.md#dereferenced-references): an ungranted payload reference
+    // fails, a reference nested in a granted artifact needs no grant.
     let mut ungranted = inv.clone();
     ungranted
         .request
         .input_artifacts
+        .retain(|r| r.schema_id != "whisperbook.voice_assignment");
+    let failed = protocol::execute(&ungranted, &store);
+    assert_eq!(failed[0]["type"], "failed");
+    assert_eq!(failed[0]["error"]["code"], "invalid_input");
+    let mut payload_only = inv.clone();
+    payload_only
+        .request
+        .input_artifacts
         .retain(|r| r.schema_id != "whisperbook.source_bytes");
-    assert_eq!(protocol::execute(&ungranted, &store)[0]["type"], "failed");
+    assert_eq!(
+        protocol::execute(&payload_only, &store).last().unwrap()["type"],
+        "completed"
+    );
     let mut unsupported = inv.clone();
     unsupported
         .request

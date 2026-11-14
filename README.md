@@ -84,27 +84,44 @@ the same canonical key may be reused after a new equivalent preparation.
 ## Cast analysis and language (proposed wire 1.2.0)
 
 `set_cast_processor {profile,capabilities}` pins the Cast profile and its
-`describe` output. `work` then adds `analysis:{mode,requests,ready}`: per chapter
-`cast.segment` and `cast.mentions`, one book-wide `cast.reconcile`, then per
-chapter `cast.attribute`, each with its derivation key and explicit grant
-closure. When segment, mentions and attribute advertise `cast.chapter_slice.v1`
-(and reconcile accepts mentions v2) requests name the chapter's normative
-`chapter_slice` instead of the reading_book, so an unchanged chapter of a new
-reading keeps its keys and needs no new segmentation or mentions. Attribution
-still depends on the book-wide `cast_candidates`; chapter-placed corrections are
-passed to it as `constraints`. `adopt_analysis
+`describe` output, which must validate as capabilities, name the profile's
+adapter and version, and advertise the profile on all four Cast operations.
+`work` then adds `analysis:{mode,requests,ready}`, each request
+`{chapter_id|null,derivation_key,request}` with a complete dispatchable Request:
+per chapter `cast.segment` and `cast.mentions`, one book-wide `cast.reconcile`,
+then per chapter `cast.attribute`. The mode is `chapter_slice` when segment,
+mentions and attribute honour `cast.chapter_slice.v1` (on the pinned entry when
+it lists `features`), read `chapter_slice` and version-2 segmentation, attribute
+and reconcile read version-2 mentions, and outputs are version 2. Requests then
+name the chapter's normative `chapter_slice`, so an unchanged chapter of a new
+reading keeps its keys. Otherwise it is `whole_book` when the processor reads the
+accepted reading_book version, else `unavailable` with `missing_input_versions`
+and nothing planned. Grants are the operation's dereferenced set when it
+advertises `grants.dereferenced.v1`, otherwise the full closure. In slice mode a
+chapter's speaker corrections, and nothing else, reach its attribution as
+`constraints` whose `logical_target_id` is the containing span id. `adopt_analysis
 {operation_id,derivation_key,output,input_artifacts}` adopts a result only for a
-currently wanted key whose version-2 slice recomputes from the accepted reading;
-anything else fails `stale_analysis`. Like `adopt_take`, it may report an older
-book revision.
+currently wanted key whose version-2 slice recomputes from the accepted reading
+(`mention_sets` compared as a set); anything else fails `stale_analysis`. Like
+`adopt_take`, it may report an older book revision. `accept_cast` resolves
+version-2 mention evidence by recomputing its chapter slice; evidence whose slice
+no longer matches gives no anchor.
 
 `conductor.plan` with `reading.block_language.v1` accepts reading_book v2 and
 emits Script v2, splitting spans at language boundaries; without it Script v1
-is unchanged. An accepted Script v2 binds each utterance's voice language to the
-utterance language. `set_voice_capabilities {capabilities}` records the pinned
-Voice adapter's `describe` output; `work.voice_language_policy` reports
-`supported`, `unsupported` (voice work is withheld, `missing_languages` lists
-why) or `unverified` (no capabilities known).
+is unchanged. It reads only its payload references. `set_voice_capabilities
+{capabilities}` records the pinned Voice adapter's `describe` output (rejected
+unless it advertises the pinned profile on voice.prepare and voice.synthesize).
+The voice languages are the pinned entry's `languages`, else its operation's.
+`voice_language_policy` (in work and snapshot) is `supported` when they include
+the book language: every Script v2 utterance in another unadvertised language
+gets `read_as` the book language in the effective Script (never in plan output),
+its voice binding language becomes the render language, and
+`read_as_by_chapter` counts them. It is `unsupported` (voice work withheld,
+`missing_languages:[book_language]`) without the book language, and `unverified`
+when nothing matching is recorded. Text corrections keep block languages:
+replacement text takes the language of the last byte it replaces. Voice
+`voice.prepare` work items for a Script v2 carry `required_features`.
 
 ## Corrections and listening
 

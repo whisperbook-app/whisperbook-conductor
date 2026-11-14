@@ -669,6 +669,159 @@
       },
       "derivation_key": "a7123e6566b592acbfba0179827da16baa93704769b9ffe9ba91e64ee0dfa455",
       "expected_relation": "different"
+    },
+    {
+      "id": "utterance-language-change",
+      "render_request_content": {
+        "script": {
+          "schema_id": "whisperbook.script",
+          "schema_version": 1,
+          "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "media_type": "application/json",
+          "byte_length": 100
+        },
+        "realized_text_map": {
+          "schema_id": "whisperbook.realized_text_map",
+          "schema_version": 1,
+          "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "media_type": "application/json",
+          "byte_length": 100
+        },
+        "utterance_id": "script-local-u1",
+        "voice_id": "display-alias-1",
+        "engine_text": "« Oui ! »",
+        "language": "en",
+        "engine_id": "diagnostic",
+        "preset_id": "440hz",
+        "model_assets": [],
+        "settings": {
+          "sample_rate": 24000,
+          "channels": 1,
+          "profile_hash": "provenance-hash",
+          "effective_key": "identity-helper"
+        },
+        "context": [],
+        "variant_id": "original"
+      },
+      "execution_profile": {
+        "profile_id": "diagnostic-v1",
+        "adapter_id": "whisperbook-voice",
+        "adapter_version": "0.1.0",
+        "model_assets": [],
+        "settings": {}
+      },
+      "required_features": [
+        "diagnostic.audio"
+      ],
+      "projection": {
+        "operation_id": "voice.synthesize",
+        "operation_version": 1,
+        "engine_text": "« Oui ! »",
+        "language": "en",
+        "voice_binding": {
+          "engine_id": "diagnostic",
+          "preset_id": "440hz",
+          "model_assets": []
+        },
+        "execution_profile": {
+          "profile_id": "diagnostic-v1",
+          "adapter_id": "whisperbook-voice",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "output_settings": {
+          "sample_rate": 24000,
+          "channels": 1
+        },
+        "context": [],
+        "variant_id": "original",
+        "required_features": [
+          "diagnostic.audio"
+        ]
+      },
+      "derivation_key": "b39bfa26999fe365bce9b399b8e8d67bd3c96c5b7f89788b33ac265742e27712",
+      "expected_relation": "different",
+      "script_utterance": {
+        "language": "en"
+      }
+    },
+    {
+      "id": "text-language-retag-read-as",
+      "render_request_content": {
+        "script": {
+          "schema_id": "whisperbook.script",
+          "schema_version": 2,
+          "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+          "media_type": "application/json",
+          "byte_length": 100
+        },
+        "realized_text_map": {
+          "schema_id": "whisperbook.realized_text_map",
+          "schema_version": 1,
+          "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "media_type": "application/json",
+          "byte_length": 100
+        },
+        "utterance_id": "script-local-u1",
+        "voice_id": "display-alias-1",
+        "engine_text": "« Oui ! »",
+        "language": "fr",
+        "engine_id": "diagnostic",
+        "preset_id": "440hz",
+        "model_assets": [],
+        "settings": {
+          "sample_rate": 24000,
+          "channels": 1,
+          "profile_hash": "provenance-hash",
+          "effective_key": "identity-helper"
+        },
+        "context": [],
+        "variant_id": "original"
+      },
+      "execution_profile": {
+        "profile_id": "diagnostic-v1",
+        "adapter_id": "whisperbook-voice",
+        "adapter_version": "0.1.0",
+        "model_assets": [],
+        "settings": {}
+      },
+      "required_features": [
+        "diagnostic.audio"
+      ],
+      "projection": {
+        "operation_id": "voice.synthesize",
+        "operation_version": 1,
+        "engine_text": "« Oui ! »",
+        "language": "fr",
+        "voice_binding": {
+          "engine_id": "diagnostic",
+          "preset_id": "440hz",
+          "model_assets": []
+        },
+        "execution_profile": {
+          "profile_id": "diagnostic-v1",
+          "adapter_id": "whisperbook-voice",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "settings": {}
+        },
+        "output_settings": {
+          "sample_rate": 24000,
+          "channels": 1
+        },
+        "context": [],
+        "variant_id": "original",
+        "required_features": [
+          "diagnostic.audio"
+        ]
+      },
+      "derivation_key": "c94bb7f94cc417a7c84045dd2a7cf2ffa1c4a304062a4b1e5bda20d0d44f680c",
+      "expected_relation": "same",
+      "script_utterance": {
+        "language": "en",
+        "read_as": "fr"
+      }
     }
   ]
 }

@@ -8,62 +8,104 @@
       "chapter_slice": {
         "schema_id": "whisperbook.chapter_slice",
         "schema_version": 1,
-        "sha256": "d2517c8898f12634e9584c9085f96ee69703dc20d3aaf07d7726686fd6855d65",
+        "sha256": "e437e584bf2f12960269c968be3f29b8d758c0154bc25842b17b67410c6d274f",
         "media_type": "application/json",
-        "byte_length": 220
+        "byte_length": 231
       },
       "segmentation": {
         "schema_id": "whisperbook.segmentation",
         "schema_version": 2,
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sha256": "0bdec24a402ff064bbcdddc3bb66feb3918b5c6e92abc5df3f16c066d1471f2e",
         "media_type": "application/json",
-        "byte_length": 0
+        "byte_length": 375
       },
       "cast_candidates": {
         "schema_id": "whisperbook.cast_candidates",
         "schema_version": 1,
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sha256": "21fc38476ce5e385a90d735a284aa688b9d4245c7ac3d1966a9cfa1d8f93e0a6",
         "media_type": "application/json",
-        "byte_length": 0
+        "byte_length": 1236
+      },
+      "accepted_cast": {
+        "schema_id": "whisperbook.cast_snapshot",
+        "schema_version": 1,
+        "sha256": "d7306d8b919566f9c3f7eb8996197b20050c9391539129b0b7357a741d63c5a2",
+        "media_type": "application/json",
+        "byte_length": 475
       },
       "context": [
         {
           "schema_id": "whisperbook.chapter_slice",
           "schema_version": 1,
-          "sha256": "de045b5e05acec1a06da09102dd6b764456d8079ed171ea2bfe91edb475fd19d",
+          "sha256": "abb9eb43cde828389cc20a9adf7f1a8e58e79bbc5bf1ef307e3c54279312ff8c",
           "media_type": "application/json",
-          "byte_length": 302
+          "byte_length": 438
         }
-      ]
+      ],
+      "constraints": {
+        "schema_id": "whisperbook.corrections",
+        "schema_version": 1,
+        "sha256": "d343ec1157ec788ba341f6c6d152e59b35e4296dd77e1dc20037bc71dda12716",
+        "media_type": "application/json",
+        "byte_length": 524
+      }
     },
     "input_artifacts": [
       {
         "schema_id": "whisperbook.chapter_slice",
         "schema_version": 1,
-        "sha256": "d2517c8898f12634e9584c9085f96ee69703dc20d3aaf07d7726686fd6855d65",
+        "sha256": "e437e584bf2f12960269c968be3f29b8d758c0154bc25842b17b67410c6d274f",
         "media_type": "application/json",
-        "byte_length": 220
+        "byte_length": 231
       },
       {
         "schema_id": "whisperbook.segmentation",
         "schema_version": 2,
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sha256": "0bdec24a402ff064bbcdddc3bb66feb3918b5c6e92abc5df3f16c066d1471f2e",
         "media_type": "application/json",
-        "byte_length": 0
+        "byte_length": 375
       },
       {
         "schema_id": "whisperbook.cast_candidates",
         "schema_version": 1,
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sha256": "21fc38476ce5e385a90d735a284aa688b9d4245c7ac3d1966a9cfa1d8f93e0a6",
         "media_type": "application/json",
-        "byte_length": 0
+        "byte_length": 1236
+      },
+      {
+        "schema_id": "whisperbook.mentions",
+        "schema_version": 2,
+        "sha256": "26dd33aab222ceae5e2fdea9ba102e31fdd1267b00aea9e6ec394ac7c52f8947",
+        "media_type": "application/json",
+        "byte_length": 681
+      },
+      {
+        "schema_id": "whisperbook.mentions",
+        "schema_version": 2,
+        "sha256": "e81474641edece3b8472732a63f811447ae57a21415ddf1585768a9cf600d900",
+        "media_type": "application/json",
+        "byte_length": 587
+      },
+      {
+        "schema_id": "whisperbook.cast_snapshot",
+        "schema_version": 1,
+        "sha256": "d7306d8b919566f9c3f7eb8996197b20050c9391539129b0b7357a741d63c5a2",
+        "media_type": "application/json",
+        "byte_length": 475
       },
       {
         "schema_id": "whisperbook.chapter_slice",
         "schema_version": 1,
-        "sha256": "de045b5e05acec1a06da09102dd6b764456d8079ed171ea2bfe91edb475fd19d",
+        "sha256": "abb9eb43cde828389cc20a9adf7f1a8e58e79bbc5bf1ef307e3c54279312ff8c",
         "media_type": "application/json",
-        "byte_length": 302
+        "byte_length": 438
+      },
+      {
+        "schema_id": "whisperbook.corrections",
+        "schema_version": 1,
+        "sha256": "d343ec1157ec788ba341f6c6d152e59b35e4296dd77e1dc20037bc71dda12716",
+        "media_type": "application/json",
+        "byte_length": 524
       }
     ],
     "required_features": [
@@ -71,8 +113,8 @@
     ],
     "execution_profile": {
       "profile_id": "default",
-      "adapter_id": "example-adapter",
-      "adapter_version": "0.1.0",
+      "adapter_id": "example-cast",
+      "adapter_version": "0.2.0",
       "model_assets": [],
       "settings": {}
     }

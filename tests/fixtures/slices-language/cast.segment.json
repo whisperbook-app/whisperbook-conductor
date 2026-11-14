@@ -8,9 +8,9 @@
       "chapter_slice": {
         "schema_id": "whisperbook.chapter_slice",
         "schema_version": 1,
-        "sha256": "e68bd0570b77e3136b1272ed43552aa316765e137ff0d0c42003a512ba537312",
+        "sha256": "6729f74a8cda6eee0ba55ebb4e950c487067df77d327b3724ef1dc94d9d74378",
         "media_type": "application/json",
-        "byte_length": 541
+        "byte_length": 782
       },
       "chapter_id": "ch1"
     },
@@ -18,9 +18,9 @@
       {
         "schema_id": "whisperbook.chapter_slice",
         "schema_version": 1,
-        "sha256": "e68bd0570b77e3136b1272ed43552aa316765e137ff0d0c42003a512ba537312",
+        "sha256": "6729f74a8cda6eee0ba55ebb4e950c487067df77d327b3724ef1dc94d9d74378",
         "media_type": "application/json",
-        "byte_length": 541
+        "byte_length": 782
       }
     ],
     "required_features": [
@@ -28,8 +28,8 @@
     ],
     "execution_profile": {
       "profile_id": "default",
-      "adapter_id": "example-adapter",
-      "adapter_version": "0.1.0",
+      "adapter_id": "example-cast",
+      "adapter_version": "0.2.0",
       "model_assets": [],
       "settings": {}
     }

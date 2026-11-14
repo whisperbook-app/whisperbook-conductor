@@ -1,0 +1,485 @@
+{
+  "book_language": "fr",
+  "rule": "Replacement text takes the effective language of the last byte it replaces; an insertion takes the language of the byte that follows it, or the block language at the end of the block. Unedited bytes keep their language; the result is rewritten in canonical form.",
+  "cases": [
+    {
+      "id": "inside-range",
+      "note": "A replacement strictly inside a tagged range takes that range language.",
+      "block": {
+        "text": "« I am afraid we have missed the last train », dit Hugo.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 0,
+              "end": 47
+            },
+            "language": "en"
+          }
+        ]
+      },
+      "edits": [
+        {
+          "range": {
+            "start": 8,
+            "end": 14
+          },
+          "replacement": "sorry"
+        }
+      ],
+      "expected": {
+        "text": "« I am sorry we have missed the last train », dit Hugo.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 0,
+              "end": 46
+            },
+            "language": "en"
+          }
+        ]
+      }
+    },
+    {
+      "id": "exact-range",
+      "note": "Replacing exactly a tagged range keeps its language.",
+      "block": {
+        "text": "« I am afraid we have missed the last train », dit Hugo.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 0,
+              "end": 47
+            },
+            "language": "en"
+          }
+        ]
+      },
+      "edits": [
+        {
+          "range": {
+            "start": 0,
+            "end": 47
+          },
+          "replacement": "« We missed it »"
+        }
+      ],
+      "expected": {
+        "text": "« We missed it », dit Hugo.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 0,
+              "end": 18
+            },
+            "language": "en"
+          }
+        ]
+      }
+    },
+    {
+      "id": "straddles-range-end",
+      "note": "Crossing the end of a range: the last replaced byte is French, so is the replacement.",
+      "block": {
+        "text": "« I am afraid we have missed the last train », dit Hugo.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 0,
+              "end": 47
+            },
+            "language": "en"
+          }
+        ]
+      },
+      "edits": [
+        {
+          "range": {
+            "start": 39,
+            "end": 52
+          },
+          "replacement": "train », murmura"
+        }
+      ],
+      "expected": {
+        "text": "« I am afraid we have missed the last train », murmura Hugo.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 0,
+              "end": 39
+            },
+            "language": "en"
+          }
+        ]
+      }
+    },
+    {
+      "id": "straddles-range-start",
+      "note": "Crossing the start of a range: the last replaced byte is English, so is the replacement.",
+      "block": {
+        "text": "Sur le quai, une affiche annonçait « The last train to the coast leaves at midnight » en lettres rouges.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 36,
+              "end": 88
+            },
+            "language": "en"
+          }
+        ]
+      },
+      "edits": [
+        {
+          "range": {
+            "start": 25,
+            "end": 42
+          },
+          "replacement": "affichait « The"
+        }
+      ],
+      "expected": {
+        "text": "Sur le quai, une affiche affichait « The last train to the coast leaves at midnight » en lettres rouges.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 25,
+              "end": 87
+            },
+            "language": "en"
+          }
+        ]
+      }
+    },
+    {
+      "id": "covers-range",
+      "note": "A replacement covering a whole range and text on both sides ends in French: the range disappears.",
+      "block": {
+        "text": "Sur le quai, une affiche annonçait « The last train to the coast leaves at midnight » en lettres rouges.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 36,
+              "end": 88
+            },
+            "language": "en"
+          }
+        ]
+      },
+      "edits": [
+        {
+          "range": {
+            "start": 25,
+            "end": 91
+          },
+          "replacement": "annonçait un départ en"
+        }
+      ],
+      "expected": {
+        "text": "Sur le quai, une affiche annonçait un départ en lettres rouges."
+      }
+    },
+    {
+      "id": "across-two-ranges",
+      "note": "Ending inside the second range makes the replacement English; touching English runs merge into one range.",
+      "block": {
+        "text": "« Yes, of course », dit-il, « and why not ».",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 0,
+              "end": 20
+            },
+            "language": "en"
+          },
+          {
+            "range": {
+              "start": 30,
+              "end": 47
+            },
+            "language": "en"
+          }
+        ]
+      },
+      "edits": [
+        {
+          "range": {
+            "start": 11,
+            "end": 36
+          },
+          "replacement": "course and"
+        }
+      ],
+      "expected": {
+        "text": "« Yes, of course and why not ».",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 0,
+              "end": 32
+            },
+            "language": "en"
+          }
+        ]
+      }
+    },
+    {
+      "id": "insert-inside-range",
+      "note": "An insertion takes the language of the byte that follows it.",
+      "block": {
+        "text": "« I am afraid we have missed the last train », dit Hugo.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 0,
+              "end": 47
+            },
+            "language": "en"
+          }
+        ]
+      },
+      "edits": [
+        {
+          "range": {
+            "start": 23,
+            "end": 23
+          },
+          "replacement": "just "
+        }
+      ],
+      "expected": {
+        "text": "« I am afraid we have just missed the last train », dit Hugo.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 0,
+              "end": 52
+            },
+            "language": "en"
+          }
+        ]
+      }
+    },
+    {
+      "id": "insert-at-range-end",
+      "note": "An insertion right after a range takes the following French byte.",
+      "block": {
+        "text": "« I am afraid we have missed the last train », dit Hugo.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 0,
+              "end": 47
+            },
+            "language": "en"
+          }
+        ]
+      },
+      "edits": [
+        {
+          "range": {
+            "start": 47,
+            "end": 47
+          },
+          "replacement": " (soupira-t-il)"
+        }
+      ],
+      "expected": {
+        "text": "« I am afraid we have missed the last train » (soupira-t-il), dit Hugo.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 0,
+              "end": 47
+            },
+            "language": "en"
+          }
+        ]
+      }
+    },
+    {
+      "id": "insert-at-range-start",
+      "note": "An insertion right before a range takes the following English byte.",
+      "block": {
+        "text": "Sur le quai, une affiche annonçait « The last train to the coast leaves at midnight » en lettres rouges.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 36,
+              "end": 88
+            },
+            "language": "en"
+          }
+        ]
+      },
+      "edits": [
+        {
+          "range": {
+            "start": 36,
+            "end": 36
+          },
+          "replacement": "Last call: "
+        }
+      ],
+      "expected": {
+        "text": "Sur le quai, une affiche annonçait Last call: « The last train to the coast leaves at midnight » en lettres rouges.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 36,
+              "end": 99
+            },
+            "language": "en"
+          }
+        ]
+      }
+    },
+    {
+      "id": "insert-at-block-end",
+      "note": "An insertion at the end of the block takes the block language.",
+      "block": {
+        "text": "Il lança : « See you tomorrow »",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 12,
+              "end": 34
+            },
+            "language": "en"
+          }
+        ]
+      },
+      "edits": [
+        {
+          "range": {
+            "start": 34,
+            "end": 34
+          },
+          "replacement": " !"
+        }
+      ],
+      "expected": {
+        "text": "Il lança : « See you tomorrow » !",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 12,
+              "end": 34
+            },
+            "language": "en"
+          }
+        ]
+      }
+    },
+    {
+      "id": "delete-range",
+      "note": "Deleting a whole range leaves no language_ranges.",
+      "block": {
+        "text": "« I am afraid we have missed the last train », dit Hugo.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 0,
+              "end": 47
+            },
+            "language": "en"
+          }
+        ]
+      },
+      "edits": [
+        {
+          "range": {
+            "start": 0,
+            "end": 49
+          },
+          "replacement": ""
+        }
+      ],
+      "expected": {
+        "text": "dit Hugo."
+      }
+    },
+    {
+      "id": "block-language-base",
+      "note": "In a block whose language is English, a replacement inside a French range stays French.",
+      "block": {
+        "text": "The guard said: « Le train est parti » and walked away.",
+        "language": "en",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 16,
+              "end": 40
+            },
+            "language": "fr"
+          }
+        ]
+      },
+      "edits": [
+        {
+          "range": {
+            "start": 32,
+            "end": 37
+          },
+          "replacement": "déjà parti"
+        }
+      ],
+      "expected": {
+        "text": "The guard said: « Le train est déjà parti » and walked away.",
+        "language": "en",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 16,
+              "end": 47
+            },
+            "language": "fr"
+          }
+        ]
+      }
+    },
+    {
+      "id": "two-edits",
+      "note": "Edits apply to original positions, independently.",
+      "block": {
+        "text": "Sur le quai, une affiche annonçait « The last train to the coast leaves at midnight » en lettres rouges.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 36,
+              "end": 88
+            },
+            "language": "en"
+          }
+        ]
+      },
+      "edits": [
+        {
+          "range": {
+            "start": 7,
+            "end": 11
+          },
+          "replacement": "perron"
+        },
+        {
+          "range": {
+            "start": 77,
+            "end": 85
+          },
+          "replacement": "noon"
+        }
+      ],
+      "expected": {
+        "text": "Sur le perron, une affiche annonçait « The last train to the coast leaves at noon » en lettres rouges.",
+        "language_ranges": [
+          {
+            "range": {
+              "start": 38,
+              "end": 86
+            },
+            "language": "en"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -10,12 +10,18 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-pub const FEATURES: [&str; 5] = [
+pub const FEATURES: [&str; 8] = [
     "conductor.chapter_selection.v1",
     "conductor.undo_correction.v1",
     "conductor.snapshot.v2",
     crate::analysis::CHAPTER_SLICE_FEATURE,
     crate::language::BLOCK_LANGUAGE_FEATURE,
+    // conductor.plan reads only its payload references.
+    crate::capabilities::GRANTS_DEREFERENCED_FEATURE,
+    // set_cast_processor, adopt_analysis and work `analysis`.
+    "conductor.cast_analysis.v1",
+    // set_voice_capabilities, voice_language_policy and read_as in effective Scripts.
+    "conductor.voice_languages.v1",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -151,8 +157,9 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
             return Err(Error::domain("resource_exhausted", "input byte limit"));
         }
         let p: PlanPayload = serde_json::from_value(req.payload.clone())?;
-        ctx.store
-            .verify_closure(&req.payload, &req.input_artifacts)?;
+        // conductor.plan dereferences its payload references only; a version-2
+        // input's chapter_slice is verified by recomputation, never read.
+        ctx.store.verify_refs(&req.payload, &req.input_artifacts)?;
         ctx.check(started)?;
         let script = planner::plan_with(
             &p,

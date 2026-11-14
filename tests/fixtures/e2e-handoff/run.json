@@ -1,0 +1,2772 @@
+{
+ "source": "rune-whisperbook integration/handoff-e2e run of 2026-11-14, scenario slice (contract 3cf6fa9, document 9b2b7ad, cast cf04690, voice d7c75c0, conductor 3131f66). Objects are the exact stored bytes the real processors wrote. scripts are the real conductor.plan outputs (Script v2) of that run. cast_candidates_request_order is the run's host rewrite of the real reconcile output with mention_sets in request order (its M1 workaround).",
+ "artifacts": {
+  "source_snapshot": {
+   "schema_id": "whisperbook.source_snapshot",
+   "schema_version": 1,
+   "sha256": "e7e5d16541d2f1cbcd42b967407fdaa4a706702bafdeb53c8b794288c61e598e",
+   "media_type": "application/json",
+   "byte_length": 323
+  },
+  "source_bytes": {
+   "schema_id": "whisperbook.source_bytes",
+   "schema_version": 1,
+   "sha256": "f8f83d3ea53d087aa056f4d350bbfd9deebd17ce34d2eb18cf9c18104ca5c10a",
+   "media_type": "text/plain",
+   "byte_length": 1262
+  },
+  "raw_book": {
+   "schema_id": "whisperbook.raw_book",
+   "schema_version": 1,
+   "sha256": "ff8c2c622c181ba84196d6021b026ba8efb85e15eb6f3d749d93e630f90d234c",
+   "media_type": "application/json",
+   "byte_length": 3430
+  },
+  "reading_book": {
+   "schema_id": "whisperbook.reading_book",
+   "schema_version": 2,
+   "sha256": "894291dcb6d699826dc31715158b734342b5ac91b812a1465183b2d9fae4d23c",
+   "media_type": "application/json",
+   "byte_length": 6326
+  },
+  "cast_candidates": {
+   "schema_id": "whisperbook.cast_candidates",
+   "schema_version": 1,
+   "sha256": "a9d7152edd3db719efb1dffb50ec1f9ec186e6535df746980545c7f779ae1f4f",
+   "media_type": "application/json",
+   "byte_length": 5560
+  },
+  "cast_candidates_request_order": {
+   "schema_id": "whisperbook.cast_candidates",
+   "schema_version": 1,
+   "sha256": "cc9c277fbb3b5d527a19a96cc21798b37898c34f7d04c535c6334d0837d4ccea",
+   "media_type": "application/json",
+   "byte_length": 5560
+  }
+ },
+ "voice_profile": {
+  "profile_id": "diagnostic-v1",
+  "adapter_id": "whisperbook-voice",
+  "adapter_version": "1.1.0",
+  "model_assets": [],
+  "settings": {}
+ },
+ "cast_profile": {
+  "adapter_id": "whisperbook-cast",
+  "adapter_version": "1.0.0",
+  "model_assets": [],
+  "profile_id": "default",
+  "settings": {}
+ },
+ "cast_capabilities": {
+  "adapter_id": "whisperbook-cast",
+  "adapter_version": "1.0.0",
+  "diagnostic": false,
+  "operations": [
+   {
+    "features": [
+     "en-fr-rule-baseline",
+     "cast.chapter_slice.v1"
+    ],
+    "input_schema_versions": [
+     {
+      "schema_id": "whisperbook.chapter_slice",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.reading_book",
+      "versions": [
+       1
+      ]
+     }
+    ],
+    "languages": [
+     "en",
+     "fr",
+     "en-US",
+     "en-GB",
+     "fr-FR"
+    ],
+    "media_types": [
+     "application/json"
+    ],
+    "operation_id": "cast.segment",
+    "operation_versions": [
+     1
+    ],
+    "output_schema_versions": [
+     {
+      "schema_id": "whisperbook.segmentation",
+      "versions": [
+       1,
+       2
+      ]
+     }
+    ],
+    "profiles": [
+     {
+      "adapter_id": "whisperbook-cast",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "default",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-cast",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "rules-en-fr-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-cast",
+      "adapter_version": "1.0.0",
+      "model_assets": [
+       {
+        "byte_length": 2497280736,
+        "media_type": "application/vnd.gguf",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e"
+       }
+      ],
+      "profile_id": "neural-qwen3-4b-instruct-q4-v3",
+      "settings": {}
+     }
+    ]
+   },
+   {
+    "features": [
+     "en-fr-rule-baseline",
+     "cast.chapter_slice.v1"
+    ],
+    "input_schema_versions": [
+     {
+      "schema_id": "whisperbook.chapter_slice",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.reading_book",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.segmentation",
+      "versions": [
+       1,
+       2
+      ]
+     }
+    ],
+    "languages": [
+     "en",
+     "fr",
+     "en-US",
+     "en-GB",
+     "fr-FR"
+    ],
+    "media_types": [
+     "application/json"
+    ],
+    "operation_id": "cast.mentions",
+    "operation_versions": [
+     1
+    ],
+    "output_schema_versions": [
+     {
+      "schema_id": "whisperbook.mentions",
+      "versions": [
+       1,
+       2
+      ]
+     }
+    ],
+    "profiles": [
+     {
+      "adapter_id": "whisperbook-cast",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "default",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-cast",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "rules-en-fr-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-cast",
+      "adapter_version": "1.0.0",
+      "model_assets": [
+       {
+        "byte_length": 2497280736,
+        "media_type": "application/vnd.gguf",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e"
+       }
+      ],
+      "profile_id": "neural-qwen3-4b-instruct-q4-v3",
+      "settings": {}
+     }
+    ]
+   },
+   {
+    "features": [
+     "en-fr-rule-baseline"
+    ],
+    "input_schema_versions": [
+     {
+      "schema_id": "whisperbook.mentions",
+      "versions": [
+       1,
+       2
+      ]
+     },
+     {
+      "schema_id": "whisperbook.cast_snapshot",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.corrections",
+      "versions": [
+       1
+      ]
+     }
+    ],
+    "languages": [
+     "en",
+     "fr",
+     "en-US",
+     "en-GB",
+     "fr-FR"
+    ],
+    "media_types": [
+     "application/json"
+    ],
+    "operation_id": "cast.reconcile",
+    "operation_versions": [
+     1
+    ],
+    "output_schema_versions": [
+     {
+      "schema_id": "whisperbook.cast_candidates",
+      "versions": [
+       1
+      ]
+     }
+    ],
+    "profiles": [
+     {
+      "adapter_id": "whisperbook-cast",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "default",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-cast",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "rules-en-fr-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-cast",
+      "adapter_version": "1.0.0",
+      "model_assets": [
+       {
+        "byte_length": 2497280736,
+        "media_type": "application/vnd.gguf",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e"
+       }
+      ],
+      "profile_id": "neural-qwen3-4b-instruct-q4-v3",
+      "settings": {}
+     }
+    ]
+   },
+   {
+    "features": [
+     "en-fr-rule-baseline",
+     "offline-neural-attribution",
+     "cast.chapter_slice.v1"
+    ],
+    "input_schema_versions": [
+     {
+      "schema_id": "whisperbook.chapter_slice",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.reading_book",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.segmentation",
+      "versions": [
+       1,
+       2
+      ]
+     },
+     {
+      "schema_id": "whisperbook.cast_candidates",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.corrections",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.cast_snapshot",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.attribution",
+      "versions": [
+       1,
+       2
+      ]
+     }
+    ],
+    "languages": [
+     "en",
+     "fr",
+     "en-US",
+     "en-GB",
+     "fr-FR"
+    ],
+    "media_types": [
+     "application/json"
+    ],
+    "operation_id": "cast.attribute",
+    "operation_versions": [
+     1
+    ],
+    "output_schema_versions": [
+     {
+      "schema_id": "whisperbook.attribution",
+      "versions": [
+       1,
+       2
+      ]
+     }
+    ],
+    "profiles": [
+     {
+      "adapter_id": "whisperbook-cast",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "default",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-cast",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "rules-en-fr-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-cast",
+      "adapter_version": "1.0.0",
+      "model_assets": [
+       {
+        "byte_length": 2497280736,
+        "media_type": "application/vnd.gguf",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e"
+       }
+      ],
+      "profile_id": "neural-qwen3-4b-instruct-q4-v3",
+      "settings": {}
+     }
+    ]
+   },
+   {
+    "features": [
+     "en-fr-rule-baseline"
+    ],
+    "input_schema_versions": [
+     {
+      "schema_id": "whisperbook.cast_candidates",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.mentions",
+      "versions": [
+       1,
+       2
+      ]
+     }
+    ],
+    "languages": [
+     "en",
+     "fr",
+     "en-US",
+     "en-GB",
+     "fr-FR"
+    ],
+    "media_types": [
+     "application/json"
+    ],
+    "operation_id": "cast.describe",
+    "operation_versions": [
+     1
+    ],
+    "output_schema_versions": [
+     {
+      "schema_id": "whisperbook.character_sheet",
+      "versions": [
+       1
+      ]
+     }
+    ],
+    "profiles": [
+     {
+      "adapter_id": "whisperbook-cast",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "default",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-cast",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "rules-en-fr-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-cast",
+      "adapter_version": "1.0.0",
+      "model_assets": [
+       {
+        "byte_length": 2497280736,
+        "media_type": "application/vnd.gguf",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e"
+       }
+      ],
+      "profile_id": "neural-qwen3-4b-instruct-q4-v3",
+      "settings": {}
+     }
+    ]
+   }
+  ],
+  "wire_version": "1.2.0"
+ },
+ "voice_capabilities": {
+  "adapter_id": "whisperbook-voice",
+  "adapter_version": "1.1.0",
+  "diagnostic": false,
+  "operations": [
+   {
+    "features": [
+     "diagnostic.audio"
+    ],
+    "input_schema_versions": [
+     {
+      "schema_id": "whisperbook.cast_candidates",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.voice_library",
+      "versions": [
+       1
+      ]
+     }
+    ],
+    "languages": [
+     "en",
+     "fr"
+    ],
+    "media_types": [
+     "application/json",
+     "audio/wav",
+     "audio/pcm"
+    ],
+    "operation_id": "voice.suggest",
+    "operation_versions": [
+     1
+    ],
+    "output_schema_versions": [
+     {
+      "schema_id": "whisperbook.voice_assignment",
+      "versions": [
+       1
+      ]
+     }
+    ],
+    "profiles": [
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v1"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "diagnostic-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "system-say-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "diagnostic-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "diagnostic-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "system-say-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "system-say-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 67207459,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "375909aa30842b3a4efa10b1beb1d761af792960ae6873b4d53889f96c66195b"
+       },
+       {
+        "byte_length": 67202955,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "3d8258ef8466b5d5f2cc46c06e1415d3d01c9cbaeed8b6d5b3d152073672472c"
+       }
+      ],
+      "profile_id": "piper-fr-v1",
+      "settings": {
+       "num_threads": 2,
+       "output_resampler": "linear-2x-v1",
+       "sample_rate": 44100,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v1"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v2"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 67207459,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "375909aa30842b3a4efa10b1beb1d761af792960ae6873b4d53889f96c66195b"
+       },
+       {
+        "byte_length": 67202955,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "3d8258ef8466b5d5f2cc46c06e1415d3d01c9cbaeed8b6d5b3d152073672472c"
+       }
+      ],
+      "profile_id": "piper-fr-v1",
+      "settings": {
+       "num_threads": 2,
+       "output_resampler": "linear-2x-v1",
+       "sample_rate": 44100,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v2"
+      }
+     }
+    ]
+   },
+   {
+    "features": [
+     "diagnostic.audio",
+     "reading.block_language.v1"
+    ],
+    "input_schema_versions": [
+     {
+      "schema_id": "whisperbook.script",
+      "versions": [
+       1,
+       2
+      ]
+     }
+    ],
+    "languages": [
+     "en",
+     "fr"
+    ],
+    "media_types": [
+     "application/json",
+     "audio/wav",
+     "audio/pcm"
+    ],
+    "operation_id": "voice.prepare",
+    "operation_versions": [
+     1
+    ],
+    "output_schema_versions": [
+     {
+      "schema_id": "whisperbook.render_request",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.realized_text_map",
+      "versions": [
+       1
+      ]
+     }
+    ],
+    "profiles": [
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v1"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "diagnostic-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "system-say-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "android-system-tts-v1",
+      "settings": {
+       "platform_voice_fingerprint": "host must supply installed voice fingerprint",
+       "system_engine_version": "host must supply installed engine version"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "diagnostic-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "diagnostic-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "system-say-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "system-say-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "android-system-tts-v1",
+      "settings": {
+       "platform_voice_fingerprint": "host must supply installed voice fingerprint",
+       "system_engine_version": "host must supply installed engine version"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "android-system-tts-v1",
+      "settings": {
+       "platform_voice_fingerprint": "host must supply installed voice fingerprint",
+       "system_engine_version": "host must supply installed engine version"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 67207459,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "375909aa30842b3a4efa10b1beb1d761af792960ae6873b4d53889f96c66195b"
+       },
+       {
+        "byte_length": 67202955,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "3d8258ef8466b5d5f2cc46c06e1415d3d01c9cbaeed8b6d5b3d152073672472c"
+       }
+      ],
+      "profile_id": "piper-fr-v1",
+      "settings": {
+       "num_threads": 2,
+       "output_resampler": "linear-2x-v1",
+       "sample_rate": 44100,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v1"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v2"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 67207459,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "375909aa30842b3a4efa10b1beb1d761af792960ae6873b4d53889f96c66195b"
+       },
+       {
+        "byte_length": 67202955,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "3d8258ef8466b5d5f2cc46c06e1415d3d01c9cbaeed8b6d5b3d152073672472c"
+       }
+      ],
+      "profile_id": "piper-fr-v1",
+      "settings": {
+       "num_threads": 2,
+       "output_resampler": "linear-2x-v1",
+       "sample_rate": 44100,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v2"
+      }
+     }
+    ]
+   },
+   {
+    "features": [
+     "diagnostic.audio"
+    ],
+    "input_schema_versions": [
+     {
+      "schema_id": "whisperbook.render_request",
+      "versions": [
+       1
+      ]
+     }
+    ],
+    "languages": [
+     "en",
+     "fr"
+    ],
+    "media_types": [
+     "application/json",
+     "audio/wav",
+     "audio/pcm"
+    ],
+    "operation_id": "voice.synthesize",
+    "operation_versions": [
+     1
+    ],
+    "output_schema_versions": [
+     {
+      "schema_id": "whisperbook.take",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.audio_bytes",
+      "versions": [
+       1
+      ]
+     }
+    ],
+    "profiles": [
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v1"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "diagnostic-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "system-say-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "diagnostic-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "diagnostic-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "system-say-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "system-say-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 67207459,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "375909aa30842b3a4efa10b1beb1d761af792960ae6873b4d53889f96c66195b"
+       },
+       {
+        "byte_length": 67202955,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "3d8258ef8466b5d5f2cc46c06e1415d3d01c9cbaeed8b6d5b3d152073672472c"
+       }
+      ],
+      "profile_id": "piper-fr-v1",
+      "settings": {
+       "num_threads": 2,
+       "output_resampler": "linear-2x-v1",
+       "sample_rate": 44100,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v1"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v2"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 67207459,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "375909aa30842b3a4efa10b1beb1d761af792960ae6873b4d53889f96c66195b"
+       },
+       {
+        "byte_length": 67202955,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "3d8258ef8466b5d5f2cc46c06e1415d3d01c9cbaeed8b6d5b3d152073672472c"
+       }
+      ],
+      "profile_id": "piper-fr-v1",
+      "settings": {
+       "num_threads": 2,
+       "output_resampler": "linear-2x-v1",
+       "sample_rate": 44100,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v2"
+      }
+     }
+    ]
+   },
+   {
+    "features": [
+     "diagnostic.audio"
+    ],
+    "input_schema_versions": [
+     {
+      "schema_id": "whisperbook.take",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.render_request",
+      "versions": [
+       1
+      ]
+     }
+    ],
+    "languages": [
+     "en",
+     "fr"
+    ],
+    "media_types": [
+     "application/json",
+     "audio/wav",
+     "audio/pcm"
+    ],
+    "operation_id": "voice.timing",
+    "operation_versions": [
+     1
+    ],
+    "output_schema_versions": [
+     {
+      "schema_id": "whisperbook.timing",
+      "versions": [
+       1
+      ]
+     }
+    ],
+    "profiles": [
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v1"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "diagnostic-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "system-say-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "android-system-tts-v1",
+      "settings": {
+       "platform_voice_fingerprint": "host must supply installed voice fingerprint",
+       "system_engine_version": "host must supply installed engine version"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "diagnostic-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "diagnostic-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "system-say-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "system-say-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "android-system-tts-v1",
+      "settings": {
+       "platform_voice_fingerprint": "host must supply installed voice fingerprint",
+       "system_engine_version": "host must supply installed engine version"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "android-system-tts-v1",
+      "settings": {
+       "platform_voice_fingerprint": "host must supply installed voice fingerprint",
+       "system_engine_version": "host must supply installed engine version"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 67207459,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "375909aa30842b3a4efa10b1beb1d761af792960ae6873b4d53889f96c66195b"
+       },
+       {
+        "byte_length": 67202955,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "3d8258ef8466b5d5f2cc46c06e1415d3d01c9cbaeed8b6d5b3d152073672472c"
+       }
+      ],
+      "profile_id": "piper-fr-v1",
+      "settings": {
+       "num_threads": 2,
+       "output_resampler": "linear-2x-v1",
+       "sample_rate": 44100,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v1"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v2"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 67207459,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "375909aa30842b3a4efa10b1beb1d761af792960ae6873b4d53889f96c66195b"
+       },
+       {
+        "byte_length": 67202955,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "3d8258ef8466b5d5f2cc46c06e1415d3d01c9cbaeed8b6d5b3d152073672472c"
+       }
+      ],
+      "profile_id": "piper-fr-v1",
+      "settings": {
+       "num_threads": 2,
+       "output_resampler": "linear-2x-v1",
+       "sample_rate": 44100,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v2"
+      }
+     }
+    ]
+   },
+   {
+    "features": [
+     "diagnostic.audio"
+    ],
+    "input_schema_versions": [
+     {
+      "schema_id": "whisperbook.script",
+      "versions": [
+       1,
+       2
+      ]
+     },
+     {
+      "schema_id": "whisperbook.take",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.timing",
+      "versions": [
+       1
+      ]
+     }
+    ],
+    "languages": [
+     "en",
+     "fr"
+    ],
+    "media_types": [
+     "application/json",
+     "audio/wav",
+     "audio/pcm"
+    ],
+    "operation_id": "voice.export",
+    "operation_versions": [
+     1
+    ],
+    "output_schema_versions": [
+     {
+      "schema_id": "whisperbook.export_manifest",
+      "versions": [
+       1
+      ]
+     },
+     {
+      "schema_id": "whisperbook.audio_bytes",
+      "versions": [
+       1
+      ]
+     }
+    ],
+    "profiles": [
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v1"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "diagnostic-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "system-say-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "diagnostic-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "diagnostic-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "system-say-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "system-say-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.0.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 67207459,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "375909aa30842b3a4efa10b1beb1d761af792960ae6873b4d53889f96c66195b"
+       },
+       {
+        "byte_length": 67202955,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "3d8258ef8466b5d5f2cc46c06e1415d3d01c9cbaeed8b6d5b3d152073672472c"
+       }
+      ],
+      "profile_id": "piper-fr-v1",
+      "settings": {
+       "num_threads": 2,
+       "output_resampler": "linear-2x-v1",
+       "sample_rate": 44100,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v1"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 3700147,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+       },
+       {
+        "byte_length": 36416150,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+       },
+       {
+        "byte_length": 78400833,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+       },
+       {
+        "byte_length": 25991073,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+       },
+       {
+        "byte_length": 8253,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+       },
+       {
+        "byte_length": 262144,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+       },
+       {
+        "byte_length": 517168,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+       }
+      ],
+      "profile_id": "supertonic3-v1",
+      "settings": {
+       "num_steps": 5,
+       "num_threads": 2,
+       "sample_rate": 44100,
+       "seed": 42,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v2"
+      }
+     },
+     {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "1.1.0",
+      "model_assets": [
+       {
+        "byte_length": 67207459,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "375909aa30842b3a4efa10b1beb1d761af792960ae6873b4d53889f96c66195b"
+       },
+       {
+        "byte_length": 67202955,
+        "media_type": "application/octet-stream",
+        "schema_id": "whisperbook.model_asset",
+        "schema_version": 1,
+        "sha256": "3d8258ef8466b5d5f2cc46c06e1415d3d01c9cbaeed8b6d5b3d152073672472c"
+       }
+      ],
+      "profile_id": "piper-fr-v1",
+      "settings": {
+       "num_threads": 2,
+       "output_resampler": "linear-2x-v1",
+       "sample_rate": 44100,
+       "speed": 1.0,
+       "text_normalization": "enfr-reading-v2"
+      }
+     }
+    ]
+   }
+  ],
+  "wire_version": "1.2.0"
+ },
+ "analysis_runs": [
+  {
+   "operation_id": "cast.segment",
+   "chapter_id": "chapter-1",
+   "derivation_key": "8c5ac77b16aa2854a0f63dc8b726456eef8166404293b4eb90953e93a58b91de",
+   "output": {
+    "byte_length": 1910,
+    "media_type": "application/json",
+    "schema_id": "whisperbook.segmentation",
+    "schema_version": 2,
+    "sha256": "152a89507c097e72a1bcf3c00a295a459ef44a1a5738ad135274e5e19c716f8c"
+   }
+  },
+  {
+   "operation_id": "cast.segment",
+   "chapter_id": "chapter-2",
+   "derivation_key": "ef630001b70c08ee49c85c32972814eb11a1e46b522aa153706b1e6bed938ff7",
+   "output": {
+    "byte_length": 2181,
+    "media_type": "application/json",
+    "schema_id": "whisperbook.segmentation",
+    "schema_version": 2,
+    "sha256": "3646a19298c49730dbe686277728d44e12c6abdbe553cdcf8be3b6fa286b9d86"
+   }
+  },
+  {
+   "operation_id": "cast.mentions",
+   "chapter_id": "chapter-1",
+   "derivation_key": "5b9f0b429c4e47d9c0ac05f0d4095c9108d096c13a08147099a34f5ad6a5d2ab",
+   "output": {
+    "byte_length": 2466,
+    "media_type": "application/json",
+    "schema_id": "whisperbook.mentions",
+    "schema_version": 2,
+    "sha256": "f9bbe911da263fd9034f3a3dc60a115cbd842b06c61d73f1cf06f96d72201362"
+   }
+  },
+  {
+   "operation_id": "cast.mentions",
+   "chapter_id": "chapter-2",
+   "derivation_key": "024eb47513cc0f6f166173e78429dfda7a550b3d6db246bb67ce58fbc69e23c1",
+   "output": {
+    "byte_length": 2467,
+    "media_type": "application/json",
+    "schema_id": "whisperbook.mentions",
+    "schema_version": 2,
+    "sha256": "43d19f21c073c575418fbd5fce6ffbc796883c23b662df0059b372604ac84b42"
+   }
+  },
+  {
+   "operation_id": "cast.reconcile",
+   "chapter_id": null,
+   "derivation_key": "4a080065c749b7913a9cf09350232a8218ae405d6d01a234e9b8a030979bc1e4",
+   "output": {
+    "byte_length": 5560,
+    "media_type": "application/json",
+    "schema_id": "whisperbook.cast_candidates",
+    "schema_version": 1,
+    "sha256": "a9d7152edd3db719efb1dffb50ec1f9ec186e6535df746980545c7f779ae1f4f"
+   }
+  }
+ ],
+ "accept_cast_characters": [
+  {
+   "candidate_id": "candidate-b8238b5c28c11eb24ef537f9",
+   "logical_character_id": "char-marie",
+   "aliases": [
+    "Marie"
+   ]
+  },
+  {
+   "candidate_id": "candidate-82ba434a121a42d29e68d83e",
+   "logical_character_id": "char-pierre",
+   "aliases": [
+    "Pierre"
+   ]
+  },
+  {
+   "candidate_id": "candidate-835be8ecadf1c94fbb02c348",
+   "logical_character_id": "char-marie",
+   "aliases": [
+    "Marie"
+   ]
+  },
+  {
+   "candidate_id": "candidate-5c7cffb9da04e0284dfd13bb",
+   "logical_character_id": "char-pierre",
+   "aliases": [
+    "Pierre"
+   ]
+  }
+ ],
+ "text_correction": {
+  "correction_id": "rev2-port",
+  "logical_target_id": "lu-07b8a61f60d6adc50c9582ec",
+  "kind": "text",
+  "value": "port",
+  "anchor": {
+   "source_snapshot": {
+    "byte_length": 323,
+    "media_type": "application/json",
+    "schema_id": "whisperbook.source_snapshot",
+    "schema_version": 1,
+    "sha256": "e7e5d16541d2f1cbcd42b967407fdaa4a706702bafdeb53c8b794288c61e598e"
+   },
+   "range": {
+    "start": 1213,
+    "end": 1217
+   },
+   "quote": "quai",
+   "prefix": " qui tombait sur le ",
+   "suffix": ".\n\n—"
+  },
+  "made_at": "2026-11-14T10:00:00Z"
+ },
+ "scripts": {
+  "chapter-1": {
+   "schema_id": "whisperbook.script",
+   "schema_version": 2,
+   "sha256": "300edc68a586fd624cf9cb7518c34cb1819fa62185b70cd6741b122f987b68d8",
+   "media_type": "application/json",
+   "byte_length": 4268
+  },
+  "chapter-2": {
+   "schema_id": "whisperbook.script",
+   "schema_version": 2,
+   "sha256": "a164391c3aab7eb779bfbc426b386f82b6d945db57ca6469217c3ea633ddd72b",
+   "media_type": "application/json",
+   "byte_length": 4573
+  }
+ }
+}

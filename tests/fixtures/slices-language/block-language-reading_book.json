@@ -17,14 +17,15 @@
         "b1",
         "b2",
         "b3",
-        "b4"
+        "b4",
+        "b5"
       ]
     },
     {
       "chapter_id": "ch2",
       "title": "La ville",
       "block_ids": [
-        "b5"
+        "b6"
       ]
     }
   ],
@@ -42,13 +43,13 @@
     },
     {
       "block_id": "b2",
-      "text": "« Good evening, Madam », dit l’inconnu.",
+      "text": "« I am afraid we have missed the last train », dit Hugo.",
       "role": "dialogue",
       "language_ranges": [
         {
           "range": {
             "start": 0,
-            "end": 25
+            "end": 47
           },
           "language": "en"
         }
@@ -56,7 +57,7 @@
       "source_ranges": [
         {
           "start": 38,
-          "end": 81
+          "end": 96
         }
       ]
     },
@@ -67,30 +68,50 @@
       "language": "en",
       "source_ranges": [
         {
-          "start": 83,
-          "end": 111
+          "start": 98,
+          "end": 126
         }
       ]
     },
     {
       "block_id": "b4",
-      "text": "Elle ne répondit pas.",
+      "text": "Mathilde ne répondit pas.",
       "role": "narration",
       "source_ranges": [
         {
-          "start": 113,
-          "end": 135
+          "start": 128,
+          "end": 154
         }
       ]
     },
     {
       "block_id": "b5",
-      "text": "Calais dormait sous la pluie.",
+      "text": "Sur le quai, une affiche annonçait « The last train to the coast leaves at midnight » en lettres rouges.",
+      "role": "narration",
+      "language_ranges": [
+        {
+          "range": {
+            "start": 36,
+            "end": 88
+          },
+          "language": "en"
+        }
+      ],
+      "source_ranges": [
+        {
+          "start": 156,
+          "end": 263
+        }
+      ]
+    },
+    {
+      "block_id": "b6",
+      "text": "Mathilde dormit à Calais sous la pluie.",
       "role": "narration",
       "source_ranges": [
         {
-          "start": 137,
-          "end": 166
+          "start": 265,
+          "end": 305
         }
       ]
     }
@@ -115,12 +136,12 @@
       "block_id": "b2",
       "reading_range": {
         "start": 0,
-        "end": 43
+        "end": 58
       },
       "raw_block_id": "b2",
       "raw_range": {
         "start": 0,
-        "end": 43
+        "end": 58
       }
     },
     {
@@ -139,24 +160,36 @@
       "block_id": "b4",
       "reading_range": {
         "start": 0,
-        "end": 22
+        "end": 26
       },
       "raw_block_id": "b4",
       "raw_range": {
         "start": 0,
-        "end": 22
+        "end": 26
       }
     },
     {
       "block_id": "b5",
       "reading_range": {
         "start": 0,
-        "end": 29
+        "end": 107
       },
       "raw_block_id": "b5",
       "raw_range": {
         "start": 0,
-        "end": 29
+        "end": 107
+      }
+    },
+    {
+      "block_id": "b6",
+      "reading_range": {
+        "start": 0,
+        "end": 40
+      },
+      "raw_block_id": "b6",
+      "raw_range": {
+        "start": 0,
+        "end": 40
       }
     }
   ]

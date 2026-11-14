@@ -3,7 +3,9 @@
 pub mod analysis;
 pub mod artifact;
 pub mod authority;
+pub mod capabilities;
 pub mod ffi;
+pub mod grants;
 pub mod language;
 pub mod planner;
 pub mod protocol;

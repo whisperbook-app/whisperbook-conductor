@@ -203,6 +203,8 @@ struct ScriptUtterance {
     pause_after_ms: u64,
     #[serde(default)]
     language: Option<String>,
+    #[serde(default)]
+    read_as: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -243,6 +245,15 @@ pub(crate) fn script(value: &Value) -> Result<()> {
             (2, None) => return Err(invalid("script version 2 requires utterance language")),
             (_, Some(language)) => nonempty(language, "language")?,
             _ => {}
+        }
+        // read_as is the render language when it differs from the text language.
+        if let Some(read_as) = &utterance.read_as {
+            nonempty(read_as, "read_as")?;
+            if version != 2 || Some(read_as) == utterance.language.as_ref() {
+                return Err(invalid(
+                    "read_as needs a version 2 utterance in another language",
+                ));
+            }
         }
         match (utterance.speaker_kind, utterance.candidate_id) {
             (SpeakerKind::Candidate, Some(id)) => nonempty(&id, "candidate_id")?,

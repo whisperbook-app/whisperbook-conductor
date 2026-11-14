@@ -7,15 +7,23 @@
   "extent": "excerpt",
   "blocks": [
     {
-      "block_id": "b3",
-      "text": "Is this the train to Calais?",
-      "role": "dialogue",
-      "language": "en"
+      "block_id": "b4",
+      "text": "Mathilde ne répondit pas.",
+      "role": "narration"
     },
     {
-      "block_id": "b4",
-      "text": "Elle ne répondit pas.",
-      "role": "narration"
+      "block_id": "b5",
+      "text": "Sur le quai, une affiche annonçait « The last train to the coast leaves at midnight » en lettres rouges.",
+      "role": "narration",
+      "language_ranges": [
+        {
+          "range": {
+            "start": 36,
+            "end": 88
+          },
+          "language": "en"
+        }
+      ]
     }
   ]
 }

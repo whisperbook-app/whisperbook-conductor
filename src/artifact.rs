@@ -188,6 +188,20 @@ impl Store {
         let mut seen = std::collections::BTreeSet::new();
         self.verify_value(value, grants, &mut seen)
     }
+    /// Verify the references written in `value` itself (a request payload)
+    /// against explicit grants and existing bytes, without opening nested
+    /// references: those are the dereferenced set of an operation that reads
+    /// only its payload (docs/payloads.md#dereferenced-references).
+    pub fn verify_refs(&self, value: &Value, grants: &[ArtifactRef]) -> Result<()> {
+        for r in crate::grants::payload_refs(value)? {
+            if r.media_type == "application/json" {
+                self.json(&r, grants)?;
+            } else {
+                self.read(&r, grants)?;
+            }
+        }
+        Ok(())
+    }
     /// The transitive reference closure of `roots`, roots first, each once. This
     /// is the explicit grant list a processor request needs for those inputs.
     pub fn closure(&self, roots: &[ArtifactRef]) -> Result<Vec<ArtifactRef>> {

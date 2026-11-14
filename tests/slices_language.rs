@@ -1,10 +1,11 @@
 //! Chapter slices (cast.chapter_slice.v1) and per-utterance language
 //! (reading.block_language.v1). Contract vectors are copied under
-//! tests/fixtures/slices-language from whisperbook-contracts 3cf6fa9 (proposed 1.2.0).
+//! tests/fixtures/slices-language from whisperbook-contracts 40eee30 (proposed 1.2.0).
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use whisperbook_conductor::{
     analysis::{self, AdoptedAnalysis, AnalysisInputs, AnalysisMode},
+    artifact::ArtifactRef as Ref,
     artifact::{canonical, digest, key, reference, ArtifactRef, Store},
     planner::{self, PlanFeatures, PlanPayload},
     protocol::{self, Invocation},
@@ -66,9 +67,9 @@ fn chapter_slice_projection_reproduces_contract_vectors_and_examples() {
     assert_eq!(slice, fixture("chapter_slice.json"));
     assert_eq!(
         reference(&slice).unwrap().sha256,
-        "e68bd0570b77e3136b1272ed43552aa316765e137ff0d0c42003a512ba537312"
+        "6729f74a8cda6eee0ba55ebb4e950c487067df77d327b3724ef1dc94d9d74378"
     );
-    let excerpt = analysis::excerpt_slice(&book, "ch1", "b3", "b4").unwrap();
+    let excerpt = analysis::excerpt_slice(&book, "ch1", "b4", "b5").unwrap();
     assert_eq!(excerpt, fixture("excerpt-chapter_slice.json"));
     assert_eq!(fixture("segmentation.json")["chapter_slice"], r(&slice));
     assert_eq!(
@@ -86,7 +87,7 @@ fn chapter_slice_projection_reproduces_contract_vectors_and_examples() {
 #[test]
 fn planned_requests_reproduce_contract_derivation_keys() {
     let vectors = fixture("analysis-derivation-keys.json");
-    let constraints = BTreeMap::new();
+    let no_load = |_: &Ref| -> whisperbook_conductor::Result<Value> { unreachable!() };
     for case in vectors["cases"].as_array().unwrap() {
         let operation = case["operation_id"].as_str().unwrap();
         if operation == "cast.attribute" {
@@ -111,8 +112,9 @@ fn planned_requests_reproduce_contract_derivation_keys() {
                 execution_profile: &projection["execution_profile"],
                 reading_ref: &reading_ref,
                 reading: book,
-                chapter_constraints: &constraints,
+                corrections: &[],
                 adopted,
+                load: &no_load,
             })
             .unwrap()
         };
@@ -122,7 +124,8 @@ fn planned_requests_reproduce_contract_derivation_keys() {
                 .wanted
                 .iter()
                 .find(|q| {
-                    q.operation_id == "cast.segment" && q.chapter_id.as_deref() == Some("ch1")
+                    q.request.operation_id == "cast.segment"
+                        && q.chapter_id.as_deref() == Some("ch1")
                 })
                 .unwrap();
             adopted.insert(
@@ -139,9 +142,13 @@ fn planned_requests_reproduce_contract_derivation_keys() {
         let request = plan
             .wanted
             .iter()
-            .find(|q| q.operation_id == operation && q.chapter_id.as_deref() == Some("ch1"))
+            .find(|q| q.request.operation_id == operation && q.chapter_id.as_deref() == Some("ch1"))
             .unwrap();
-        assert_eq!(request.payload, projection["payload"], "{}", case["id"]);
+        assert_eq!(
+            request.request.payload, projection["payload"],
+            "{}",
+            case["id"]
+        );
         assert_eq!(
             request.derivation_key, case["derivation_key"],
             "{}",
@@ -170,6 +177,9 @@ fn cast_profile() -> Value {
 fn voice_profile() -> Value {
     json!({"profile_id":"external-native-v1","adapter_id":"whisperbook-voice","adapter_version":"0.1.0","model_assets":[],"settings":{}})
 }
+/// A Cast describe document shaped like the real processor's. With `slices`
+/// it advertises everything slice mode needs under the revised contract,
+/// including `grants.dereferenced.v1`; without it, whole-book version 1 only.
 fn cast_capabilities(slices: bool) -> Value {
     let s = |id: &str, v: &[u64]| json!({"schema_id":format!("whisperbook.{id}"),"versions":v});
     let both = &[1, 2][..];
@@ -179,20 +189,36 @@ fn cast_capabilities(slices: bool) -> Value {
     if slices {
         book_inputs.insert(0, s("chapter_slice", one));
     }
+    let features = |analysis: bool| {
+        let mut list = vec![];
+        if slices && analysis {
+            list.push("cast.chapter_slice.v1");
+        }
+        if slices {
+            list.push("grants.dereferenced.v1");
+        }
+        json!(list)
+    };
     let op = |id: &str, mut inputs: Vec<Value>, output: Value| {
         let mut all = book_inputs.clone();
         all.append(&mut inputs);
-        json!({"operation_id":id,"operation_versions":[1],"input_schema_versions":all,"output_schema_versions":[output],"features":if slices {json!(["cast.chapter_slice.v1"])} else {json!([])},"languages":["en","fr"],"media_types":["application/json"],"profiles":[cast_profile()]})
+        json!({"operation_id":id,"operation_versions":[1],"input_schema_versions":all,"output_schema_versions":[output],"features":features(true),"languages":["en","fr"],"media_types":["application/json"],"profiles":[cast_profile()]})
     };
     json!({"wire_version":"1.2.0","adapter_id":"whisperbook-cast","adapter_version":"1.0.0","diagnostic":false,"operations":[
         op("cast.segment", vec![], s("segmentation", versions)),
         op("cast.mentions", vec![s("segmentation", versions)], s("mentions", versions)),
-        {"operation_id":"cast.reconcile","operation_versions":[1],"input_schema_versions":[s("mentions", versions)],"output_schema_versions":[s("cast_candidates", one)],"features":[],"languages":["en","fr"],"media_types":["application/json"],"profiles":[cast_profile()]},
-        op("cast.attribute", vec![s("segmentation", versions), s("cast_candidates", one)], s("attribution", versions)),
+        {"operation_id":"cast.reconcile","operation_versions":[1],"input_schema_versions":[s("mentions", versions)],"output_schema_versions":[s("cast_candidates", one)],"features":features(false),"languages":["en","fr"],"media_types":["application/json"],"profiles":[cast_profile()]},
+        op("cast.attribute", vec![s("segmentation", versions), s("mentions", versions), s("cast_candidates", one), s("corrections", one)], s("attribution", versions)),
     ]})
 }
-fn voice_capabilities(languages: &[&str]) -> Value {
-    let op = |id: &str| json!({"operation_id":id,"operation_versions":[1],"input_schema_versions":[],"output_schema_versions":[],"features":["reading.block_language.v1"],"languages":languages,"media_types":["application/json"],"profiles":[voice_profile()]});
+/// A Voice describe document whose operations speak `languages`; the pinned
+/// profile's entry lists `entry_languages` when given.
+fn voice_capabilities(languages: &[&str], entry_languages: Option<&[&str]>) -> Value {
+    let mut entry = voice_profile();
+    if let Some(list) = entry_languages {
+        entry["languages"] = json!(list);
+    }
+    let op = |id: &str| json!({"operation_id":id,"operation_versions":[1],"input_schema_versions":[],"output_schema_versions":[],"features":["reading.block_language.v1"],"languages":languages,"media_types":["application/json"],"profiles":[entry]});
     json!({"wire_version":"1.2.0","adapter_id":"whisperbook-voice","adapter_version":"0.1.0","diagnostic":false,"operations":[op("voice.prepare"),op("voice.synthesize")]})
 }
 
@@ -304,7 +330,9 @@ impl Book {
             .clone()
     }
     /// A deterministic stand-in Cast processor that can read only its grants.
-    fn run_cast(&self, request: &Value) -> ArtifactRef {
+    /// Like the real Cast, reconcile writes `mention_sets` in ascending digest order.
+    fn run_cast(&self, item: &Value) -> ArtifactRef {
+        let request = &item["request"];
         let grants: Vec<ArtifactRef> =
             serde_json::from_value(request["input_artifacts"].clone()).unwrap();
         let payload = &request["payload"];
@@ -348,9 +376,24 @@ impl Book {
                 json!({"schema_id":"whisperbook.mentions","schema_version":version,basis_field:payload[basis_field],"segmentation":payload["segmentation"],"chapter_id":segmentation["chapter_id"],"mentions":[]})
             }
             "cast.reconcile" => {
-                json!({"schema_id":"whisperbook.cast_candidates","schema_version":1,"mention_sets":payload["mention_sets"],"candidates":[],"base_cast":null})
+                let mut sets = payload["mention_sets"].as_array().unwrap().clone();
+                for set in &sets {
+                    read(set);
+                }
+                sets.sort_by(|a, b| a["sha256"].as_str().cmp(&b["sha256"].as_str()));
+                json!({"schema_id":"whisperbook.cast_candidates","schema_version":1,"mention_sets":sets,"candidates":[],"base_cast":null})
             }
             "cast.attribute" => {
+                // The dereferenced set includes the candidates' mention sets.
+                for set in read(&payload["cast_candidates"])["mention_sets"]
+                    .as_array()
+                    .unwrap()
+                {
+                    read(set);
+                }
+                if let Some(constraints) = payload.get("constraints") {
+                    read(constraints);
+                }
                 let segmentation = read(&payload["segmentation"]);
                 let decisions = segmentation["spans"].as_array().unwrap().iter().map(|s| json!({"span_id":s["span_id"],"speaker_kind":"narrator","confidence":null,"alternatives":[],"evidence":[]})).collect::<Vec<_>>();
                 json!({"schema_id":"whisperbook.attribution","schema_version":version,basis_field:payload[basis_field],"segmentation":payload["segmentation"],"cast_candidates":payload["cast_candidates"],"decisions":decisions})
@@ -363,7 +406,7 @@ impl Book {
         let grants = self.store.closure(std::slice::from_ref(output)).unwrap();
         self.send(
             "adopt_analysis",
-            json!({"operation_id":request["operation_id"],"derivation_key":request["derivation_key"],"output":output,"input_artifacts":grants}),
+            json!({"operation_id":request["request"]["operation_id"],"derivation_key":request["derivation_key"],"output":output,"input_artifacts":grants}),
         )
     }
     /// Run every wanted analysis to completion; return what was executed.
@@ -379,7 +422,10 @@ impl Book {
                 let receipt = self.adopt(&request, &output);
                 assert!(receipt.accepted, "{:?}", receipt.error);
                 executed.push((
-                    request["operation_id"].as_str().unwrap().to_owned(),
+                    request["request"]["operation_id"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned(),
                     request["chapter_id"].as_str().unwrap_or("book").to_owned(),
                 ));
             }
@@ -417,7 +463,13 @@ fn slice_mode_grants_only_slices_and_reuses_unchanged_chapters_across_revisions(
     assert_eq!(receipt.result["analysis_mode"], "chapter_slice");
     let first = book.requests();
     assert_eq!(first.len(), 2);
-    for request in &first {
+    for item in &first {
+        // The contract work shape: {chapter_id, derivation_key, request}.
+        assert_eq!(
+            item.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["chapter_id", "derivation_key", "request"]
+        );
+        let request = &item["request"];
         assert_eq!(request["operation_id"], "cast.segment");
         assert_eq!(
             request["required_features"],
@@ -501,7 +553,7 @@ fn slice_mode_edit_inside_a_chapter_schedules_that_chapter() {
     book.accept(&edited);
     let requests = book.requests();
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0]["operation_id"], "cast.segment");
+    assert_eq!(requests[0]["request"]["operation_id"], "cast.segment");
     assert_eq!(requests[0]["chapter_id"], "c1");
     // A language retag inside the chapter is also an edit of that chapter.
     book.drain();
@@ -534,12 +586,19 @@ fn whole_book_mode_is_unchanged_and_still_couples_chapters() {
     );
     assert_eq!(receipt.result["analysis_mode"], "whole_book");
     let reading = book.conductor.observe("book", 0).unwrap().snapshot["reading_book"].clone();
-    for request in book.requests() {
+    for item in book.requests() {
+        let request = &item["request"];
         assert_eq!(
             request["payload"],
-            json!({"reading_book":reading,"chapter_id":request["chapter_id"]})
+            json!({"reading_book":reading,"chapter_id":item["chapter_id"]})
         );
         assert_eq!(request["required_features"], json!([]));
+        // Without grants.dereferenced.v1 the grants are the full closure.
+        let roots: Vec<ArtifactRef> = vec![serde_json::from_value(reading.clone()).unwrap()];
+        assert_eq!(
+            request["input_artifacts"],
+            json!(book.store.closure(&roots).unwrap())
+        );
     }
     book.drain();
     // The limitation slices remove: an edit in chapter 2 re-requests chapter 1.
@@ -604,30 +663,72 @@ fn results_for_other_text_are_stale_and_never_placed() {
 }
 
 #[test]
-fn chapter_constraints_reach_only_that_chapters_attribution() {
+fn only_speaker_corrections_reach_attribution_placed_by_span_id() {
     let mut book = Book::open(CHAPTERS, &blocks(C1, C2));
     book.ok(
         "set_cast_processor",
         json!({"profile":cast_profile(),"capabilities":cast_capabilities(true)}),
     );
     book.drain();
-    // Corrections need an accepted script utterance to target; an inclusion
-    // correction on chapter 2's source text is placed in block b2.
     let start = C1.len() + 1;
-    let correction = json!({"correction_id":"corr-1","logical_target_id":"lu-any","kind":"inclusion","value":"skip","anchor":{"source_snapshot":book.source,"range":{"start":start,"end":start+C2.len()},"quote":C2,"prefix":"","suffix":""},"made_at":"2026-11-14T00:00:00Z"});
-    book.ok("correct", json!({"correction":correction}));
+    let source = book.source.clone();
+    let anchor = |from: usize, to: usize| json!({"source_snapshot":source,"range":{"start":start+from,"end":start+to},"quote":&C2[from..to],"prefix":"","suffix":""});
+    // Text and inclusion corrections are the Conductor's own business: Cast
+    // cannot use them, so nothing is sent and no attribution is replanned.
+    for (id, kind, value) in [
+        ("corr-text", "text", "cocher"),
+        ("corr-skip", "inclusion", "skip"),
+    ] {
+        book.ok(
+            "correct",
+            json!({"correction":{"correction_id":id,"logical_target_id":"lu-any","kind":kind,"value":value,"anchor":anchor(3, 9),"made_at":"2026-11-14T00:00:00Z"}}),
+        );
+        assert!(book.requests().is_empty(), "{kind} correction reached Cast");
+    }
+    // A speaker correction reaches only its chapter's attribution, targeted
+    // at the span that contains it.
+    let speaker = json!({"correction_id":"corr-speaker","logical_target_id":"lu-any","kind":"speaker","value":"narrator","anchor":anchor(0, 9),"made_at":"2026-11-14T00:00:00Z"});
+    book.ok("correct", json!({"correction":speaker}));
     let requests = book.requests();
     assert_eq!(requests.len(), 1, "only chapter 2's attribution changes");
-    let request = &requests[0];
+    let item = &requests[0];
+    let request = &item["request"];
     assert_eq!(request["operation_id"], "cast.attribute");
-    assert_eq!(request["chapter_id"], "c2");
+    assert_eq!(item["chapter_id"], "c2");
     let constraints: ArtifactRef =
         serde_json::from_value(request["payload"]["constraints"].clone()).unwrap();
     let doc = book
         .store
         .json(&constraints, std::slice::from_ref(&constraints))
         .unwrap();
-    assert_eq!(doc["corrections"], json!([correction]));
+    let mut expected = speaker.clone();
+    expected["logical_target_id"] = json!("s-b2");
+    assert_eq!(doc["corrections"], json!([expected]));
+    // Dereferenced grants: the payload and the candidates' mention sets, never
+    // the source snapshot an anchor names nor another chapter's slice.
+    let grants: Vec<ArtifactRef> =
+        serde_json::from_value(request["input_artifacts"].clone()).unwrap();
+    assert!(!grants.contains(&book.source));
+    assert_eq!(
+        grants
+            .iter()
+            .filter(|g| g.schema_id == "whisperbook.chapter_slice")
+            .collect::<Vec<_>>(),
+        [
+            &serde_json::from_value::<ArtifactRef>(request["payload"]["chapter_slice"].clone())
+                .unwrap()
+        ]
+    );
+    assert_eq!(
+        grants
+            .iter()
+            .filter(|g| g.schema_id == "whisperbook.mentions")
+            .count(),
+        2
+    );
+    // The stand-in Cast runs it with exactly those grants.
+    let output = book.run_cast(item);
+    assert!(book.adopt(item, &output).accepted);
 }
 
 // ---------------------------------------------------------------- language
@@ -806,48 +907,188 @@ fn script_v2_language_must_match_the_accepted_reading() {
         .contains("invalid_script"));
 }
 
+/// Effective Script of chapter c1, voice-binding languages and voice work.
+fn voice_view(book: &Book) -> (Value, Vec<String>, Value) {
+    let snap = book.conductor.observe("book", 0).unwrap().snapshot;
+    let script: ArtifactRef = serde_json::from_value(snap["script_refs"]["c1"].clone()).unwrap();
+    let script = book
+        .store
+        .json(&script, std::slice::from_ref(&script))
+        .unwrap();
+    let bindings = snap["utterances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["voice_binding"]["language"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        snap["voice_language_policy"],
+        book.work()["voice_language_policy"]
+    );
+    (script, bindings, book.work())
+}
+
 #[test]
-fn book_voice_must_speak_every_language_of_the_book() {
+fn a_passage_the_book_voice_cannot_speak_is_read_in_the_book_language() {
     let mut book = Book::open(LANGUAGE_CHAPTERS, &language_blocks());
     let script = plan_language_script(&mut book, &["reading.block_language.v1"]);
     book.accept(&script);
-    let work = book.work();
-    assert_eq!(work["voice_language_policy"]["status"], "unverified");
+    let (effective, bindings, work) = voice_view(&book);
+    let policy = &work["voice_language_policy"];
     assert_eq!(
-        work["voice_language_policy"]["book_languages"],
-        json!(["en", "fr"])
+        *policy,
+        json!({"status":"unverified","book_language":"fr","text_languages":["en","fr"],"voice_languages":null,"missing_languages":[],"read_as_by_chapter":{}})
     );
-    assert_eq!(work["work"].as_array().unwrap().len(), 4);
+    assert_eq!(bindings, ["fr", "en", "fr", "en"]);
+    assert!(effective["utterances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|u| u.get("read_as").is_none()));
+    let items = work["work"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    // Every voice.prepare of a version-2 Script names the feature it needs.
+    assert!(items.iter().all(|w| w["operation_id"] == "voice.prepare"
+        && w["required_features"] == json!(["reading.block_language.v1"])));
+    let unverified_keys = items
+        .iter()
+        .map(|w| w["wanted_key"].clone())
+        .collect::<Vec<_>>();
 
+    // The pinned entry speaks French only, although its operations list both:
+    // English passages are read in French, nothing is withheld.
     let receipt = book.ok(
         "set_voice_capabilities",
-        json!({"capabilities":voice_capabilities(&["fr"])}),
+        json!({"capabilities":voice_capabilities(&["en","fr"], Some(&["fr"]))}),
     );
     assert_eq!(
-        receipt.result["voice_language_policy"]["status"],
-        "unsupported"
+        receipt.result["voice_language_policy"],
+        json!({"status":"supported","book_language":"fr","text_languages":["en","fr"],"voice_languages":["fr"],"missing_languages":[],"read_as_by_chapter":{"c1":2}})
     );
-    let work = book.work();
+    let (effective, bindings, work) = voice_view(&book);
+    assert_eq!(bindings, ["fr", "fr", "fr", "fr"]);
+    let read_as = effective["utterances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| {
+            (
+                u["language"].as_str().unwrap(),
+                u.get("read_as").and_then(Value::as_str),
+            )
+        })
+        .collect::<Vec<_>>();
     assert_eq!(
-        work["voice_language_policy"]["missing_languages"],
-        json!(["en"])
+        read_as,
+        [
+            ("fr", None),
+            ("en", Some("fr")),
+            ("fr", None),
+            ("en", Some("fr"))
+        ]
     );
-    assert!(
-        work["work"].as_array().unwrap().is_empty(),
-        "no partial or substituted voicing"
+    // The accepted base Script, like any conductor.plan output, has no read_as.
+    let base = &book.conductor.observe("book", 0).unwrap().snapshot["scripts"]["c1"];
+    assert!(base["utterances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|u| u.get("read_as").is_none()));
+    let items = work["work"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    // The render language is part of the wanted identity: only read_as passages change.
+    let keys = items
+        .iter()
+        .map(|w| w["wanted_key"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        keys.iter().filter(|k| unverified_keys.contains(k)).count(),
+        2
     );
 
+    // A voice without the book language: no fallback, all voice work withheld.
     book.ok(
         "set_voice_capabilities",
-        json!({"capabilities":voice_capabilities(&["en","fr"])}),
+        json!({"capabilities":voice_capabilities(&["en","fr"], Some(&["en"]))}),
     );
-    let work = book.work();
-    assert_eq!(work["voice_language_policy"]["status"], "supported");
-    let prepared = work["work"].as_array().unwrap();
-    assert_eq!(prepared.len(), 4);
-    assert!(prepared
+    let (effective, bindings, work) = voice_view(&book);
+    assert_eq!(
+        work["voice_language_policy"],
+        json!({"status":"unsupported","book_language":"fr","text_languages":["en","fr"],"voice_languages":["en"],"missing_languages":["fr"],"read_as_by_chapter":{}})
+    );
+    assert!(work["work"].as_array().unwrap().is_empty());
+    assert_eq!(bindings, ["fr", "en", "fr", "en"]);
+    assert!(effective["utterances"]
+        .as_array()
+        .unwrap()
         .iter()
-        .all(|w| w["operation_id"] == "voice.prepare"));
+        .all(|u| u.get("read_as").is_none()));
+
+    // A voice speaking both languages reads each passage in its own language.
+    book.ok(
+        "set_voice_capabilities",
+        json!({"capabilities":voice_capabilities(&["en","fr"], None)}),
+    );
+    let (_, bindings, work) = voice_view(&book);
+    assert_eq!(work["voice_language_policy"]["status"], "supported");
+    assert_eq!(
+        work["voice_language_policy"]["read_as_by_chapter"],
+        json!({"c1":0})
+    );
+    assert_eq!(bindings, ["fr", "en", "fr", "en"]);
+    assert_eq!(work["work"].as_array().unwrap().len(), 4);
+
+    // Capabilities of another adapter version, or one not advertising the
+    // pinned profile on both operations, are rejected, not reported unverified.
+    let mut other_version = voice_capabilities(&["fr"], None);
+    other_version["adapter_version"] = json!("9.9.9");
+    let mut prepare_only = voice_capabilities(&["fr"], None);
+    prepare_only["operations"][1]["profiles"][0]["profile_id"] = json!("other");
+    for (name, capabilities) in [
+        ("adapter version", other_version),
+        ("synthesize entry", prepare_only),
+        ("not a describe document", json!({"operations":[]})),
+    ] {
+        let receipt = book.send(
+            "set_voice_capabilities",
+            json!({"capabilities":capabilities}),
+        );
+        assert!(!receipt.accepted, "{name}");
+        assert_eq!(receipt.error.unwrap()["code"], "invalid_input", "{name}");
+    }
+    // set_profile to a profile the recorded document does not advertise: unverified.
+    let mut other = voice_profile();
+    other["profile_id"] = json!("other-profile");
+    book.ok("set_profile", json!({"profile":other}));
+    let (_, bindings, work) = voice_view(&book);
+    assert_eq!(work["voice_language_policy"]["status"], "unverified");
+    assert_eq!(bindings, ["fr", "en", "fr", "en"]);
+}
+
+#[test]
+fn read_as_reproduces_the_contract_example() {
+    // The read-as example Script is planned for a French-only voice profile.
+    let example = fixture("read-as-script.json");
+    let rule = whisperbook_conductor::language::ReadAs {
+        book_language: "fr".into(),
+        voice_languages: vec!["fr".into()],
+    };
+    let mut base = example.clone();
+    for u in base["utterances"].as_array_mut().unwrap() {
+        u.as_object_mut().unwrap().remove("read_as");
+    }
+    for (planned, expected) in base["utterances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(example["utterances"].as_array().unwrap())
+    {
+        assert_eq!(
+            whisperbook_conductor::language::utterance_read_as(&base, planned, Some(&rule)),
+            expected["read_as"].as_str(),
+            "{planned}"
+        );
+    }
 }
 
 #[test]

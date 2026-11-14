@@ -754,6 +754,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             let mut affected = vec![];
             let mut chapter_bindings = BTreeMap::new();
             let mut bindings = BTreeMap::new();
+            let rule = read_as_rule(state)?;
             for u in &state.utterances {
                 if u.logical_character_id == p.logical_character_id {
                     let script = state
@@ -772,6 +773,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                             chapter_bindings[&u.chapter_id].clone(),
                             script,
                             &u.script_utterance_id,
+                            rule.as_ref(),
                         )?,
                     );
                 }
@@ -1087,9 +1089,25 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
         "set_cast_processor" => set_cast_processor(state, decode(&cmd.payload)?),
         "set_voice_capabilities" => {
             let p: VoiceCapabilities = decode(&cmd.payload)?;
-            arr(&p.capabilities, "operations")?;
+            let caps = crate::capabilities::Capabilities::parse(&p.capabilities)?;
+            require_pinned_entry(
+                &caps,
+                &state.profile,
+                &["voice.prepare", "voice.synthesize"],
+            )?;
             state.voice_capabilities = Some(p.capabilities);
-            Ok(json!({"voice_language_policy":voice_policy(state)?}))
+            // The render language of every Script version 2 utterance may change.
+            if !state.scripts.is_empty() {
+                rebuild_overlays(state, store_required(store)?)?;
+                refresh_script(state, store)?;
+            }
+            let policy = voice_policy(state)?.ok_or_else(|| {
+                Error::domain(
+                    "reading_required",
+                    "accept a reading before recording voice capabilities",
+                )
+            })?;
+            Ok(json!({"voice_language_policy":policy}))
         }
         "adopt_analysis" => adopt_analysis(state, decode(&cmd.payload)?, store_required(store)?),
         "compact_events" => {
@@ -1332,8 +1350,26 @@ fn candidate_anchors(s: &BookState, candidate: &Value, store: &Store) -> Result<
             .ok_or_else(|| {
                 Error::domain("invalid_cast", "candidate evidence names an absent mention")
             })?;
-        let reading_ref: ArtifactRef = decode(&mentions["reading_book"])?;
-        let reading = store.json(&reading_ref, std::slice::from_ref(&reading_ref))?;
+        let reading = if mentions_ref.schema_version == 2 {
+            // Version-2 mentions name a chapter slice, never a reading_book.
+            // Evidence resolves against the accepted reading only when its
+            // chapter projection reproduces that slice; stale evidence gives
+            // no anchor and is never re-placed by guessing.
+            let Some(reading) = s.reading.as_ref().filter(|reading| {
+                crate::analysis::slice_binds(
+                    reading,
+                    mentions["chapter_id"].as_str().unwrap_or_default(),
+                    &mentions["chapter_slice"],
+                )
+                .unwrap_or(false)
+            }) else {
+                continue;
+            };
+            reading.clone()
+        } else {
+            let reading_ref: ArtifactRef = decode(&mentions["reading_book"])?;
+            store.json(&reading_ref, std::slice::from_ref(&reading_ref))?
+        };
         let raw_ref: ArtifactRef = decode(&reading["raw_book"])?;
         let raw = store.json(&raw_ref, std::slice::from_ref(&raw_ref))?;
         let block_id = field_str(mention, "block_id")?;
@@ -1467,6 +1503,17 @@ fn accept_reading(
 fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -> Result<()> {
     crate::validation::reference(&r, "whisperbook.script", "application/json")?;
     crate::validation::script(&doc)?;
+    // read_as is set only by the Conductor, in the effective Scripts it writes.
+    if arr(&doc, "utterances")?
+        .iter()
+        .any(|u| u.get("read_as").is_some())
+    {
+        return Err(Error::domain(
+            "invalid_script",
+            "read_as is set only by the Conductor in effective Scripts",
+        ));
+    }
+    let rule = read_as_rule(s)?;
     let previous = s.utterances.clone();
     if Some(decode::<ArtifactRef>(&doc["reading_book"])?) != s.reading_book {
         return Err(Error::domain(
@@ -1534,6 +1581,7 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
             voice_binding(&doc, &voice, store)?,
             &doc,
             &script_id,
+            rule.as_ref(),
         )?;
         if voice.is_empty() {
             return Err(Error::domain("invalid_voice", "empty script voice"));
@@ -1806,6 +1854,7 @@ fn apply_correction(
     if p.status != "attached" {
         return Ok(vec![]);
     }
+    let rule = read_as_rule(s)?;
     let block = p.block_id.as_ref().unwrap();
     let range = p.range.as_ref().unwrap();
     let targets = s
@@ -1934,6 +1983,7 @@ fn apply_correction(
                 voice_binding(script, &u.voice_id, store_required(store)?)?,
                 script,
                 &u.script_utterance_id,
+                rule.as_ref(),
             )?;
         }
         if c.kind != "inclusion" {
@@ -1979,6 +2029,7 @@ fn apply_chapter_selection(s: &mut BookState) {
 // Taking a correction out never writes a compensating edit over its old result.
 fn rebuild_overlays(s: &mut BookState, store: &Store) -> Result<()> {
     let previous = s.utterances.clone();
+    let rule = read_as_rule(s)?;
     for u in &mut s.utterances {
         let script = s
             .scripts
@@ -2007,6 +2058,7 @@ fn rebuild_overlays(s: &mut BookState, store: &Store) -> Result<()> {
             voice_binding(script, &u.voice_id, store)?,
             script,
             &u.script_utterance_id,
+            rule.as_ref(),
         )?;
         u.text = u.original_text.clone();
         u.included = true;
@@ -2068,6 +2120,8 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
         .reading
         .clone()
         .ok_or_else(|| Error::domain("reading_required", "reading required for projection"))?;
+    let book_language = reading["language"].as_str().unwrap_or_default().to_owned();
+    let rule = read_as_rule(s)?;
     let mut edits: BTreeMap<String, Vec<(TextRange, String, String)>> = BTreeMap::new();
     for record in &s.corrections {
         if record.active
@@ -2108,17 +2162,11 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
                     ));
                 }
             }
-            let mut text = field_str(block, "text")?.to_owned();
-            for (range, value, _) in list.iter().rev() {
-                range.slice(&text)?;
-                text.replace_range(range.start..range.end, value);
-            }
-            block["text"] = json!(text);
             let replaced = list
                 .iter()
-                .map(|(range, value, _)| (range.clone(), value.len()))
+                .map(|(range, value, _)| (range.clone(), value.clone()))
                 .collect::<Vec<_>>();
-            crate::language::project_ranges(block, &replaced);
+            *block = crate::language::project_block(&book_language, block, &replaced)?;
         }
     }
     if !edits.is_empty() {
@@ -2241,6 +2289,13 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
                 let mut item = original;
                 item["text"] = json!(u.text);
                 item["voice_id"] = json!(u.voice_id);
+                // Only the Conductor sets read_as, and only here, in the
+                // effective Script it hands to Voice.
+                if let Some(read_as) =
+                    crate::language::utterance_read_as(&script, &item, rule.as_ref())
+                {
+                    item["read_as"] = json!(read_as);
+                }
                 let delta = edits
                     .get(&u.block_id)
                     .map(|list| {
@@ -2811,66 +2866,109 @@ fn desired_work(s: &BookState) -> Result<Value> {
                 json!({"script":script,"utterance_id":u.script_utterance_id}),
             )
         };
-        work.push(json!({"logical_utterance_id":u.logical_utterance_id,"script_utterance_id":u.script_utterance_id,"wanted_key":u.wanted_key,"semantic_key":u.semantic_key,"key_phase":if u.render_request.is_some(){"realized"}else{"semantic"},"placement_epoch":u.placement_epoch,"priority":priority,"operation_id":operation,"operation_version":1,"payload":payload,"execution_profile":profile,"dependency_scope":{"text":u.text,"logical_character_id":u.logical_character_id,"voice_id":u.voice_id,"variant_id":u.variant_id}}));
+        let mut item = json!({"logical_utterance_id":u.logical_utterance_id,"script_utterance_id":u.script_utterance_id,"wanted_key":u.wanted_key,"semantic_key":u.semantic_key,"key_phase":if u.render_request.is_some(){"realized"}else{"semantic"},"placement_epoch":u.placement_epoch,"priority":priority,"operation_id":operation,"operation_version":1,"payload":payload,"execution_profile":profile,"dependency_scope":{"text":u.text,"logical_character_id":u.logical_character_id,"voice_id":u.voice_id,"variant_id":u.variant_id}});
+        // A request naming a version-2 Script must require the language
+        // feature. Synthesis names a version-1 render_request and keeps the
+        // feature-free key it was bound with; the field is omitted when empty.
+        if operation == "voice.prepare" && script.schema_version == 2 {
+            item["required_features"] = json!([crate::language::BLOCK_LANGUAGE_FEATURE]);
+        }
+        work.push(item);
     }
     work.sort_by_key(|v| v["priority"].as_u64().unwrap());
-    // A book voice that cannot speak every language of the book is not voiced
-    // partially or in a substitute language; the caller must choose again.
-    if policy.blocks_voice_work() {
+    // A book voice that cannot speak the book language is not voiced in a
+    // substitute language; the listener must choose another voice.
+    if policy.as_ref().is_some_and(|p| p.blocks_voice_work()) {
         work.clear();
     }
     let runnable =
         s.conditions["thermal_state"] != "critical" && s.conditions["background_allowed"] == true;
-    Ok(
-        json!({"schema_version":1,"book_id":s.book_id,"revision":s.revision,"runnable":runnable,"work":work,"render_dependency_order":["voice.prepare","voice.synthesize","voice.timing"],"note":"Canonical render identity is fixed only after voice.prepare realization; wanted_key scopes book adoption.","voice_language_policy":policy}),
-    )
+    let mut view = json!({"schema_version":1,"book_id":s.book_id,"revision":s.revision,"runnable":runnable,"work":work,"render_dependency_order":["voice.prepare","voice.synthesize","voice.timing"],"note":"Canonical render identity is fixed only after voice.prepare realization; wanted_key scopes book adoption."});
+    if let Some(policy) = policy {
+        view["voice_language_policy"] = json!(policy);
+    }
+    Ok(view)
 }
-fn voice_policy(s: &BookState) -> Result<crate::language::VoiceLanguagePolicy> {
-    let languages = match &s.reading {
-        Some(reading) => crate::language::book_languages(reading)?,
-        None => BTreeSet::new(),
+/// Languages the pinned voice profile speaks, when recorded capabilities advertise it.
+fn recorded_voice_languages(s: &BookState) -> Option<Vec<String>> {
+    crate::language::voice_languages(s.voice_capabilities.as_ref()?, &s.profile)
+}
+/// The book-voice language policy of the accepted reading, if any.
+fn voice_policy(s: &BookState) -> Result<Option<crate::language::VoiceLanguagePolicy>> {
+    // A legacy accepted reading without a book language has no policy.
+    let Some(reading) = s.reading.as_ref().filter(|r| r["language"].is_string()) else {
+        return Ok(None);
+    };
+    crate::language::voice_language_policy(
+        reading,
+        recorded_voice_languages(s).as_deref(),
+        &s.scripts,
+    )
+    .map(Some)
+}
+/// The `read_as` rule in force: only under a `supported` policy.
+fn read_as_rule(s: &BookState) -> Result<Option<crate::language::ReadAs>> {
+    let Some(reading) = s.reading.as_ref().filter(|r| r["language"].is_string()) else {
+        return Ok(None);
     };
     Ok(crate::language::voice_language_policy(
-        &languages,
-        &s.profile,
-        s.voice_capabilities.as_ref(),
-    ))
+        reading,
+        recorded_voice_languages(s).as_deref(),
+        &BTreeMap::new(),
+    )?
+    .read_as_rule())
 }
 /// Runner for the pure analysis planner: current wanted Cast analysis, if a
 /// Cast processor is pinned and a reading is accepted.
-fn analysis_plan(s: &BookState) -> Result<Option<crate::analysis::AnalysisPlan>> {
+fn analysis_plan(
+    s: &BookState,
+    store: Option<&Store>,
+) -> Result<Option<(crate::analysis::AnalysisPlan, crate::analysis::ModeDecision)>> {
     let (Some(cast), Some(reading_ref), Some(reading)) =
         (&s.cast_processor, &s.reading_book, &s.reading)
     else {
         return Ok(None);
     };
-    let placed = s
+    // A processor pinned before capabilities were validated plans nothing.
+    let Ok(caps) = crate::capabilities::Capabilities::parse(&cast.capabilities) else {
+        return Ok(None);
+    };
+    let decision = crate::analysis::analysis_mode(&caps, &cast.profile, reading_version(s));
+    let corrections = s
         .corrections
         .iter()
         .filter(|r| r.active && r.placement.status == "attached")
         .filter_map(|r| {
-            r.placement
-                .block_id
-                .clone()
-                .map(|block| Ok((block, serde_json::to_value(&r.correction)?)))
+            let (block_id, range) = (r.placement.block_id.clone()?, r.placement.range.clone()?);
+            Some(serde_json::to_value(&r.correction).map(|correction| {
+                crate::analysis::PlacedCorrection {
+                    block_id,
+                    range,
+                    correction,
+                }
+            }))
         })
-        .collect::<Result<Vec<_>>>()?;
-    let constraints = crate::analysis::chapter_constraints(reading, &placed);
-    crate::analysis::plan(&crate::analysis::AnalysisInputs {
-        mode: crate::analysis::analysis_mode(&cast.capabilities),
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let load = |r: &ArtifactRef| store_required(store)?.json(r, std::slice::from_ref(r));
+    let plan = crate::analysis::plan(&crate::analysis::AnalysisInputs {
+        mode: decision.mode,
         execution_profile: &cast.profile,
         reading_ref,
         reading,
-        chapter_constraints: &constraints,
+        corrections: &corrections,
         adopted: &s.analyses,
-    })
-    .map(Some)
+        load: &load,
+    })?;
+    Ok(Some((plan, decision)))
 }
 /// Voice work plus, when a Cast processor is pinned, pending analysis requests
-/// with explicit grant closures. Conductor-built inputs are stored first.
+/// in the contract shape. Grants are the operation's dereferenced set when the
+/// pinned Cast operation honours `grants.dereferenced.v1`, otherwise the full
+/// transitive closure. Conductor-built inputs are stored first, so every
+/// artifact a request names is in the store when work returns.
 fn work_view(s: &BookState, store: Option<&Store>) -> Result<Value> {
     let mut view = desired_work(s)?;
-    let Some(plan) = analysis_plan(s)? else {
+    let Some((plan, decision)) = analysis_plan(s, store)? else {
         return Ok(view);
     };
     if let Some(store) = store {
@@ -2878,27 +2976,85 @@ fn work_view(s: &BookState, store: Option<&Store>) -> Result<Value> {
             store.write_json(artifact)?;
         }
     }
+    let cast = s.cast_processor.as_ref().expect("planned");
+    let caps = crate::capabilities::Capabilities::parse(&cast.capabilities)?;
     let mut requests = vec![];
-    for request in plan.pending(&s.analyses) {
-        let mut request = request.clone();
+    for item in plan.pending(&s.analyses) {
+        let mut item = item.clone();
         if let Some(store) = store {
-            request.input_artifacts = store.closure(&request.input_artifacts)?;
+            let request = &mut item.request;
+            let dereferenced = caps.operation(&request.operation_id).is_some_and(|op| {
+                op.supports(
+                    op.entry(&cast.profile),
+                    crate::capabilities::GRANTS_DEREFERENCED_FEATURE,
+                )
+            });
+            let closure = |roots: &[ArtifactRef]| store.closure(roots);
+            request.input_artifacts = if dereferenced {
+                crate::grants::dereferenced_set(
+                    &request.operation_id,
+                    &request.payload,
+                    &|r| store.json(r, std::slice::from_ref(r)),
+                    &closure,
+                )?
+            } else {
+                closure(&request.input_artifacts)?
+            };
         }
-        requests.push(request);
+        requests.push(item);
     }
     view["analysis"] = json!({"mode":plan.mode,"requests":requests,"ready":plan.ready});
+    if decision.mode == crate::analysis::AnalysisMode::Unavailable {
+        view["analysis"]["missing_input_versions"] = json!(decision.missing_input_versions);
+    }
     Ok(view)
+}
+/// A recorded `describe` document must be the pinned adapter's, and every
+/// named operation must advertise the pinned profile as one of its entries.
+fn require_pinned_entry(
+    caps: &crate::capabilities::Capabilities,
+    profile: &Value,
+    operations: &[&str],
+) -> Result<()> {
+    if Some(caps.adapter_id.as_str()) != profile["adapter_id"].as_str()
+        || Some(caps.adapter_version.as_str()) != profile["adapter_version"].as_str()
+    {
+        return Err(Error::domain(
+            "profile_mismatch",
+            "capabilities describe another adapter or adapter_version than the pinned profile",
+        ));
+    }
+    for operation in operations {
+        if caps
+            .operation(operation)
+            .and_then(|op| op.entry(profile))
+            .is_none()
+        {
+            return Err(Error::domain(
+                "profile_mismatch",
+                format!("{operation} does not advertise the pinned profile"),
+            ));
+        }
+    }
+    Ok(())
+}
+const CAST_OPERATIONS: [&str; 4] = [
+    "cast.segment",
+    "cast.mentions",
+    "cast.reconcile",
+    "cast.attribute",
+];
+fn reading_version(s: &BookState) -> u64 {
+    s.reading
+        .as_ref()
+        .and_then(|r| r["schema_version"].as_u64())
+        .unwrap_or(1)
 }
 fn set_cast_processor(s: &mut BookState, p: CastProcessor) -> Result<Value> {
     validate_profile(&p.profile)?;
-    arr(&p.capabilities, "operations")?;
-    if p.capabilities["adapter_id"] != p.profile["adapter_id"] {
-        return Err(Error::domain(
-            "profile_mismatch",
-            "Cast profile and capabilities name different adapters",
-        ));
-    }
-    let mode = crate::analysis::analysis_mode(&p.capabilities);
+    let caps = crate::capabilities::Capabilities::parse(&p.capabilities)?;
+    require_pinned_entry(&caps, &p.profile, &CAST_OPERATIONS)?;
+    let mode = crate::analysis::analysis_mode(&caps, &p.profile, reading_version(s)).mode;
     s.cast_processor = Some(p);
     Ok(json!({"analysis_mode":mode}))
 }
@@ -2906,7 +3062,7 @@ fn set_cast_processor(s: &mut BookState, p: CastProcessor) -> Result<Value> {
 /// text the book no longer has is rejected as stale, never re-placed.
 fn adopt_analysis(s: &mut BookState, p: AdoptAnalysis, store: &Store) -> Result<Value> {
     use crate::analysis::AdoptionDecision;
-    let plan = analysis_plan(s)?.ok_or_else(|| {
+    let (plan, _) = analysis_plan(s, Some(store))?.ok_or_else(|| {
         Error::domain(
             "analysis_not_planned",
             "pin a Cast processor and accept a reading first",
@@ -3132,6 +3288,9 @@ fn snapshot(s: &BookState) -> Result<Value> {
         .unwrap()
         .remove("completed_through_chapter_id");
     value["schema_version"] = json!(2);
+    if let Some(policy) = voice_policy(s)? {
+        value["voice_language_policy"] = json!(policy);
+    }
     value["cast_snapshot"] = cast_snapshot(s);
     value["cast_snapshot_ref"] = json!(crate::artifact::reference(&cast_snapshot(s))?);
     value["readiness"]=json!(s.utterances.iter().map(|u|{
