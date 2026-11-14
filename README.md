@@ -138,6 +138,12 @@ verified nonempty ranges on the named exact take. A voice correction pins the
 currently sounding take through its utterance boundary and prioritizes the next
 unheard utterance. Already heard material whose wanted audio changed remains queued after every
 unheard item; listening evidence never suppresses required regeneration.
+Supertonic profiles pinned to Voice 1.0.0 or 1.1.0 derive a stable retry seed
+from the stored base seed and explicit variant; the stored profile and legacy
+0.1.0 seed behavior remain unchanged. Piper variants add no seed control.
+Prepared settings, including Piper speed/resampling/normalization, compare
+canonically against the same captured execution profile. Adopted take sample
+rates must match the prepared output timeline when its rate is declared.
 Routine playback ticks should only record evidence. Seeking
 within the same utterance retains and validates the pinned take's timeline;
 changing utterance clears the pin. A later adopted replacement cannot supply

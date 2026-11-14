@@ -2529,6 +2529,15 @@ fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
     if frames == 0 || rate == 0 || channels == 0 || channels > 32 {
         return Err(Error::domain("invalid_audio", "invalid frame metadata"));
     }
+    if render["settings"]["sample_rate"]
+        .as_u64()
+        .is_some_and(|expected| expected != rate)
+    {
+        return Err(Error::domain(
+            "invalid_audio",
+            "take sample rate differs from the prepared output timeline",
+        ));
+    }
     validate_audio(
         &bytes,
         field_str(&take, "encoding")?,
@@ -2741,7 +2750,7 @@ fn work_profile(profile: &Value, variant: &str) -> Value {
     let mut p = profile.clone();
     if variant != "initial"
         && profile["profile_id"] == "supertonic3-v1"
-        && profile["adapter_version"] == "1.0.0"
+        && matches!(profile["adapter_version"].as_str(), Some("1.0.0" | "1.1.0"))
     {
         let seed = profile["settings"]["seed"].as_u64().unwrap_or(42);
         let digest = key(&json!({"base_seed":seed,"variant_id":variant}))

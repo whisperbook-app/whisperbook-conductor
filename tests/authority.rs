@@ -278,7 +278,12 @@ impl Fixture {
         let base = original["range"]["start"].as_u64().unwrap() as usize;
         let segments=text.char_indices().map(|(i,c)|json!({"reading_range":{"start":base+i,"end":base+i+c.len_utf8()},"engine_range":{"start":i,"end":i+c.len_utf8()}})).collect::<Vec<_>>();
         let map=self.put(json!({"schema_id":"whisperbook.realized_text_map","schema_version":1,"script":script_ref,"utterance_id":u["script_utterance_id"],"engine_text":text,"segments":segments,"realization_version":"test-v1"}));
-        let mut render = json!({"schema_id":"whisperbook.render_request","schema_version":1,"script":script_ref,"realized_text_map":map,"utterance_id":u["script_utterance_id"],"engine_text":text,"voice_id":u["voice_id"],"engine_id":"test-fixture","preset_id":u["voice_binding"]["preset_id"],"language":"en","model_assets":[],"settings":{"sample_rate":16000,"rate_wpm":175,"voice_binding_version":"1","engine_state_sha256":"test-fixture-only","profile_hash":"test-fixture-only"},"variant_id":u["variant_id"]});
+        let is_piper = u["voice_binding"]["engine_id"] == "piper-vits";
+        let mut resolved = json!({"sample_rate":if is_piper {44100} else {16000},"voice_binding_version":"1","engine_state_sha256":"test-fixture-only","profile_hash":"test-fixture-only"});
+        if !is_piper {
+            resolved["rate_wpm"] = json!(175);
+        }
+        let mut render = json!({"schema_id":"whisperbook.render_request","schema_version":1,"script":script_ref,"realized_text_map":map,"utterance_id":u["script_utterance_id"],"engine_text":text,"voice_id":u["voice_id"],"engine_id":u["voice_binding"]["engine_id"],"preset_id":u["voice_binding"]["preset_id"],"language":u["voice_binding"]["language"],"model_assets":u["voice_binding"]["model_assets"],"settings":resolved,"variant_id":u["variant_id"]});
         render["settings"]
             .as_object_mut()
             .unwrap()
@@ -318,7 +323,7 @@ impl Fixture {
             .store
             .json(render, std::slice::from_ref(render))
             .unwrap();
-        self.put(json!({"schema_id":"whisperbook.take","schema_version":1,"render_request":render,"audio":audio_ref,"take_id":take_id,"sample_rate":16000,"channels":1,"sample_frames":frames,"encoding":"pcm_s16le","variant_id":render_doc["variant_id"]}))
+        self.put(json!({"schema_id":"whisperbook.take","schema_version":1,"render_request":render,"audio":audio_ref,"take_id":take_id,"sample_rate":render_doc["settings"]["sample_rate"],"channels":1,"sample_frames":frames,"encoding":"pcm_s16le","variant_id":render_doc["variant_id"]}))
     }
     fn adopt(&mut self, index: usize, take: ArtifactRef, key: &str) -> CommandReceipt {
         self.send("adopt_take",json!({"logical_utterance_id":self.id(index),"take":take,"derivation_key":key,"quality":{"accepted":true,"diagnostic":false,"reason":"Synthetic fixture tests host policy only; no speech-quality claim"},"input_artifacts":self.grants()}))
@@ -377,6 +382,119 @@ fn explicit_neural_settings_guard_binding_and_adoption_independently_of_render_h
     }
     let take = f.take(&good, "matching-explicit-settings-and-defaults");
     assert!(f.adopt(0, take, &good_key).accepted);
+}
+
+#[test]
+fn piper_profile_matches_frozen_neural_settings_and_adopts_the_exact_output_timeline() {
+    let mut f = Fixture::new(false);
+    let mut assets = vec![];
+    for bytes in [
+        b"authored Siwis model placeholder".as_slice(),
+        b"authored Tom model placeholder".as_slice(),
+    ] {
+        let asset = ArtifactRef {
+            schema_id: "whisperbook.model_asset".into(),
+            schema_version: 1,
+            sha256: digest(bytes),
+            media_type: "application/octet-stream".into(),
+            byte_length: bytes.len() as u64,
+        };
+        f.store.write(&asset, bytes).unwrap();
+        f.refs.push(asset.clone());
+        assets.push(asset);
+    }
+    let library = f.put(json!({"schema_id":"whisperbook.voice_library","schema_version":1,"voices":[
+        {"voice_id":"v1","engine_id":"piper-vits","preset_id":"siwis","language":"fr","license":"synthetic authority fixture only","model_assets":assets},
+        {"voice_id":"v2","engine_id":"piper-vits","preset_id":"tom","language":"fr","license":"synthetic authority fixture only","model_assets":assets}
+    ]}));
+    let mut script = f.snap()["script"].clone();
+    let previous_assignment: ArtifactRef =
+        serde_json::from_value(script["voice_assignment"].clone()).unwrap();
+    let mut assignment = f.store.json(&previous_assignment, &f.grants()).unwrap();
+    assignment["voice_library"] = json!(library);
+    let assignment = f.put(assignment);
+    script["voice_assignment"] = json!(assignment);
+    let script = f.put(script);
+    let pinned = json!({"profile_id":"piper-fr-v1","adapter_id":"whisperbook-voice","adapter_version":"1.1.0","model_assets":assets,"settings":{"sample_rate":44100,"num_threads":2,"speed":1.0,"output_resampler":"linear-2x-v1","text_normalization":"enfr-reading-v1"}});
+    f.ok("set_profile", json!({"profile":pinned}));
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[script],"input_artifacts":f.grants()}),
+    );
+    let captured = f.authority.work("book").unwrap()["work"][0]["execution_profile"].clone();
+    assert_eq!(captured, pinned);
+    let (prepared, key) = f.prepare_settings(0, pinned["settings"].clone());
+    let render = f.store.json(&prepared, &f.grants()).unwrap();
+    assert_eq!(render["engine_id"], "piper-vits");
+    assert_eq!(render["preset_id"], "siwis");
+    assert_eq!(render["language"], "fr");
+    assert_eq!(render_key(&render, &captured).unwrap(), key);
+    assert_eq!(render["settings"]["speed"], json!(1));
+    for unsupported in ["seed", "rate_wpm", "num_steps"] {
+        assert!(render["settings"].get(unsupported).is_none());
+    }
+    for (setting, value) in [
+        ("speed", json!(1.25)),
+        ("num_threads", json!(3)),
+        ("sample_rate", json!(22050)),
+        ("output_resampler", json!("linear-2x-v2")),
+        ("text_normalization", json!("unrequested-normalizer")),
+    ] {
+        let mut forged = render.clone();
+        forged["settings"][setting] = value;
+        let forged_key = render_key(&forged, &captured).unwrap();
+        forged["settings"]["effective_key"] = json!(forged_key);
+        let reference = f.put(forged);
+        let receipt = f.send(
+            "accept_artifacts",
+            json!({"artifacts":[reference],"input_artifacts":f.grants()}),
+        );
+        assert!(!receipt.accepted);
+        assert!(receipt.error.unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("profile_mismatch:"));
+        let take = f.take(&reference, "forged-piper-settings");
+        assert!(!f.adopt(0, take, &forged_key).accepted);
+        assert_eq!(f.snap()["utterances"][0]["wanted_key"], key);
+    }
+    let take = f.take(&prepared, "matching-piper-output");
+    assert!(f.adopt(0, take.clone(), &key).accepted);
+    assert_eq!(
+        f.snap()["utterances"][0]["adopted_take"]["sample_rate"],
+        44100
+    );
+    let mut wrong_rate = f.store.json(&take, &f.grants()).unwrap();
+    wrong_rate["sample_rate"] = json!(16000);
+    let wrong_rate = f.put(wrong_rate);
+    let rejected = f.adopt(0, wrong_rate, &key);
+    assert!(!rejected.accepted);
+    assert!(rejected.error.unwrap()["message"]
+        .as_str()
+        .unwrap()
+        .starts_with("invalid_audio:"));
+    assert_eq!(
+        f.snap()["utterances"][0]["adopted_take"]["take"],
+        json!(take)
+    );
+    f.correction(0, "regenerate", "piper-retry-one");
+    let work = f.authority.work("book").unwrap();
+    let retry_profile = &work["work"][0]["execution_profile"];
+    let mut expected = captured;
+    expected["settings"]["variant_id"] = json!("piper-retry-one");
+    assert_eq!(*retry_profile, expected);
+    for unsupported in ["seed", "rate_wpm", "num_steps"] {
+        assert!(retry_profile["settings"].get(unsupported).is_none());
+    }
+    f.ok(
+        "set_voice",
+        json!({"logical_character_id":"narrator","voice_id":"v2"}),
+    );
+    let (tom, key) = f.prepare_settings(0, pinned["settings"].clone());
+    assert_eq!(f.store.json(&tom, &f.grants()).unwrap()["preset_id"], "tom");
+    let take = f.take(&tom, "matching-piper-tom-output");
+    assert!(f.adopt(0, take, &key).accepted);
+    assert_eq!(f.snap()["profile"], pinned);
 }
 
 #[test]
@@ -1343,31 +1461,40 @@ fn explicit_profile_upgrade_preserves_playhead_live_take_and_corrections() {
 
 #[test]
 fn regeneration_changes_neural_seed_only_for_the_new_explicit_profile() {
-    let mut f = Fixture::new(false);
-    let neural = json!({"profile_id":"supertonic3-v1","adapter_id":"whisperbook-voice","adapter_version":"1.0.0","model_assets":[],"settings":{"seed":42}});
-    f.ok("set_profile", json!({"profile":neural}));
-    assert_eq!(
-        f.authority.work("book").unwrap()["work"][0]["execution_profile"]["settings"]["seed"],
-        42
-    );
-    f.correction(0, "regenerate", "retry-one");
-    let expected =
-        whisperbook_conductor::artifact::key(&json!({"base_seed":42,"variant_id":"retry-one"}))
-            .unwrap();
-    let seed = u32::from_str_radix(&expected[..8], 16).unwrap() & 0x7fff_ffff;
-    let work = f.authority.work("book").unwrap();
-    assert_eq!(
-        work["work"][0]["execution_profile"]["settings"]["seed"],
-        seed
-    );
-    assert_eq!(f.snap()["profile"]["settings"]["seed"], 42);
-    let mut legacy = neural;
-    legacy["adapter_version"] = json!("0.1.0");
-    f.ok("set_profile", json!({"profile":legacy}));
-    assert_eq!(
-        f.authority.work("book").unwrap()["work"][0]["execution_profile"]["settings"]["seed"],
-        42
-    );
+    for adapter_version in ["1.0.0", "1.1.0"] {
+        let mut f = Fixture::new(false);
+        let mut neural = json!({"profile_id":"supertonic3-v1","adapter_id":"whisperbook-voice","adapter_version":adapter_version,"model_assets":[],"settings":{"seed":42}});
+        if adapter_version == "1.1.0" {
+            neural["settings"]["text_normalization"] = json!("enfr-reading-v1");
+        }
+        f.ok("set_profile", json!({"profile":neural}));
+        assert_eq!(
+            f.authority.work("book").unwrap()["work"][0]["execution_profile"]["settings"]["seed"],
+            42
+        );
+        f.correction(0, "regenerate", "retry-one");
+        let expected =
+            whisperbook_conductor::artifact::key(&json!({"base_seed":42,"variant_id":"retry-one"}))
+                .unwrap();
+        let seed = u32::from_str_radix(&expected[..8], 16).unwrap() & 0x7fff_ffff;
+        let work = f.authority.work("book").unwrap();
+        assert_eq!(
+            work["work"][0]["execution_profile"]["settings"]["seed"],
+            seed
+        );
+        assert_eq!(f.snap()["profile"]["settings"]["seed"], 42);
+        let mut legacy = neural;
+        legacy["adapter_version"] = json!("0.1.0");
+        legacy["settings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("text_normalization");
+        f.ok("set_profile", json!({"profile":legacy}));
+        assert_eq!(
+            f.authority.work("book").unwrap()["work"][0]["execution_profile"]["settings"]["seed"],
+            42
+        );
+    }
 }
 
 #[test]
