@@ -80,6 +80,11 @@ pub struct CorrectionRecord {
     pub correction: Correction,
     pub placement: Placement,
     pub placement_history: Vec<Placement>,
+    #[serde(default = "default_active")]
+    pub active: bool,
+}
+fn default_active() -> bool {
+    true
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Character {
@@ -155,6 +160,8 @@ pub struct BookState {
     pub playback: Playback,
     pub conditions: Value,
     pub requested_scope: Value,
+    #[serde(default)]
+    pub chapter_selection: Option<Vec<String>>,
 }
 impl BookState {
     fn new(id: &str) -> Self {
@@ -188,6 +195,7 @@ impl BookState {
             },
             conditions: json!({"network_allowed":false,"background_allowed":true,"thermal_state":"normal","power_connected":false}),
             requested_scope: json!({"chapter_ids":[],"utterance_ids":[]}),
+            chapter_selection: None,
         }
     }
 }
@@ -424,6 +432,16 @@ struct Correct {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct UndoCorrection {
+    correction_id: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChapterSelection {
+    chapter_ids: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Position {
     logical_utterance_id: String,
     sample_frame: u64,
@@ -561,6 +579,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     _ => {}
                 }
             }
+            rebuild_overlays(state, s)?;
             refresh_script(state, store)?;
             for (r, doc) in &documents {
                 if r.schema_id == "whisperbook.render_request" {
@@ -694,6 +713,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     affected.push(u.logical_utterance_id.clone());
                 }
             }
+            rebuild_overlays(state, store_required(store)?)?;
             refresh_script(state, store)?;
             Ok(
                 json!({"affected_utterance_ids":affected,"finish_current_utterance":state.playback.active_take.is_some()}),
@@ -733,22 +753,106 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 ));
             }
             validate_anchor(state, &p.correction.anchor, store)?;
-            let placement = place(state, &p.correction.anchor)?;
+            let placement = place(state, &p.correction.anchor, store_required(store)?)?;
             let affected = apply_correction(state, &p.correction, &placement, store)?;
             let correction_id = p.correction.correction_id.clone();
             state.corrections.push(CorrectionRecord {
                 correction: p.correction,
                 placement: placement.clone(),
                 placement_history: vec![placement.clone()],
+                active: true,
             });
+            apply_chapter_selection(state);
             refresh_script(state, store)?;
             Ok(
                 json!({"correction_id":correction_id,"placement":placement,"affected_utterance_ids":affected,"regeneration_pending":!affected.is_empty()}),
             )
         }
+        "set_chapter_selection" => {
+            let p: ChapterSelection = decode(&cmd.payload)?;
+            let chapters = arr(
+                state.reading.as_ref().ok_or_else(|| {
+                    Error::domain(
+                        "reading_required",
+                        "accept reading before chapter selection",
+                    )
+                })?,
+                "chapters",
+            )?;
+            let mut seen = BTreeSet::new();
+            for id in &p.chapter_ids {
+                if id.is_empty()
+                    || !seen.insert(id)
+                    || !chapters.iter().any(|c| c["chapter_id"] == *id)
+                {
+                    return Err(Error::domain(
+                        "invalid_chapter_selection",
+                        "unknown or duplicate chapter ID",
+                    ));
+                }
+            }
+            let previous = state
+                .utterances
+                .iter()
+                .map(|u| u.included)
+                .collect::<Vec<_>>();
+            state.chapter_selection = Some(p.chapter_ids.clone());
+            apply_chapter_selection(state);
+            refresh_script(state, store)?;
+            let affected = state
+                .utterances
+                .iter()
+                .zip(previous)
+                .filter(|(u, old)| u.included != *old)
+                .map(|(u, _)| &u.logical_utterance_id)
+                .collect::<Vec<_>>();
+            Ok(
+                json!({"chapter_ids":p.chapter_ids,"affected_utterance_ids":affected,"finish_current_utterance":state.playback.active_take.is_some()}),
+            )
+        }
+        "undo_correction" => {
+            let p: UndoCorrection = decode(&cmd.payload)?;
+            let record = state
+                .corrections
+                .iter_mut()
+                .find(|r| r.correction.correction_id == p.correction_id && r.active)
+                .ok_or_else(|| {
+                    Error::domain(
+                        "invalid_correction",
+                        "unknown or already inactive correction",
+                    )
+                })?;
+            record.active = false;
+            let previous = state.utterances.clone();
+            rebuild_overlays(state, store_required(store)?)?;
+            refresh_script(state, store)?;
+            let affected = state
+                .utterances
+                .iter()
+                .filter(|u| {
+                    previous.iter().any(|old| {
+                        old.logical_utterance_id == u.logical_utterance_id
+                            && (old.semantic_key != u.semantic_key || old.included != u.included)
+                    })
+                })
+                .map(|u| u.logical_utterance_id.clone())
+                .collect::<Vec<_>>();
+            let pending = state.utterances.iter().any(|u| {
+                affected.contains(&u.logical_utterance_id) && u.included && u.adopted_take.is_none()
+            });
+            Ok(
+                json!({"correction_id":p.correction_id,"affected_utterance_ids":affected,"regeneration_pending":pending}),
+            )
+        }
         "set_listening_position" => {
             let p: Position = decode(&cmd.payload)?;
             let u = find_u(state, &p.logical_utterance_id)?;
+            if !placement_current(state, u) {
+                return Err(Error::domain(
+                    "stale_placement",
+                    "accept a script for the current reading before seeking",
+                ));
+            }
             let same_utterance =
                 state.playback.logical_utterance_id.as_ref() == Some(&p.logical_utterance_id);
             let pinned = state
@@ -797,7 +901,13 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                             .iter()
                             .find(|u| &u.logical_utterance_id == id)
                     })
-                    .and_then(|u| u.adopted_take.clone());
+                    .filter(|u| u.included && placement_current(state, u))
+                    .and_then(|u| {
+                        u.adopted_take
+                            .as_ref()
+                            .filter(|t| t.wanted_key == u.wanted_key)
+                            .cloned()
+                    });
             }
             Ok(json!({"playback":state.playback}))
         }
@@ -813,7 +923,10 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
         "adopt_take" => adopt_take(state, decode(&cmd.payload)?, store_required(store)?),
         "request_work" => {
             let p: WorkRequest = decode(&cmd.payload)?;
-            if !p.required_features.is_empty() {
+            if p.required_features
+                .iter()
+                .any(|feature| !crate::protocol::FEATURES.contains(&feature.as_str()))
+            {
                 return Err(Error::domain(
                     "unsupported_feature",
                     "required work features are not implemented",
@@ -840,12 +953,12 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             }
             let mut corrections = std::mem::take(&mut state.corrections);
             for r in &mut corrections {
-                let placement = place(state, &r.correction.anchor)?;
+                let placement = place(state, &r.correction.anchor, store_required(store)?)?;
                 r.placement = placement.clone();
                 r.placement_history.push(placement.clone());
-                apply_correction(state, &r.correction, &placement, store)?;
             }
             state.corrections = corrections;
+            rebuild_overlays(state, store_required(store)?)?;
             refresh_script(state, store)?;
             Ok(
                 json!({"placements":state.corrections.iter().map(|r|json!({"correction_id":r.correction.correction_id,"placement":r.placement})).collect::<Vec<_>>()}),
@@ -855,9 +968,8 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             let p: Profile = decode(&cmd.payload)?;
             validate_profile(&p.profile)?;
             state.profile = p.profile;
-            for u in &mut state.utterances {
-                refresh_wanted(u, &state.profile)?;
-            }
+            rebuild_overlays(state, store_required(store)?)?;
+            refresh_script(state, store)?;
             Ok(json!({"profile_pinned":true,"profile":state.profile}))
         }
         "set_alternatives" => {
@@ -974,8 +1086,19 @@ fn actual_voice_binding(render: &Value) -> Value {
 }
 fn refresh_wanted(u: &mut Utterance, profile: &Value) -> Result<()> {
     let wanted = key(
-        &json!({"version":1,"text":u.text,"voice_binding":u.voice_binding,"profile":profile,"variant_id":u.variant_id,"included":u.included}),
+        &json!({"version":1,"text":u.text,"voice_binding":u.voice_binding,"profile":profile,"variant_id":u.variant_id}),
     )?;
+    // Migrate the old semantic projection without invalidating identical audio.
+    let mut legacy = false;
+    for included in [false, true] {
+        legacy |= u.semantic_key
+            == key(
+                &json!({"version":1,"text":u.text,"voice_binding":u.voice_binding,"profile":profile,"variant_id":u.variant_id,"included":included}),
+            )?;
+    }
+    if legacy {
+        u.semantic_key = wanted.clone();
+    }
     if wanted != u.semantic_key {
         if let Some(t) = u.adopted_take.take() {
             u.prior_takes.push(t);
@@ -1033,7 +1156,7 @@ fn accept_reading(
     // Reconciliation preserves original anchors and every former placement.
     let mut records = std::mem::take(&mut s.corrections);
     for record in &mut records {
-        let p = place(s, &record.correction.anchor)?;
+        let p = place(s, &record.correction.anchor, store)?;
         record.placement = p.clone();
         record.placement_history.push(p);
     }
@@ -1204,9 +1327,10 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
     s.script = Some(doc);
     s.script_ref = Some(r);
     let records = s.corrections.clone();
-    for record in &records {
+    for record in records.iter().filter(|r| r.active) {
         apply_correction(s, &record.correction, &record.placement, Some(store))?;
     }
+    apply_chapter_selection(s);
     // Reapplying base input plus durable overlays may pass through intermediate
     // text/voice values. Preserve realized identity when its final scope is equal.
     for u in &mut s.utterances {
@@ -1258,12 +1382,16 @@ fn validate_anchor(s: &BookState, a: &Anchor, store: Option<&Store>) -> Result<(
     }
     Ok(())
 }
-fn place(s: &BookState, a: &Anchor) -> Result<Placement> {
+fn place(s: &BookState, a: &Anchor, store: &Store) -> Result<Placement> {
     let reading = s
         .reading
         .as_ref()
         .ok_or_else(|| Error::domain("reading_required", "accept reading before correction"))?;
-    let mut matches = vec![];
+    let mut direct_matches = vec![];
+    let mut quote_matches = vec![];
+    let raw_ref: ArtifactRef = decode(&reading["raw_book"])?;
+    let raw = store.json(&raw_ref, std::slice::from_ref(&raw_ref))?;
+    let raw_blocks = arr(&raw, "blocks")?;
     for block in arr(reading, "blocks")? {
         let text = field_str(block, "text")?;
         let block_id = field_str(block, "block_id")?;
@@ -1281,8 +1409,55 @@ fn place(s: &BookState, a: &Anchor) -> Result<Placement> {
                     end: a.range.end - sr.start,
                 };
                 if r.slice(text).ok() == Some(a.quote.as_str()) {
-                    matches.push((block_id.to_owned(), r));
+                    direct_matches.push((block_id.to_owned(), r));
                     direct = true;
+                }
+            }
+        }
+        // Exact provenance maps retain source position even when preparation
+        // joined lines or removed a hyphen inside the original quoted passage.
+        if !direct {
+            let mut starts = BTreeSet::new();
+            let mut ends = BTreeSet::new();
+            for map in arr(reading, "source_map")?
+                .iter()
+                .filter(|m| m["block_id"] == block_id)
+            {
+                let raw_block = raw_blocks
+                    .iter()
+                    .find(|b| b["block_id"] == map["raw_block_id"])
+                    .ok_or_else(|| Error::domain("invalid_source_map", "unknown raw block"))?;
+                let source: TextRange = decode(&raw_block["source_range"])?;
+                let rr: TextRange = decode(&map["raw_range"])?;
+                let prepared: TextRange = decode(&map["reading_range"])?;
+                if rr.slice(field_str(raw_block, "text")?)? != prepared.slice(text)? {
+                    return Err(Error::domain(
+                        "invalid_source_map",
+                        "source map bytes differ",
+                    ));
+                }
+                let start = source
+                    .start
+                    .checked_add(rr.start)
+                    .ok_or_else(|| Error::domain("invalid_source_map", "offset overflow"))?;
+                let end = source
+                    .start
+                    .checked_add(rr.end)
+                    .ok_or_else(|| Error::domain("invalid_source_map", "offset overflow"))?;
+                if start <= a.range.start && a.range.start < end {
+                    starts.insert(prepared.start + a.range.start - start);
+                }
+                if start < a.range.end && a.range.end <= end {
+                    ends.insert(prepared.start + a.range.end - start);
+                }
+            }
+            for start in starts {
+                for end in &ends {
+                    let range = TextRange { start, end: *end };
+                    if range.start < range.end && range.slice(text).is_ok() {
+                        direct_matches.push((block_id.to_owned(), range));
+                        direct = true;
+                    }
                 }
             }
         }
@@ -1290,11 +1465,16 @@ fn place(s: &BookState, a: &Anchor) -> Result<Placement> {
             for (start, _) in text.match_indices(&a.quote) {
                 let end = start + a.quote.len();
                 if text[..start].ends_with(&a.prefix) && text[end..].starts_with(&a.suffix) {
-                    matches.push((block_id.to_owned(), TextRange { start, end }));
+                    quote_matches.push((block_id.to_owned(), TextRange { start, end }));
                 }
             }
         }
     }
+    let mut matches = if direct_matches.is_empty() {
+        quote_matches
+    } else {
+        direct_matches
+    };
     if matches.len() == 1 {
         let (block_id, range) = matches.remove(0);
         Ok(Placement {
@@ -1331,11 +1511,7 @@ fn apply_correction(
         .iter()
         .enumerate()
         .filter(|(_, u)| {
-            u.logical_utterance_id == c.logical_target_id
-                || (&u.block_id == block
-                    && u.range.start <= range.start
-                    && u.range.end >= range.end
-                    && u.block_id == c.logical_target_id)
+            &u.block_id == block && u.range.start <= range.start && u.range.end >= range.end
         })
         .map(|(i, _)| i)
         .collect::<Vec<_>>();
@@ -1371,11 +1547,10 @@ fn apply_correction(
                     .corrections
                     .iter()
                     .filter(|r| {
-                        r.correction.kind == "text"
+                        r.active
+                            && r.correction.kind == "text"
                             && r.placement.status == "attached"
                             && r.placement.block_id.as_ref() == Some(block)
-                            && (r.correction.logical_target_id == u.logical_utterance_id
-                                || r.correction.logical_target_id == u.block_id)
                     })
                     .filter_map(|r| {
                         r.placement
@@ -1447,10 +1622,125 @@ fn apply_correction(
                 .ok_or_else(|| Error::domain("script_required", "missing chapter"))?;
             u.voice_binding = voice_binding(script, &u.voice_id, store_required(store)?)?;
         }
-        refresh_wanted(u, &s.profile)?;
+        if c.kind != "inclusion" {
+            refresh_wanted(u, &s.profile)?;
+        }
         affected.push(u.logical_utterance_id.clone());
     }
     Ok(affected)
+}
+fn apply_chapter_selection(s: &mut BookState) {
+    for u in &mut s.utterances {
+        let mut passage_included = s
+            .reading
+            .as_ref()
+            .and_then(|r| r["blocks"].as_array())
+            .and_then(|blocks| blocks.iter().find(|b| b["block_id"] == u.block_id))
+            .is_none_or(|block| {
+                !matches!(
+                    block["role"].as_str(),
+                    Some("heading" | "note" | "furniture")
+                )
+            });
+        for r in s.corrections.iter().filter(|r| {
+            r.active && r.correction.kind == "inclusion" && r.placement.status == "attached"
+        }) {
+            if r.placement.block_id.as_ref() == Some(&u.block_id)
+                && r.placement
+                    .range
+                    .as_ref()
+                    .is_some_and(|range| u.range.start <= range.start && u.range.end >= range.end)
+            {
+                passage_included = matches!(r.correction.value.as_str(), "include" | "true");
+            }
+        }
+        u.included = passage_included
+            && s.chapter_selection
+                .as_ref()
+                .is_none_or(|ids| ids.contains(&u.chapter_id));
+    }
+}
+
+// Rebuild from accepted suggestions, then replay only live source-anchored edits.
+// Taking a correction out never writes a compensating edit over its old result.
+fn rebuild_overlays(s: &mut BookState, store: &Store) -> Result<()> {
+    let previous = s.utterances.clone();
+    for u in &mut s.utterances {
+        let script = s
+            .scripts
+            .get(&u.chapter_id)
+            .ok_or_else(|| Error::domain("script_required", "missing chapter"))?;
+        let item = arr(script, "utterances")?
+            .iter()
+            .find(|item| item["utterance_id"] == u.script_utterance_id)
+            .ok_or_else(|| Error::domain("invalid_script", "missing base utterance"))?;
+        u.logical_character_id = match field_str(item, "speaker_kind")? {
+            "candidate" => s
+                .candidate_bindings
+                .get(field_str(item, "candidate_id")?)
+                .cloned()
+                .ok_or_else(|| {
+                    Error::domain("unaccepted_character", "candidate no longer bound")
+                })?,
+            kind => kind.into(),
+        };
+        u.voice_id = s
+            .characters
+            .get(&u.logical_character_id)
+            .and_then(|c| c.voice_id.clone())
+            .unwrap_or(field_str(item, "voice_id")?.into());
+        u.voice_binding = voice_binding(script, &u.voice_id, store)?;
+        u.text = u.original_text.clone();
+        u.included = true;
+        u.variant_id = s.profile["settings"]["variant_id"]
+            .as_str()
+            .unwrap_or("initial")
+            .into();
+        refresh_wanted(u, &s.profile)?;
+    }
+    for r in s.corrections.clone().iter().filter(|r| r.active) {
+        apply_correction(s, &r.correction, &r.placement, Some(store))?;
+    }
+    apply_chapter_selection(s);
+    for u in &mut s.utterances {
+        if let Some(old) = previous.iter().find(|old| {
+            old.logical_utterance_id == u.logical_utterance_id && old.semantic_key == u.semantic_key
+        }) {
+            u.wanted_key = old.wanted_key.clone();
+            u.render_request = old.render_request.clone();
+            u.adopted_take = old.adopted_take.clone();
+            u.prior_takes = old.prior_takes.clone();
+            u.heard_complete = old.heard_complete;
+        } else {
+            let text_sha = crate::artifact::digest(u.text.as_bytes());
+            u.heard_complete = u.adopted_take.iter().chain(u.prior_takes.iter()).any(|t| {
+                t.semantic_text_sha256 == text_sha
+                    && u.heard_ranges
+                        .get(&t.take.sha256)
+                        .is_some_and(|ranges| ranges.as_slice() == [[0, t.sample_frames]])
+            });
+        }
+    }
+    // Undo can recover an already accepted preparation and take. The same
+    // profile/binding/key checks used for new worker results still apply.
+    let candidates = s
+        .utterances
+        .iter()
+        .filter(|u| u.render_request.is_none())
+        .flat_map(|u| u.prior_takes.iter().rev().cloned())
+        .collect::<Vec<_>>();
+    for take in candidates {
+        let doc = store.json(&take.take, std::slice::from_ref(&take.take))?;
+        let render_ref: ArtifactRef = decode(&doc["render_request"])?;
+        let render = store.json(&render_ref, std::slice::from_ref(&render_ref))?;
+        let script: ArtifactRef = decode(&render["script"])?;
+        let map: ArtifactRef = decode(&render["realized_text_map"])?;
+        let grants = vec![render_ref.clone(), script, map];
+        // A previous preparation with a different current scope is simply a
+        // retained undo candidate, never grounds to reject the user's edit.
+        let _ = bind_render(s, render_ref, &render, store, &grants);
+    }
+    Ok(())
 }
 fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
     if s.scripts.is_empty() {
@@ -1462,7 +1752,10 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
         .ok_or_else(|| Error::domain("reading_required", "reading required for projection"))?;
     let mut edits: BTreeMap<String, Vec<(TextRange, String, String)>> = BTreeMap::new();
     for record in &s.corrections {
-        if record.correction.kind == "text" && record.placement.status == "attached" {
+        if record.active
+            && record.correction.kind == "text"
+            && record.placement.status == "attached"
+        {
             if let (Some(block), Some(range)) =
                 (&record.placement.block_id, &record.placement.range)
             {
@@ -1596,6 +1889,12 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
     };
     for mut script in s.scripts.values().cloned().collect::<Vec<_>>() {
         let chapter = field_str(&script, "chapter_id")?.to_owned();
+        if s.utterances
+            .iter()
+            .any(|u| u.chapter_id == chapter && !placement_current(s, u))
+        {
+            continue;
+        }
         let originals = arr(&script, "utterances")?.clone();
         let mut effective = vec![];
         for original in originals {
@@ -1706,7 +2005,7 @@ fn record_playback(s: &mut BookState, p: PlaybackRange) -> Result<Value> {
         merged.push(*range);
     }
     *ranges = merged;
-    u.heard_complete = ranges.len() == 1
+    u.heard_complete |= ranges.len() == 1
         && ranges[0] == [0, take.sample_frames]
         && take.semantic_text_sha256 == crate::artifact::digest(u.text.as_bytes());
     let complete = u.heard_complete;
@@ -1735,6 +2034,12 @@ fn record_playback(s: &mut BookState, p: PlaybackRange) -> Result<Value> {
 
 fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
     let u = find_u(s, &p.logical_utterance_id)?;
+    if !placement_current(s, u) {
+        return Err(Error::domain(
+            "stale_placement",
+            "take placement is absent from the accepted reading",
+        ));
+    }
     if !u.included {
         return Err(Error::domain("excluded_utterance", "utterance is skipped"));
     }
@@ -2011,6 +2316,7 @@ fn desired_work(s: &BookState) -> Result<Value> {
     let mut work = vec![];
     for (index, u) in s.utterances.iter().enumerate() {
         if !u.included
+            || !placement_current(s, u)
             || u.adopted_take
                 .as_ref()
                 .is_some_and(|t| t.wanted_key == u.wanted_key)
@@ -2063,6 +2369,16 @@ fn desired_work(s: &BookState) -> Result<Value> {
 }
 fn work_profile(profile: &Value, variant: &str) -> Value {
     let mut p = profile.clone();
+    if variant != "initial"
+        && profile["profile_id"] == "supertonic3-v1"
+        && profile["adapter_version"] == "1.0.0"
+    {
+        let seed = profile["settings"]["seed"].as_u64().unwrap_or(42);
+        let digest = key(&json!({"base_seed":seed,"variant_id":variant}))
+            .expect("JSON scalar projection is canonicalizable");
+        p["settings"]["seed"] =
+            json!(u32::from_str_radix(&digest[..8], 16).expect("SHA256 hex") & 0x7fff_ffff);
+    }
     if p["settings"]["variant_id"].as_str().unwrap_or("initial") != variant {
         p["settings"]["variant_id"] = json!(variant);
     }
@@ -2161,6 +2477,12 @@ fn bind_render(
         .position(|u| u.chapter_id == chapter && u.script_utterance_id == script_id)
         .ok_or_else(|| Error::domain("stale_render", "utterance placement no longer accepted"))?;
     let u = &s.utterances[index];
+    if !placement_current(s, u) {
+        return Err(Error::domain(
+            "stale_placement",
+            "prepared placement is absent from the accepted reading",
+        ));
+    }
     let profile = work_profile(&s.profile, &u.variant_id);
     validate_render_profile(render, &profile)?;
     if source["text"] != u.text
@@ -2203,13 +2525,35 @@ fn bind_render(
     }
     Ok(())
 }
+fn placement_current(s: &BookState, u: &Utterance) -> bool {
+    let Some(reading) = &s.reading else {
+        return false;
+    };
+    let in_chapter = reading["chapters"].as_array().is_some_and(|chapters| {
+        chapters.iter().any(|c| {
+            c["chapter_id"] == u.chapter_id
+                && c["block_ids"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id == &u.block_id))
+        })
+    });
+    in_chapter
+        && reading["blocks"].as_array().is_some_and(|blocks| {
+            blocks.iter().any(|b| {
+                b["block_id"] == u.block_id
+                    && b["text"].as_str().is_some_and(|text| {
+                        u.range.slice(text).ok() == Some(u.original_text.as_str())
+                    })
+            })
+        })
+}
 fn snapshot(s: &BookState) -> Result<Value> {
     let mut value = serde_json::to_value(s)?;
-    value["schema_version"] = json!(1);
+    value["schema_version"] = json!(2);
     value["cast_snapshot"] = cast_snapshot(s);
     value["cast_snapshot_ref"] = json!(crate::artifact::reference(&cast_snapshot(s))?);
     value["readiness"]=json!(s.utterances.iter().map(|u|{
-        let take=u.adopted_take.as_ref().filter(|t|t.wanted_key==u.wanted_key);
+        let take=u.adopted_take.as_ref().filter(|t|t.wanted_key==u.wanted_key && placement_current(s,u));
         json!({"logical_utterance_id":u.logical_utterance_id,"status":if !u.included{"skipped"}else if take.is_some(){"ready"}else{"missing_audio"},"timing_ready":take.is_some_and(|t|t.timing.is_some()),"heard_complete":u.heard_complete,"wanted_key":u.wanted_key,"placement_epoch":u.placement_epoch})
     }).collect::<Vec<_>>());
     let current = s
@@ -2217,11 +2561,13 @@ fn snapshot(s: &BookState) -> Result<Value> {
         .logical_utterance_id
         .as_ref()
         .and_then(|id| s.utterances.iter().find(|u| &u.logical_utterance_id == id));
-    let available = s.playback.active_take.is_some()
+    let available = current.is_some() && s.playback.active_take.is_some()
         || current.is_some_and(|u| {
-            u.adopted_take
-                .as_ref()
-                .is_some_and(|t| t.wanted_key == u.wanted_key)
+            u.included
+                && placement_current(s, u)
+                && u.adopted_take
+                    .as_ref()
+                    .is_some_and(|t| t.wanted_key == u.wanted_key)
         });
     value["playback"]["can_play"] = json!(s.playback.intent == "playing" && available);
     value["playback"]["finish_current_utterance"] = json!(s
@@ -2229,25 +2575,27 @@ fn snapshot(s: &BookState) -> Result<Value> {
         .active_take
         .as_ref()
         .is_some_and(|t| current.is_some_and(|u| t.wanted_key != u.wanted_key)));
-    let start = current
-        .and_then(|u| {
+    let start = current.and_then(|u| {
+        s.utterances
+            .iter()
+            .position(|v| v.logical_utterance_id == u.logical_utterance_id)
+    });
+    let contiguous = start
+        .map(|start| {
             s.utterances
                 .iter()
-                .position(|v| v.logical_utterance_id == u.logical_utterance_id)
+                .skip(start)
+                .take_while(|u| {
+                    !u.included
+                        || placement_current(s, u)
+                            && u.adopted_take
+                                .as_ref()
+                                .is_some_and(|t| t.wanted_key == u.wanted_key)
+                })
+                .filter(|u| u.included)
+                .count()
         })
         .unwrap_or(0);
-    let contiguous = s
-        .utterances
-        .iter()
-        .skip(start)
-        .take_while(|u| {
-            !u.included
-                || u.adopted_take
-                    .as_ref()
-                    .is_some_and(|t| t.wanted_key == u.wanted_key)
-        })
-        .filter(|u| u.included)
-        .count();
     value["contiguous_ready_utterances"] = json!(contiguous);
     Ok(value)
 }

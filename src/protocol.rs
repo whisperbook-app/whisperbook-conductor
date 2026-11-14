@@ -10,6 +10,11 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
+pub const FEATURES: [&str; 3] = [
+    "conductor.chapter_selection.v1",
+    "conductor.undo_correction.v1",
+    "conductor.snapshot.v2",
+];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -76,7 +81,7 @@ impl<'a> ExecutionContext<'a> {
 }
 pub fn describe() -> Value {
     let schema = |name: &str| json!({"schema_id":format!("whisperbook.{name}"),"versions":[1]});
-    json!({"wire_version":"1.0.0","adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"diagnostic":false,"operations":[{"operation_id":"conductor.plan","operation_versions":[1],"input_schema_versions":[schema("reading_book"),schema("segmentation"),schema("attribution"),schema("voice_assignment")],"output_schema_versions":[schema("script")],"features":[],"languages":["en","fr"],"media_types":["application/json"],"profiles":[{"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"model_assets":[],"settings":{}}]}]})
+    json!({"wire_version":"1.1.0","adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"diagnostic":false,"operations":[{"operation_id":"conductor.plan","operation_versions":[1],"input_schema_versions":[schema("reading_book"),schema("segmentation"),schema("attribution"),schema("voice_assignment")],"output_schema_versions":[schema("script")],"features":FEATURES,"languages":["en","fr"],"media_types":["application/json"],"profiles":[{"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"model_assets":[],"settings":{}}]}]})
 }
 pub fn execute(invocation: &Invocation, store: &Store) -> Vec<Value> {
     let context = ExecutionContext::new(store, invocation.limits.clone());
@@ -96,7 +101,10 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
         let req = &inv.request;
         if req.operation_id != "conductor.plan"
             || req.operation_version != 1
-            || !req.required_features.is_empty()
+            || req
+                .required_features
+                .iter()
+                .any(|feature| !FEATURES.contains(&feature.as_str()))
         {
             return Err(Error::domain(
                 "unsupported",

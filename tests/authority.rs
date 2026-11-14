@@ -878,6 +878,305 @@ fn ambiguous_reanchor_preserves_original_correction_and_history() {
 }
 
 #[test]
+fn changed_reading_blocks_stale_playback_work_and_adoption_without_harming_other_passages() {
+    let mut f = Fixture::new(false);
+    let (render, key) = f.prepare(0);
+    let take = f.take(&render, "result-from-old-reading");
+    assert!(f.adopt(0, take.clone(), &key).accepted);
+    let mut reading = f.store.json(&f.reading, &f.grants()).unwrap();
+    reading["blocks"][0]["text"] = json!("Omega. Beta. Gamma.");
+    let changed = f.put(reading);
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[changed],"input_artifacts":f.grants()}),
+    );
+    f.ok("set_playback", json!({"intent":"playing"}));
+    let snapshot = f.snap();
+    assert_eq!(snapshot["readiness"][0]["status"], "missing_audio");
+    assert_eq!(snapshot["playback"]["active_take"], Value::Null);
+    assert_eq!(snapshot["playback"]["can_play"], false);
+    assert!(!f.adopt(0, take, &key).accepted);
+    let work = f.authority.work("book").unwrap();
+    let items = work["work"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["logical_utterance_id"], f.id(1));
+}
+
+#[test]
+fn original_anchor_maps_through_joined_text_and_changed_logical_placement() {
+    let mut f = Fixture::new(false);
+    let original_id = f.id(0);
+    let mut reading = f.store.json(&f.reading, &f.grants()).unwrap();
+    reading["blocks"][0]["text"] = json!("Alpha.Beta. Gamma.");
+    reading["source_map"] = json!([
+        {"block_id":"b1","reading_range":{"start":0,"end":6},"raw_block_id":"b1","raw_range":{"start":0,"end":6}},
+        {"block_id":"b1","reading_range":{"start":6,"end":18},"raw_block_id":"b1","raw_range":{"start":7,"end":19}}
+    ]);
+    let prepared = f.put(reading);
+    let mut script = f.snap()["script"].clone();
+    script["reading_book"] = json!(prepared);
+    script["utterances"][0]["text"] = json!("Alpha.Beta.");
+    script["utterances"][0]["range"] = json!({"start":0,"end":11});
+    script["utterances"].as_array_mut().unwrap().remove(1);
+    script["utterances"][1]["range"] = json!({"start":12,"end":18});
+    let script = f.put(script);
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[prepared,script],"input_artifacts":f.grants()}),
+    );
+    assert_ne!(f.id(0), original_id);
+    let receipt = f.ok("correct",json!({"correction":{"correction_id":"joined-edit","logical_target_id":original_id,"kind":"text","value":"Joined.","anchor":{"source_snapshot":f.source,"range":{"start":0,"end":12},"quote":"Alpha. Beta.","prefix":"","suffix":""},"made_at":"2026-01-01T00:00:00Z"}}));
+    assert_eq!(
+        receipt.result["placement"]["range"],
+        json!({"start":0,"end":11})
+    );
+    assert_eq!(receipt.result["affected_utterance_ids"], json!([f.id(0)]));
+    assert_eq!(f.snap()["utterances"][0]["text"], "Joined.");
+}
+
+#[test]
+fn matching_source_position_wins_over_an_unmapped_repeated_quote() {
+    let mut f = Fixture::new(false);
+    let mut reading = f.store.json(&f.reading, &f.grants()).unwrap();
+    let mut repeated = reading["blocks"][0].clone();
+    repeated["block_id"] = json!("repeated");
+    repeated["source_ranges"] = json!([]);
+    reading["blocks"].as_array_mut().unwrap().push(repeated);
+    reading["chapters"][0]["block_ids"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("repeated"));
+    let prepared = f.put(reading);
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[prepared],"input_artifacts":f.grants()}),
+    );
+    let receipt = f.correction(0, "voice", "v2");
+    assert_eq!(receipt.result["placement"]["status"], "attached");
+    assert_eq!(receipt.result["placement"]["block_id"], "b1");
+}
+
+#[test]
+fn explicit_chapter_selection_survives_restart_and_reuses_prepared_audio() {
+    let mut f = Fixture::new(false);
+    let (render, key) = f.prepare(0);
+    let take = f.take(&render, "selection-retains-audio");
+    assert!(f.adopt(0, take.clone(), &key).accepted);
+    let unknown = f.send("set_chapter_selection", json!({"chapter_ids":["missing"]}));
+    assert!(!unknown.accepted);
+    assert!(
+        !f.send("set_chapter_selection", json!({"chapter_ids":["c1","c1"]}))
+            .accepted
+    );
+    let selection = f.ok("set_chapter_selection", json!({"chapter_ids":[]}));
+    assert_eq!(
+        selection.result["affected_utterance_ids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(f.snap()["chapter_selection"], json!([]));
+    assert_eq!(f.snap()["schema_version"], 2);
+    assert_eq!(f.snap()["readiness"][0]["status"], "skipped");
+    assert!(f.authority.work("book").unwrap()["work"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    f.authority =
+        Conductor::open_with_store(f.dir.path().join("book.db"), f.store.clone()).unwrap();
+    assert_eq!(f.snap()["chapter_selection"], json!([]));
+    f.ok("set_playback", json!({"intent":"playing"}));
+    assert_eq!(f.snap()["playback"]["can_play"], false);
+    f.ok("set_chapter_selection", json!({"chapter_ids":["c1"]}));
+    assert_eq!(f.snap()["utterances"][0]["wanted_key"], key);
+    assert_eq!(
+        f.snap()["utterances"][0]["adopted_take"]["take"],
+        json!(take)
+    );
+    assert_eq!(f.snap()["readiness"][0]["status"], "ready");
+    f.correction(1, "inclusion", "skip");
+    f.ok("set_chapter_selection", json!({"chapter_ids":[]}));
+    f.ok("set_chapter_selection", json!({"chapter_ids":["c1"]}));
+    assert_eq!(f.snap()["utterances"][1]["included"], false);
+}
+
+#[test]
+fn undo_replays_live_corrections_and_recovers_the_previous_exact_take() {
+    let mut f = Fixture::new(false);
+    let (render, key) = f.prepare(0);
+    let take = f.take(&render, "before-correction");
+    assert!(f.adopt(0, take.clone(), &key).accepted);
+    let first = f.correction(0, "text", "Corrected.");
+    let id = first.result["correction_id"].clone();
+    let source_anchor = f.snap()["corrections"][0]["correction"]["anchor"].clone();
+    f.correction(1, "voice", "v2");
+    let other_key = f.snap()["utterances"][1]["wanted_key"].clone();
+    let undone = f.ok("undo_correction", json!({"correction_id":id}));
+    assert_eq!(undone.result["regeneration_pending"], false);
+    assert_eq!(undone.result["affected_utterance_ids"], json!([f.id(0)]));
+    let snapshot = f.snap();
+    assert_eq!(snapshot["utterances"][0]["text"], "Alpha.");
+    assert_eq!(
+        snapshot["utterances"][0]["adopted_take"]["take"],
+        json!(take)
+    );
+    assert_eq!(snapshot["utterances"][0]["wanted_key"], key);
+    assert_eq!(snapshot["utterances"][1]["wanted_key"], other_key);
+    assert_eq!(snapshot["corrections"][0]["active"], false);
+    assert_eq!(
+        snapshot["corrections"][0]["correction"]["anchor"],
+        source_anchor
+    );
+    assert!(
+        !f.send("undo_correction", json!({"correction_id":id}))
+            .accepted
+    );
+    assert!(
+        !f.send("undo_correction", json!({"correction_id":"unknown"}))
+            .accepted
+    );
+    f.authority =
+        Conductor::open_with_store(f.dir.path().join("book.db"), f.store.clone()).unwrap();
+    assert_eq!(f.snap()["corrections"][0]["active"], false);
+    f.correction(0, "text", "Another correction.");
+    assert_eq!(f.snap()["utterances"][0]["text"], "Another correction.");
+}
+
+#[test]
+fn legacy_persisted_state_defaults_to_live_corrections_and_all_chapters() {
+    let mut f = Fixture::new(false);
+    f.correction(0, "voice", "v2");
+    let db = f.dir.path().join("book.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let raw: String = conn
+        .query_row("SELECT state FROM books WHERE book_id='book'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let mut legacy: Value = serde_json::from_str(&raw).unwrap();
+    legacy.as_object_mut().unwrap().remove("chapter_selection");
+    legacy["corrections"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("active");
+    conn.execute(
+        "UPDATE books SET state=?1 WHERE book_id='book'",
+        [serde_json::to_string(&legacy).unwrap()],
+    )
+    .unwrap();
+    drop(conn);
+    f.authority = Conductor::open_with_store(&db, f.store.clone()).unwrap();
+    assert_eq!(f.snap()["chapter_selection"], Value::Null);
+    assert_eq!(f.snap()["corrections"][0]["active"], true);
+    assert_eq!(f.snap()["utterances"][0]["voice_id"], "v2");
+}
+
+#[test]
+fn retained_cleanup_blocks_default_to_skipped_and_can_be_read_back_then_undone() {
+    let mut f = Fixture::new(false);
+    let mut reading = f.store.json(&f.reading, &f.grants()).unwrap();
+    reading["blocks"][0]["role"] = json!("furniture");
+    let reading = f.put(reading);
+    let mut script = f.snap()["script"].clone();
+    script["reading_book"] = json!(reading);
+    let script = f.put(script);
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[reading,script],"input_artifacts":f.grants()}),
+    );
+    assert!(f.authority.work("book").unwrap()["work"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(f.snap()["readiness"][0]["status"], "skipped");
+    let correction = f.correction(0, "inclusion", "include");
+    assert_eq!(f.snap()["utterances"][0]["included"], true);
+    assert_eq!(
+        f.authority.work("book").unwrap()["work"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    f.ok(
+        "undo_correction",
+        json!({"correction_id":correction.result["correction_id"]}),
+    );
+    assert_eq!(f.snap()["utterances"][0]["included"], false);
+}
+
+#[test]
+fn explicit_profile_upgrade_preserves_playhead_live_take_and_corrections() {
+    let mut f = Fixture::new(false);
+    let (render, key) = f.prepare(0);
+    let take = f.take(&render, "legacy-pinned");
+    assert!(f.adopt(0, take.clone(), &key).accepted);
+    f.ok("set_playback", json!({"intent":"playing"}));
+    f.ok(
+        "set_listening_position",
+        json!({"logical_utterance_id":f.id(0),"sample_frame":20}),
+    );
+    f.correction(2, "voice", "v2");
+    let mut upgraded = profile();
+    upgraded["adapter_version"] = json!("1.0.0");
+    f.ok("set_profile", json!({"profile":upgraded}));
+    assert_eq!(f.snap()["profile"]["adapter_version"], "1.0.0");
+    assert_eq!(f.snap()["playback"]["sample_frame"], 20);
+    assert_eq!(f.snap()["playback"]["active_take"]["take"], json!(take));
+    assert_eq!(f.snap()["utterances"][2]["voice_id"], "v2");
+    assert_eq!(
+        f.authority.work("book").unwrap()["work"][0]["logical_utterance_id"],
+        f.id(1)
+    );
+}
+
+#[test]
+fn regeneration_changes_neural_seed_only_for_the_new_explicit_profile() {
+    let mut f = Fixture::new(false);
+    let neural = json!({"profile_id":"supertonic3-v1","adapter_id":"whisperbook-voice","adapter_version":"1.0.0","model_assets":[],"settings":{"seed":42}});
+    f.ok("set_profile", json!({"profile":neural}));
+    assert_eq!(
+        f.authority.work("book").unwrap()["work"][0]["execution_profile"]["settings"]["seed"],
+        42
+    );
+    f.correction(0, "regenerate", "retry-one");
+    let expected =
+        whisperbook_conductor::artifact::key(&json!({"base_seed":42,"variant_id":"retry-one"}))
+            .unwrap();
+    let seed = u32::from_str_radix(&expected[..8], 16).unwrap() & 0x7fff_ffff;
+    let work = f.authority.work("book").unwrap();
+    assert_eq!(
+        work["work"][0]["execution_profile"]["settings"]["seed"],
+        seed
+    );
+    assert_eq!(f.snap()["profile"]["settings"]["seed"], 42);
+    let mut legacy = neural;
+    legacy["adapter_version"] = json!("0.1.0");
+    f.ok("set_profile", json!({"profile":legacy}));
+    assert_eq!(
+        f.authority.work("book").unwrap()["work"][0]["execution_profile"]["settings"]["seed"],
+        42
+    );
+}
+
+#[test]
+fn reaching_the_end_reports_zero_contiguous_prepared_utterances() {
+    let mut f = Fixture::new(false);
+    for index in 0..3 {
+        let (render, key) = f.prepare(index);
+        let take = f.take(&render, &format!("ending-{index}"));
+        assert!(f.adopt(index, take.clone(), &key).accepted);
+        f.ok(
+            "record_playback",
+            json!({"logical_utterance_id":f.id(index),"take":take,"start_frame":0,"end_frame":100}),
+        );
+    }
+    assert_eq!(f.snap()["playback"]["logical_utterance_id"], Value::Null);
+    assert_eq!(f.snap()["contiguous_ready_utterances"], 0);
+}
+
+#[test]
 fn cast_proposals_require_frozen_base_and_preserve_binding_provenance() {
     let mut f = Fixture::new(false);
     let a=f.put(json!({"schema_id":"whisperbook.cast_candidates","schema_version":1,"mention_sets":[],"candidates":[{"candidate_id":"a","labels":["Alice"],"evidence":[]}],"base_cast":null}));

@@ -28,7 +28,7 @@ fn fixture(language: &str) -> (tempfile::TempDir, Store, Invocation, Value) {
             .unwrap();
     }
     let a = &manifest["artifacts"];
-    let invocation=serde_json::from_value(json!({"execution_id":format!("fixture-{language}"),"attempt_id":"1","request":{"operation_id":"conductor.plan","operation_version":1,"payload":{"reading_book":a["reading_book"],"segmentation":a["segmentation"],"attribution":a["attribution"],"voice_assignment":a["voice_assignment"]},"input_artifacts":grants,"required_features":[],"execution_profile":{"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":"0.1.0","model_assets":[],"settings":{}}}})).unwrap();
+    let invocation=serde_json::from_value(json!({"execution_id":format!("fixture-{language}"),"attempt_id":"1","request":{"operation_id":"conductor.plan","operation_version":1,"payload":{"reading_book":a["reading_book"],"segmentation":a["segmentation"],"attribution":a["attribution"],"voice_assignment":a["voice_assignment"]},"input_artifacts":grants,"required_features":[],"execution_profile":{"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"model_assets":[],"settings":{}}}})).unwrap();
     (dir, store, invocation, manifest)
 }
 #[test]

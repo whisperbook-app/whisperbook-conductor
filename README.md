@@ -1,8 +1,8 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner, version 0.1.0.
+Independent Rust book authority and pure semantic script planner, version 1.0.0.
 It has no processor implementation dependencies, shared runtime, inference model
-or worker database access. Portable interfaces follow Whisperbook wire v1.0.0.
+or worker database access. Portable interfaces follow Whisperbook wire v1.1.0.
 
 ```sh
 cargo test --locked
@@ -97,6 +97,28 @@ a new reading/segmentation is required for that behavior.
 `record_playback` are available. A profile changes only by explicit command;
 installed model discovery cannot silently change desired identity. Alternatives
 are metadata and do not trigger synthesis.
+
+`set_chapter_selection {chapter_ids}` records the exact included chapters;
+an empty array includes none. A legacy book with `chapter_selection:null`
+includes all chapters. Skipping a chapter retains its prepared takes and passage
+corrections. Including it again reuses valid audio without changing synthesis
+identity. An already sounding utterance may finish before an exclusion takes
+effect at its boundary.
+
+`undo_correction {correction_id}` marks a correction inactive and rebuilds the
+effective view from accepted suggestions plus remaining live corrections. Its
+source anchor and placement history remain in the durable record. Undo may
+recover a previous exact take; an already inactive or unknown ID is rejected.
+A fresh correction can edit the same original range after undo. Observations
+emit snapshot schema version 2 with `chapter_selection` and correction `active`;
+the observation envelope stays version 1. `describe` advertises
+`conductor.chapter_selection.v1`, `conductor.undo_correction.v1`, and
+`conductor.snapshot.v2` for client negotiation.
+
+Corrections follow verified source-map endpoints through joined/dehyphenated
+reading text. Source position wins over a repeated quote elsewhere. Changed
+reading passages cannot play, prepare or adopt stale audio until their accepted
+script placement agrees; unchanged passages remain valid.
 
 Playback uses native-host sample-frame evidence. `set_listening_position` changes
 position without marking skipped ranges heard. `record_playback` merges only
