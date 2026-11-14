@@ -96,6 +96,12 @@ snapshot and correction anchors remain intact. Script ranges match projected
 reading bytes. Role changes currently fail `unsupported_correction`; accepting
 a new reading/segmentation is required for that behavior.
 
+A speaker correction resolves the accepted character's explicit voice override
+or its frozen candidate voice assignment. It can reuse an accepted suggestion
+from an earlier chapter. Unknown speech uses the narrator choice unless it has
+its own override; remapping a passage never inherits the previous speaker's
+voice. A character without a frozen suggestion needs an explicit voice choice.
+
 `set_voice`, `set_profile`, `reanchor`, `request_work`, `set_conditions`,
 `set_alternatives`, `compact_events`, `set_listening_position`, `set_playback` and
 `record_playback` are available. A profile changes only by explicit command;

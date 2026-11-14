@@ -164,6 +164,42 @@ impl Fixture {
         let quotes = ["Alpha.", "Beta.", "Gamma."];
         self.ok("correct",json!({"correction":{"correction_id":format!("correction-{}",self.next),"logical_target_id":self.id(index),"kind":kind,"value":value,"anchor":{"source_snapshot":self.source,"range":{"start":starts[index],"end":starts[index]+quotes[index].len()},"quote":quotes[index],"prefix":"","suffix":""},"made_at":"2026-01-01T00:00:00Z"}}))
     }
+    fn accept_candidate_voice(&mut self) {
+        let base = self.snap()["script"].clone();
+        let proposal = self.put(json!({"schema_id":"whisperbook.cast_candidates","schema_version":1,"mention_sets":[],"candidates":[{"candidate_id":"candidate-alice","labels":["Alice"],"evidence":[]}],"base_cast":null}));
+        self.ok(
+            "accept_artifacts",
+            json!({"artifacts":[proposal],"input_artifacts":self.grants()}),
+        );
+        self.ok("accept_cast",json!({"proposal":proposal,"base_revision":self.snap()["revision"],"characters":[{"candidate_id":"candidate-alice","logical_character_id":"alice","aliases":["Alice"]}]}));
+        let assignment_ref: ArtifactRef =
+            serde_json::from_value(base["voice_assignment"].clone()).unwrap();
+        let mut assignment = self.store.json(&assignment_ref, &self.grants()).unwrap();
+        assignment["cast_candidates"] = json!(proposal);
+        assignment["assignments"] =
+            json!([{"speaker_kind":"candidate","candidate_id":"candidate-alice","voice_id":"v2"}]);
+        let assignment_ref = self.put(assignment.clone());
+        let attribution_ref: ArtifactRef =
+            serde_json::from_value(base["attribution"].clone()).unwrap();
+        let mut attribution = self.store.json(&attribution_ref, &self.grants()).unwrap();
+        attribution["cast_candidates"] = json!(proposal);
+        attribution["decisions"][0]["speaker_kind"] = json!("unknown");
+        attribution["decisions"][1]["speaker_kind"] = json!("candidate");
+        attribution["decisions"][1]["candidate_id"] = json!("candidate-alice");
+        let attribution_ref = self.put(attribution.clone());
+        let segmentation_ref: ArtifactRef =
+            serde_json::from_value(base["segmentation"].clone()).unwrap();
+        let segmentation = self.store.json(&segmentation_ref, &self.grants()).unwrap();
+        let reading = self.store.json(&self.reading, &self.grants()).unwrap();
+        let payload: PlanPayload = serde_json::from_value(json!({"reading_book":self.reading,"segmentation":segmentation_ref,"attribution":attribution_ref,"voice_assignment":assignment_ref})).unwrap();
+        let script = self.put(
+            planner::plan(&payload, &reading, &segmentation, &attribution, &assignment).unwrap(),
+        );
+        self.ok(
+            "accept_artifacts",
+            json!({"artifacts":[script],"input_artifacts":self.grants()}),
+        );
+    }
     fn prepare(&mut self, index: usize) -> (ArtifactRef, String) {
         self.prepare_settings(index, json!({}))
     }
@@ -1268,6 +1304,148 @@ fn accepted_cast_keeps_verified_source_anchors_and_never_merges_equal_labels() {
         json!({"artifacts":[bad],"input_artifacts":f.grants()}),
     );
     assert!(!f.send("accept_cast",json!({"proposal":bad,"base_revision":f.snap()["revision"],"characters":[{"candidate_id":"forged","logical_character_id":"first-catherine","aliases":["Catherine"]}]})).accepted);
+}
+
+#[test]
+fn speaker_correction_resolves_the_frozen_candidate_voice_and_survives_undo_and_rebuild() {
+    let mut f = Fixture::new(false);
+    f.accept_candidate_voice();
+    assert_eq!(f.snap()["characters"]["alice"]["voice_id"], Value::Null);
+    assert_eq!(f.snap()["utterances"][0]["logical_character_id"], "unknown");
+    assert_eq!(f.snap()["utterances"][0]["voice_id"], "v1");
+    let (render, key) = f.prepare(0);
+    let take = f.take(&render, "before-speaker-correction");
+    assert!(f.adopt(0, take.clone(), &key).accepted);
+    f.ok("set_playback", json!({"intent":"playing"}));
+    let unaffected = f.snap()["utterances"][2]["wanted_key"].clone();
+    let correction = f.correction(0, "speaker", "alice");
+    assert_eq!(f.snap()["utterances"][0]["logical_character_id"], "alice");
+    assert_eq!(f.snap()["utterances"][0]["voice_id"], "v2");
+    assert_eq!(
+        f.snap()["utterances"][0]["voice_binding"]["preset_id"],
+        "two"
+    );
+    assert_eq!(f.snap()["utterances"][2]["wanted_key"], unaffected);
+    assert_eq!(f.snap()["playback"]["active_take"]["take"], json!(take));
+    f.authority =
+        Conductor::open_with_store(f.dir.path().join("book.db"), f.store.clone()).unwrap();
+    f.ok("reanchor", json!({"reading_book":f.reading}));
+    assert_eq!(f.snap()["utterances"][0]["voice_id"], "v2");
+    f.ok(
+        "undo_correction",
+        json!({"correction_id":correction.result["correction_id"]}),
+    );
+    assert_eq!(f.snap()["utterances"][0]["logical_character_id"], "unknown");
+    assert_eq!(f.snap()["utterances"][0]["voice_id"], "v1");
+    assert_eq!(
+        f.snap()["utterances"][0]["adopted_take"]["take"],
+        json!(take)
+    );
+}
+
+#[test]
+fn speaker_correction_uses_narrator_defaults_and_honors_explicit_voice_overrides() {
+    let mut f = Fixture::new(false);
+    f.accept_candidate_voice();
+    assert_eq!(f.snap()["utterances"][1]["voice_id"], "v2");
+    f.correction(1, "speaker", "unknown");
+    assert_eq!(f.snap()["utterances"][1]["voice_id"], "v1");
+    assert_eq!(
+        f.snap()["utterances"][1]["voice_binding"]["preset_id"],
+        "one"
+    );
+    f.correction(1, "speaker", "narrator");
+    assert_eq!(f.snap()["utterances"][1]["voice_id"], "v1");
+    f.ok(
+        "set_voice",
+        json!({"logical_character_id":"alice","voice_id":"v1"}),
+    );
+    f.correction(0, "speaker", "alice");
+    assert_eq!(f.snap()["utterances"][0]["voice_id"], "v1");
+    f.ok(
+        "set_voice",
+        json!({"logical_character_id":"narrator","voice_id":"v2"}),
+    );
+    f.correction(1, "speaker", "unknown");
+    assert_eq!(f.snap()["utterances"][1]["voice_id"], "v2");
+    f.ok(
+        "set_voice",
+        json!({"logical_character_id":"unknown","voice_id":"v1"}),
+    );
+    f.correction(1, "speaker", "unknown");
+    assert_eq!(f.snap()["utterances"][1]["voice_id"], "v1");
+    f.correction(1, "speaker", "narrator");
+    assert_eq!(f.snap()["utterances"][1]["voice_id"], "v2");
+}
+
+#[test]
+fn speaker_correction_reuses_an_accepted_characters_frozen_voice_from_an_earlier_chapter() {
+    let mut f = Fixture::new(false);
+    f.accept_candidate_voice();
+    let base = f.snap()["script"].clone();
+    let mut reading = f.store.json(&f.reading, &f.grants()).unwrap();
+    reading["blocks"][0]["text"] = json!("Alpha. Beta.");
+    reading["blocks"][0]["source_ranges"] = json!([{"start":0,"end":12}]);
+    reading["blocks"].as_array_mut().unwrap().push(json!({"block_id":"b2","text":"Gamma.","role":"narration","source_ranges":[{"start":13,"end":19}]}));
+    reading["chapters"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"chapter_id":"c2","title":"Chapter 2","block_ids":["b2"]}));
+    reading["source_map"] = json!([
+        {"block_id":"b1","reading_range":{"start":0,"end":12},"raw_block_id":"b1","raw_range":{"start":0,"end":12}},
+        {"block_id":"b2","reading_range":{"start":0,"end":6},"raw_block_id":"b1","raw_range":{"start":13,"end":19}}
+    ]);
+    let reading_ref = f.put(reading.clone());
+    let original_segmentation: ArtifactRef =
+        serde_json::from_value(base["segmentation"].clone()).unwrap();
+    let mut segmentation = f.store.json(&original_segmentation, &f.grants()).unwrap();
+    segmentation["reading_book"] = json!(reading_ref);
+    segmentation["spans"].as_array_mut().unwrap().pop();
+    let segmentation_ref = f.put(segmentation.clone());
+    let original_attribution: ArtifactRef =
+        serde_json::from_value(base["attribution"].clone()).unwrap();
+    let mut attribution = f.store.json(&original_attribution, &f.grants()).unwrap();
+    attribution["reading_book"] = json!(reading_ref);
+    attribution["segmentation"] = json!(segmentation_ref);
+    attribution["decisions"].as_array_mut().unwrap().pop();
+    let attribution_ref = f.put(attribution.clone());
+    let assignment_ref: ArtifactRef =
+        serde_json::from_value(base["voice_assignment"].clone()).unwrap();
+    let assignment = f.store.json(&assignment_ref, &f.grants()).unwrap();
+    let payload: PlanPayload = serde_json::from_value(json!({"reading_book":reading_ref,"segmentation":segmentation_ref,"attribution":attribution_ref,"voice_assignment":assignment_ref})).unwrap();
+    let first =
+        f.put(planner::plan(&payload, &reading, &segmentation, &attribution, &assignment).unwrap());
+    let second_segmentation = json!({"schema_id":"whisperbook.segmentation","schema_version":1,"reading_book":reading_ref,"chapter_id":"c2","spans":[{"span_id":"s4","block_id":"b2","range":{"start":0,"end":6},"kind":"narration"}]});
+    let second_segmentation_ref = f.put(second_segmentation.clone());
+    let second_attribution = json!({"schema_id":"whisperbook.attribution","schema_version":1,"reading_book":reading_ref,"segmentation":second_segmentation_ref,"cast_candidates":assignment["cast_candidates"],"decisions":[{"span_id":"s4","speaker_kind":"unknown","confidence":1,"alternatives":[]}]});
+    let second_attribution_ref = f.put(second_attribution.clone());
+    let mut second_assignment = assignment;
+    second_assignment["assignments"] = json!([]);
+    let second_assignment_ref = f.put(second_assignment.clone());
+    let payload: PlanPayload = serde_json::from_value(json!({"reading_book":reading_ref,"segmentation":second_segmentation_ref,"attribution":second_attribution_ref,"voice_assignment":second_assignment_ref})).unwrap();
+    let second = f.put(
+        planner::plan(
+            &payload,
+            &reading,
+            &second_segmentation,
+            &second_attribution,
+            &second_assignment,
+        )
+        .unwrap(),
+    );
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[reading_ref,first,second],"input_artifacts":f.grants()}),
+    );
+    f.reading = reading_ref;
+    assert_eq!(f.snap()["utterances"][2]["chapter_id"], "c2");
+    assert_eq!(f.snap()["utterances"][2]["voice_id"], "v1");
+    f.correction(2, "speaker", "alice");
+    assert_eq!(f.snap()["utterances"][2]["voice_id"], "v2");
+    assert_eq!(
+        f.snap()["utterances"][2]["voice_binding"]["preset_id"],
+        "two"
+    );
 }
 
 #[test]

@@ -1126,6 +1126,111 @@ fn voice_binding(script: &Value, voice_id: &str, store: &Store) -> Result<Value>
         json!({"engine_id":voice["engine_id"],"preset_id":voice["preset_id"],"language":voice["language"],"model_assets":voice["model_assets"]}),
     )
 }
+fn frozen_speaker_voice(
+    s: &BookState,
+    script: &Value,
+    logical_character_id: &str,
+    store: &Store,
+) -> Result<Option<String>> {
+    let assignment_ref: ArtifactRef = decode(&script["voice_assignment"])?;
+    let assignment = crate::validation::json(
+        store,
+        &assignment_ref,
+        "whisperbook.voice_assignment",
+        std::slice::from_ref(&assignment_ref),
+    )?;
+    if matches!(logical_character_id, "narrator" | "unknown") {
+        return Ok(Some(field_str(&assignment, "narrator_voice_id")?.into()));
+    }
+    let mut assigned = BTreeMap::new();
+    for item in arr(&assignment, "assignments")? {
+        if item["speaker_kind"] != "candidate" {
+            continue;
+        }
+        let candidate = field_str(item, "candidate_id")?;
+        if s.candidate_bindings
+            .get(candidate)
+            .is_some_and(|id| id == logical_character_id)
+            && s.candidate_proposals
+                .get(candidate)
+                .is_some_and(|proposal| json!(proposal) == assignment["cast_candidates"])
+            && assigned
+                .insert(candidate, field_str(item, "voice_id")?)
+                .is_some()
+        {
+            return Err(Error::domain(
+                "invalid_voice_assignment",
+                "duplicate candidate voice assignment",
+            ));
+        }
+    }
+    // Prefer the first source-ordered appearance when an explicitly accepted
+    // identity groups several candidates. No label lookup selects a voice.
+    for item in arr(script, "utterances")? {
+        if let Some(voice) = item["candidate_id"]
+            .as_str()
+            .and_then(|id| assigned.get(id))
+        {
+            return Ok(Some((*voice).into()));
+        }
+    }
+    for item in arr(&assignment, "assignments")? {
+        if let Some(voice) = item["candidate_id"]
+            .as_str()
+            .and_then(|id| assigned.get(id))
+        {
+            return Ok(Some((*voice).into()));
+        }
+    }
+    Ok(None)
+}
+fn speaker_voice(
+    s: &BookState,
+    chapter_id: &str,
+    logical_character_id: &str,
+    store: &Store,
+) -> Result<String> {
+    if let Some(voice) = s
+        .characters
+        .get(logical_character_id)
+        .and_then(|c| c.voice_id.clone())
+    {
+        return Ok(voice);
+    }
+    if let Some(voice) = s
+        .characters
+        .get("narrator")
+        .filter(|_| logical_character_id == "unknown")
+        .and_then(|c| c.voice_id.clone())
+    {
+        return Ok(voice);
+    }
+    let script = s
+        .scripts
+        .get(chapter_id)
+        .ok_or_else(|| Error::domain("script_required", "missing chapter"))?;
+    if let Some(voice) = frozen_speaker_voice(s, script, logical_character_id, store)? {
+        return Ok(voice);
+    }
+    // A listener can identify a speaker in a later chapter before that chapter
+    // has its own candidate assignment. Reuse the identity's frozen suggestion
+    // from accepted source-ordered chapters, rather than the previous speaker.
+    let mut visited = BTreeSet::from([chapter_id]);
+    for u in &s.utterances {
+        if !visited.insert(u.chapter_id.as_str()) {
+            continue;
+        }
+        if let Some(script) = s.scripts.get(&u.chapter_id) {
+            if let Some(voice) = frozen_speaker_voice(s, script, logical_character_id, store)? {
+                return Ok(voice);
+            }
+        }
+    }
+    Err(Error::domain(
+        "missing_voice",
+        "accepted speaker has no frozen suggestion; choose a voice explicitly",
+    ))
+}
 fn actual_voice_binding(render: &Value) -> Value {
     json!({"engine_id":render["engine_id"],"preset_id":render["preset_id"],"language":render["language"],"model_assets":render["model_assets"]})
 }
@@ -1662,6 +1767,16 @@ fn apply_correction(
         {
             return Err(Error::domain("unknown_character", &c.value));
         }
+        let corrected_voice = if c.kind == "speaker" {
+            Some(speaker_voice(
+                s,
+                &s.utterances[index].chapter_id,
+                &c.value,
+                store_required(store)?,
+            )?)
+        } else {
+            None
+        };
         let u = &mut s.utterances[index];
         if &u.block_id != block || range.start < u.range.start || range.end > u.range.end {
             continue;
@@ -1669,9 +1784,7 @@ fn apply_correction(
         match c.kind.as_str() {
             "speaker" => {
                 u.logical_character_id = c.value.clone();
-                if let Some(v) = s.characters.get(&c.value).and_then(|v| v.voice_id.clone()) {
-                    u.voice_id = v;
-                }
+                u.voice_id = corrected_voice.unwrap();
             }
             "voice" => {
                 if c.value.is_empty() {
