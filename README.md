@@ -53,6 +53,10 @@ The initial host flow is:
    {proposal,base_revision,characters:[{candidate_id,logical_character_id,aliases}]}`.
    The proposal's immutable `base_cast` must match the current cast snapshot;
    changing only its integer command revision cannot reconcile a stale proposal.
+   Verified mention evidence is projected through its exact source map into
+   immutable source anchors on accepted characters. Equal labels do not merge
+   characters; bindings remain explicit host decisions. Evidence-free manual
+   identities remain legal and carry no invented anchors.
 3. Accept each planned `script` artifact. Use snapshot `script_refs[chapter_id]`
    for rendering; these refer to effective, corrected scripts. Snapshot `script`
    is the last accepted base input. Accepted utterance IDs are stable hashes of
@@ -104,6 +108,8 @@ includes all chapters. Skipping a chapter retains its prepared takes and passage
 corrections. Including it again reuses valid audio without changing synthesis
 identity. An already sounding utterance may finish before an exclusion takes
 effect at its boundary.
+Retained heading, note and furniture utterances default to skipped; explicit
+passage inclusion can read them back, and undo restores their skipped default.
 
 `undo_correction {correction_id}` marks a correction inactive and rebuilds the
 effective view from accepted suggestions plus remaining live corrections. Its

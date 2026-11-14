@@ -91,6 +91,8 @@ pub struct Character {
     pub logical_character_id: String,
     pub aliases: Vec<String>,
     pub voice_id: Option<String>,
+    #[serde(default)]
+    pub anchors: Vec<Anchor>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdoptedTake {
@@ -641,6 +643,11 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                         "invalid or duplicate candidate/accepted ID",
                     ));
                 }
+                let candidate = arr(&doc, "candidates")?
+                    .iter()
+                    .find(|c| c["candidate_id"] == binding.candidate_id)
+                    .unwrap();
+                let anchors = candidate_anchors(state, candidate, store_required(store)?)?;
                 let character = state
                     .characters
                     .entry(binding.logical_character_id.clone())
@@ -648,10 +655,20 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                         logical_character_id: binding.logical_character_id.clone(),
                         aliases: vec![],
                         voice_id: None,
+                        anchors: vec![],
                     });
                 for alias in binding.aliases {
                     if !character.aliases.contains(&alias) {
                         character.aliases.push(alias);
+                    }
+                }
+                for anchor in anchors {
+                    if !character.anchors.iter().any(|a| {
+                        a.source_snapshot == anchor.source_snapshot
+                            && a.range == anchor.range
+                            && a.quote == anchor.quote
+                    }) {
+                        character.anchors.push(anchor);
                     }
                 }
                 state
@@ -683,6 +700,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     logical_character_id: p.logical_character_id.clone(),
                     aliases: vec![],
                     voice_id: None,
+                    anchors: vec![],
                 })
                 .voice_id = Some(p.voice_id.clone());
             if !["narrator", "unknown"].contains(&p.logical_character_id.as_str()) {
@@ -764,8 +782,16 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             });
             apply_chapter_selection(state);
             refresh_script(state, store)?;
+            let pending = state.utterances.iter().any(|u| {
+                affected.contains(&u.logical_utterance_id)
+                    && u.included
+                    && !u
+                        .adopted_take
+                        .as_ref()
+                        .is_some_and(|t| t.wanted_key == u.wanted_key)
+            });
             Ok(
-                json!({"correction_id":correction_id,"placement":placement,"affected_utterance_ids":affected,"regeneration_pending":!affected.is_empty()}),
+                json!({"correction_id":correction_id,"placement":placement,"affected_utterance_ids":affected,"regeneration_pending":pending}),
             )
         }
         "set_chapter_selection" => {
@@ -883,6 +909,25 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 return Err(Error::domain("invalid_command", "invalid playback intent"));
             }
             state.playback.intent = p.intent;
+            let current_index = state.playback.logical_utterance_id.as_ref().and_then(|id| {
+                state
+                    .utterances
+                    .iter()
+                    .position(|u| &u.logical_utterance_id == id)
+            });
+            if state.playback.active_take.is_none()
+                && state.playback.logical_utterance_id.is_some()
+                && current_index.is_none_or(|index| !state.utterances[index].included)
+            {
+                state.playback.logical_utterance_id = state
+                    .utterances
+                    .iter()
+                    .skip(current_index.map(|i| i + 1).unwrap_or(0))
+                    .find(|u| u.included)
+                    .or_else(|| state.utterances.iter().find(|u| u.included))
+                    .map(|u| u.logical_utterance_id.clone());
+                state.playback.sample_frame = 0;
+            }
             if state.playback.logical_utterance_id.is_none() {
                 state.playback.logical_utterance_id = state
                     .utterances
@@ -1110,7 +1155,100 @@ fn refresh_wanted(u: &mut Utterance, profile: &Value) -> Result<()> {
     Ok(())
 }
 fn cast_snapshot(s: &BookState) -> Value {
-    json!({"schema_id":"whisperbook.cast_snapshot","schema_version":1,"revision_id":format!("{}:cast:{}",s.book_id,s.cast_revision),"characters":s.characters.values().filter(|c|!["narrator","unknown"].contains(&c.logical_character_id.as_str())).map(|c|{let mut v=json!({"logical_character_id":c.logical_character_id,"labels":c.aliases,"anchors":[]});if let Some(voice)=&c.voice_id{v["voice_id"]=json!(voice);}v}).collect::<Vec<_>>(),"bindings":s.candidate_bindings.iter().map(|(candidate,id)|json!({"candidate_id":candidate,"logical_character_id":id,"cast_candidates":s.candidate_proposals.get(candidate)})).collect::<Vec<_>>(),"redirects":[]})
+    json!({"schema_id":"whisperbook.cast_snapshot","schema_version":1,"revision_id":format!("{}:cast:{}",s.book_id,s.cast_revision),"characters":s.characters.values().filter(|c|!["narrator","unknown"].contains(&c.logical_character_id.as_str())).map(|c|{let mut v=json!({"logical_character_id":c.logical_character_id,"labels":c.aliases,"anchors":c.anchors});if let Some(voice)=&c.voice_id{v["voice_id"]=json!(voice);}v}).collect::<Vec<_>>(),"bindings":s.candidate_bindings.iter().map(|(candidate,id)|json!({"candidate_id":candidate,"logical_character_id":id,"cast_candidates":s.candidate_proposals.get(candidate)})).collect::<Vec<_>>(),"redirects":[]})
+}
+
+fn candidate_anchors(s: &BookState, candidate: &Value, store: &Store) -> Result<Vec<Anchor>> {
+    let mut anchors = vec![];
+    for evidence in arr(candidate, "evidence")? {
+        let mentions_ref: ArtifactRef = decode(&evidence["mentions"])?;
+        crate::validation::reference(&mentions_ref, "whisperbook.mentions", "application/json")?;
+        let mentions = store.json(&mentions_ref, std::slice::from_ref(&mentions_ref))?;
+        let mention = arr(&mentions, "mentions")?
+            .iter()
+            .find(|m| m["mention_id"] == evidence["mention_id"])
+            .ok_or_else(|| {
+                Error::domain("invalid_cast", "candidate evidence names an absent mention")
+            })?;
+        let reading_ref: ArtifactRef = decode(&mentions["reading_book"])?;
+        let reading = store.json(&reading_ref, std::slice::from_ref(&reading_ref))?;
+        let raw_ref: ArtifactRef = decode(&reading["raw_book"])?;
+        let raw = store.json(&raw_ref, std::slice::from_ref(&raw_ref))?;
+        let block_id = field_str(mention, "block_id")?;
+        let block = arr(&reading, "blocks")?
+            .iter()
+            .find(|b| b["block_id"] == block_id)
+            .ok_or_else(|| Error::domain("invalid_cast", "mention block absent from reading"))?;
+        let range: TextRange = decode(&mention["range"])?;
+        if range.slice(field_str(block, "text")?)? != field_str(mention, "text")? {
+            return Err(Error::domain(
+                "invalid_cast",
+                "mention text differs from evidence range",
+            ));
+        }
+        let mut starts = BTreeSet::new();
+        let mut ends = BTreeSet::new();
+        for map in arr(&reading, "source_map")?
+            .iter()
+            .filter(|m| m["block_id"] == block_id)
+        {
+            let prepared: TextRange = decode(&map["reading_range"])?;
+            let raw_range: TextRange = decode(&map["raw_range"])?;
+            let raw_block = arr(&raw, "blocks")?
+                .iter()
+                .find(|b| b["block_id"] == map["raw_block_id"])
+                .ok_or_else(|| Error::domain("invalid_source_map", "unknown raw evidence block"))?;
+            if prepared.slice(field_str(block, "text")?)?
+                != raw_range.slice(field_str(raw_block, "text")?)?
+            {
+                return Err(Error::domain(
+                    "invalid_source_map",
+                    "cast source-map bytes differ",
+                ));
+            }
+            let source: TextRange = decode(&raw_block["source_range"])?;
+            if prepared.start <= range.start && range.start < prepared.end {
+                starts.insert(source.start + raw_range.start + range.start - prepared.start);
+            }
+            if prepared.start < range.end && range.end <= prepared.end {
+                ends.insert(source.start + raw_range.start + range.end - prepared.start);
+            }
+        }
+        if starts.len() != 1 || ends.len() != 1 {
+            return Err(Error::domain(
+                "invalid_cast",
+                "cast evidence lacks unambiguous original source endpoints",
+            ));
+        }
+        let source_range = TextRange {
+            start: *starts.first().unwrap(),
+            end: *ends.first().unwrap(),
+        };
+        let source_ref: ArtifactRef = decode(&raw["source_text"])?;
+        let bytes = store.read(&source_ref, std::slice::from_ref(&source_ref))?;
+        let source = std::str::from_utf8(&bytes)
+            .map_err(|_| Error::domain("invalid_cast", "source text is not UTF8"))?;
+        let quote = source_range.slice(source)?.to_owned();
+        let prefix = source[..source_range.start]
+            .chars()
+            .rev()
+            .take(32)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let suffix = source[source_range.end..].chars().take(32).collect();
+        let anchor = Anchor {
+            source_snapshot: decode(&raw["source_snapshot"])?,
+            range: source_range,
+            quote,
+            prefix,
+            suffix,
+        };
+        validate_anchor(s, &anchor, Some(store))?;
+        anchors.push(anchor);
+    }
+    Ok(anchors)
 }
 
 fn accept_reading(
@@ -1755,6 +1893,14 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
         if record.active
             && record.correction.kind == "text"
             && record.placement.status == "attached"
+            && s.utterances.iter().any(|u| {
+                record.placement.block_id.as_ref() == Some(&u.block_id)
+                    && record
+                        .placement
+                        .range
+                        .as_ref()
+                        .is_some_and(|r| u.range.start <= r.start && u.range.end >= r.end)
+            })
         {
             if let (Some(block), Some(range)) =
                 (&record.placement.block_id, &record.placement.range)

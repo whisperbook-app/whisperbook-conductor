@@ -999,6 +999,9 @@ fn explicit_chapter_selection_survives_restart_and_reuses_prepared_audio() {
     f.ok("set_chapter_selection", json!({"chapter_ids":[]}));
     f.ok("set_chapter_selection", json!({"chapter_ids":["c1"]}));
     assert_eq!(f.snap()["utterances"][1]["included"], false);
+    f.correction(0, "inclusion", "skip");
+    f.ok("set_playback", json!({"intent":"playing"}));
+    assert_eq!(f.snap()["playback"]["logical_utterance_id"], f.id(2));
 }
 
 #[test]
@@ -1177,6 +1180,29 @@ fn reaching_the_end_reports_zero_contiguous_prepared_utterances() {
 }
 
 #[test]
+fn partial_replay_of_an_equivalent_take_retains_complete_listening_evidence() {
+    let mut f = Fixture::new(false);
+    let (render, key) = f.prepare(0);
+    let first = f.take(&render, "first-complete-listen");
+    assert!(f.adopt(0, first.clone(), &key).accepted);
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":f.id(0),"take":first,"start_frame":0,"end_frame":100}),
+    );
+    let replay = f.take(&render, "equivalent-replay");
+    assert!(f.adopt(0, replay.clone(), &key).accepted);
+    f.ok(
+        "set_listening_position",
+        json!({"logical_utterance_id":f.id(0),"sample_frame":0}),
+    );
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":f.id(0),"take":replay,"start_frame":0,"end_frame":40}),
+    );
+    assert_eq!(f.snap()["utterances"][0]["heard_complete"], true);
+}
+
+#[test]
 fn cast_proposals_require_frozen_base_and_preserve_binding_provenance() {
     let mut f = Fixture::new(false);
     let a=f.put(json!({"schema_id":"whisperbook.cast_candidates","schema_version":1,"mention_sets":[],"candidates":[{"candidate_id":"a","labels":["Alice"],"evidence":[]}],"base_cast":null}));
@@ -1205,6 +1231,43 @@ fn cast_proposals_require_frozen_base_and_preserve_binding_provenance() {
     let bindings = snapshot["cast_snapshot"]["bindings"].as_array().unwrap();
     assert_eq!(bindings[0]["cast_candidates"], json!(a));
     assert_eq!(bindings[1]["cast_candidates"], json!(b));
+}
+
+#[test]
+fn accepted_cast_keeps_verified_source_anchors_and_never_merges_equal_labels() {
+    let mut f = Fixture::new(false);
+    let mentions = f.put(json!({"schema_id":"whisperbook.mentions","schema_version":1,"reading_book":f.reading,"segmentation":f.snap()["script"]["segmentation"],"chapter_id":"c1","mentions":[{"mention_id":"m1","block_id":"b1","range":{"start":0,"end":5},"text":"Alpha","kind":"name"},{"mention_id":"m2","block_id":"b1","range":{"start":7,"end":11},"text":"Beta","kind":"name"}]}));
+    let proposal = f.put(json!({"schema_id":"whisperbook.cast_candidates","schema_version":1,"mention_sets":[mentions],"candidates":[{"candidate_id":"first","labels":["Catherine"],"evidence":[{"mentions":mentions,"mention_id":"m1"}]},{"candidate_id":"second","labels":["Catherine"],"evidence":[{"mentions":mentions,"mention_id":"m2"}]}],"base_cast":null}));
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[proposal],"input_artifacts":f.grants()}),
+    );
+    f.ok("accept_cast",json!({"proposal":proposal,"base_revision":f.snap()["revision"],"characters":[{"candidate_id":"first","logical_character_id":"first-catherine","aliases":["Catherine"]},{"candidate_id":"second","logical_character_id":"second-catherine","aliases":["Catherine"]}]}));
+    let snapshot = f.snap();
+    let characters = snapshot["cast_snapshot"]["characters"].as_array().unwrap();
+    assert_eq!(characters.len(), 2);
+    assert_eq!(
+        characters[0]["anchors"][0]["source_snapshot"],
+        json!(f.source)
+    );
+    assert_eq!(
+        characters[0]["anchors"][0]["range"],
+        json!({"start":0,"end":5})
+    );
+    assert_eq!(characters[0]["anchors"][0]["quote"], "Alpha");
+    assert_eq!(characters[1]["anchors"][0]["quote"], "Beta");
+    f.authority =
+        Conductor::open_with_store(f.dir.path().join("book.db"), f.store.clone()).unwrap();
+    assert_eq!(
+        f.snap()["cast_snapshot"]["characters"],
+        snapshot["cast_snapshot"]["characters"]
+    );
+    let bad = f.put(json!({"schema_id":"whisperbook.cast_candidates","schema_version":1,"mention_sets":[mentions],"candidates":[{"candidate_id":"forged","labels":["Catherine"],"evidence":[{"mentions":mentions,"mention_id":"absent"}]}],"base_cast":snapshot["cast_snapshot_ref"]}));
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[bad],"input_artifacts":f.grants()}),
+    );
+    assert!(!f.send("accept_cast",json!({"proposal":bad,"base_revision":f.snap()["revision"],"characters":[{"candidate_id":"forged","logical_character_id":"first-catherine","aliases":["Catherine"]}]})).accepted);
 }
 
 #[test]
