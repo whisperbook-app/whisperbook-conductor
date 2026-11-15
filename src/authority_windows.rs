@@ -65,21 +65,34 @@ struct AdoptFragment {
 }
 
 // ---------------------------------------------------------------------------
-// A window book keeps the rules of 1.1.0. Cast analysis, Script version 2 with
-// the voice language policy, and the switch to character identity belong to
-// whole-Script books: here a command that asks for one is refused, and what
-// they derive is absent. Nothing below defines how they would combine with
+// What a window book has of the features after 1.1.0, and what it has not.
+//
+// It has the inputs of window planning: a version-2 reading_book and
+// version-2 segmentation and attribution, accepted through accept_artifacts
+// from a host that runs Cast itself, and fragments of either version. A
+// chapter without windows may hold a whole Script of either version, by the
+// legacy rules. It has the voice language policy: set_voice_capabilities,
+// `read_as` in the effective Script of each fragment and of each whole
+// Script, the policy in `head`.
+//
+// It has not Cast analysis planned by the Conductor, nor the switch to
+// character identity: a command that asks for one is refused, and what they
+// derive is absent. Nothing below defines how they would combine with
 // windows.
 //
 // The cast rules of 1.1.0 (`accepted_speaker`, `accept_cast`, `set_voice`) are
 // those of every book that is not switched to character identity, with or
 // without windows; a window book is never switched.
 
-/// The book features a window book can require in `request_work`.
-pub(super) const BOOK_FEATURES: [&str; 3] = [
+/// The book features a window book can require in `request_work`: those of
+/// 1.1.0, and the ones window planning and the voice language policy use.
+pub(super) const BOOK_FEATURES: [&str; 6] = [
     "conductor.chapter_selection.v1",
     "conductor.undo_correction.v1",
     "conductor.snapshot.v2",
+    crate::analysis::CHAPTER_SLICE_FEATURE,
+    crate::language::BLOCK_LANGUAGE_FEATURE,
+    "conductor.voice_languages.v1",
 ];
 pub(super) fn not_available(feature: &str) -> Error {
     Error::domain(
@@ -91,28 +104,38 @@ pub(super) fn not_available(feature: &str) -> Error {
 pub(super) fn whole_script_only(command_type: &str) -> Option<&'static str> {
     match command_type {
         "set_cast_processor" | "adopt_analysis" => Some("cast analysis"),
-        "set_voice_capabilities" => Some("the voice language policy"),
         "enable_character_identity" | "merge_characters" | "separate_characters" => {
             Some("character identity")
         }
         _ => None,
     }
 }
-/// What a book without windows already holds of those features, if anything:
-/// such a book cannot adopt a fragment. Accepted characters and what was heard
-/// carry over as they are. (A book switched to character identity is refused
-/// before this is asked.)
+/// Whether a window book takes this artifact through accept_artifacts: every
+/// version-1 artifact, and version 2 of what window planning reads and
+/// emits: its three inputs, a Script (a bare one follows the legacy rules, a
+/// fragment's inner one is refused there) and a manifest. Any other
+/// version-2 artifact, a mention set for one, belongs to Cast analysis, which
+/// a window book does not have.
+pub(super) fn accepts(artifact: &ArtifactRef) -> bool {
+    artifact.schema_version == 1
+        || (artifact.schema_version == 2
+            && matches!(
+                artifact.schema_id.as_str(),
+                "whisperbook.reading_book"
+                    | "whisperbook.segmentation"
+                    | "whisperbook.attribution"
+                    | "whisperbook.script"
+                    | "whisperbook.script_fragment"
+            ))
+}
+/// What a book without windows already holds of the features a window book
+/// has not, if anything: such a book cannot adopt a fragment. Accepted
+/// characters, whole Scripts of either version, recorded voice capabilities
+/// and what was heard carry over as they are. (A book switched to character
+/// identity is refused before this is asked.)
 pub(super) fn whole_script_state(s: &BookState) -> Option<&'static str> {
     if s.cast_processor.is_some() || !s.analyses.is_empty() {
         Some("cast analysis")
-    } else if s.voice_capabilities.is_some() {
-        Some("the voice language policy")
-    } else if s
-        .scripts
-        .values()
-        .any(|script| script["schema_version"] != 1)
-    {
-        Some("Script version 2")
     } else if !s.identity.derived.is_empty() || !s.identity.redirects.is_empty() {
         Some("character identity (speakers nobody accepted, or merged characters)")
     } else {
@@ -220,8 +243,7 @@ pub(super) fn accept_cast(
 }
 /// set_voice of a book that is not switched: the voice of the lines of exactly
 /// this speaker (in a window book, of those with current coverage). A line of
-/// a version-2 Script keeps its own render language, which a window book
-/// never has.
+/// a version-2 Script, whole or of a fragment, keeps its own render language.
 pub(super) fn set_voice(
     state: &mut BookState,
     p: Voice,
@@ -260,22 +282,23 @@ pub(super) fn set_voice(
             );
         }
     }
-    let windowed = state.windows.is_some();
-    let rule = if windowed { None } else { read_as_rule(state)? };
+    let rule = read_as_rule(state)?;
     for u in &mut state.utterances {
         if u.logical_character_id == p.logical_character_id {
             let Some(binding) = bindings.get(&u.chapter_id) else {
                 continue;
             };
             u.voice_id = p.voice_id.clone();
-            u.voice_binding = match state.scripts.get(&u.chapter_id) {
-                Some(script) if !windowed => crate::language::utterance_binding(
+            // The Script this line is planned in: its window fragment, else
+            // the whole Script of its chapter.
+            u.voice_binding = match base_parts(&state.scripts, state.windows.as_ref(), u) {
+                Ok(script) => crate::language::utterance_binding(
                     binding.clone(),
                     script,
                     &u.script_utterance_id,
                     rule.as_ref(),
                 )?,
-                _ => binding.clone(),
+                Err(_) => binding.clone(),
             };
             refresh_wanted(u, &state.profile)?;
             affected.push(u.logical_utterance_id.clone());
@@ -403,6 +426,38 @@ impl Chapter {
         start == end || through >= end
     }
 }
+/// Per chapter with current fragments, how many covered utterances the rule
+/// reads in the book language. A chapter that is not completely covered has
+/// the count of what is planned so far.
+pub(super) fn read_as_counts(
+    s: &BookState,
+    rule: &crate::language::ReadAs,
+) -> BTreeMap<String, u64> {
+    let Some(w) = &s.windows else {
+        return BTreeMap::new();
+    };
+    w.chapters
+        .iter()
+        .filter(|(_, c)| c.active && Some(&c.inputs.reading_book) == s.reading_book.as_ref())
+        .map(|(chapter, c)| {
+            let count = c
+                .fragments
+                .values()
+                .flat_map(|f| {
+                    f.base["utterances"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(move |u| (&f.base, u))
+                })
+                .filter(|(script, u)| {
+                    crate::language::utterance_read_as(script, u, Some(rule)).is_some()
+                })
+                .count();
+            (chapter.clone(), count as u64)
+        })
+        .collect()
+}
 pub(super) fn coverage(s: &BookState, chapter: &str) -> Value {
     if let Some(c) = s.windows.as_ref().and_then(|w| w.chapters.get(chapter)) {
         return json!({"plan_key":if c.active {Some(&c.plan_key)}else{None},"accepted_through":c.frontier(),"total_utterances":if c.active {Some(c.total)}else{None},"complete":c.complete()});
@@ -445,6 +500,9 @@ pub(super) fn gap_between(s: &BookState, a: &Utterance, b: Option<&Utterance>) -
 // Verify each nested full reference exactly once. Keep only the bounded Script
 // and the three planner inputs we need; the accepted ReadingBook is already in
 // native state. Verification still reads and checks all granted dependency bytes.
+// The chapter slice a version-2 analysis names is bound by recomputation from
+// the accepted reading, as in planning: it need not be granted, and one that
+// is not granted is not opened.
 fn verified_inputs(
     store: &Store,
     manifest: &Value,
@@ -464,6 +522,9 @@ fn verified_inputs(
         match v {
             Value::Object(m) if m.contains_key("sha256") && m.contains_key("schema_id") => {
                 let r: ArtifactRef = decode(v)?;
+                if r.schema_id == "whisperbook.chapter_slice" && !grants.contains(&r) {
+                    return Ok(());
+                }
                 if seen.insert(r.clone()) {
                     if r.media_type == "application/json" {
                         let doc = store.json_seeded(&r, grants, seed)?;
@@ -523,25 +584,56 @@ pub(super) fn adopt(
     )?;
     let doc = store.json(&p.fragment, &p.input_artifacts)?;
     let m: Manifest = decode(&doc)?;
-    if m.schema_id != "whisperbook.script_fragment" || m.schema_version != 1 {
+    if m.schema_id != "whisperbook.script_fragment" || !(1..=2).contains(&m.schema_version) {
         return Err(Error::domain(
             "unsupported_fragment",
-            "expected script_fragment v1",
+            "expected script_fragment v1 or v2",
         ));
     }
-    for (r, schema) in [
-        (&m.inputs.reading_book, "whisperbook.reading_book"),
-        (&m.inputs.segmentation, "whisperbook.segmentation"),
-        (&m.inputs.attribution, "whisperbook.attribution"),
-        (&m.inputs.voice_assignment, "whisperbook.voice_assignment"),
+    for (r, schema, latest) in [
+        (&m.inputs.reading_book, "whisperbook.reading_book", 2),
+        (&m.inputs.segmentation, "whisperbook.segmentation", 2),
+        (&m.inputs.attribution, "whisperbook.attribution", 2),
+        (
+            &m.inputs.voice_assignment,
+            "whisperbook.voice_assignment",
+            1,
+        ),
     ] {
-        if r.schema_version != 1 {
+        if !(1..=latest).contains(&r.schema_version) {
             return Err(Error::domain(
                 "unsupported_window_input",
-                "window inputs require version 1",
+                format!(
+                    "{schema} version {} is not a window input",
+                    r.schema_version
+                ),
             ));
         }
         crate::validation::reference(r, schema, "application/json")?;
+    }
+    // A version-2 manifest, and one over version-2 analysis, are accepted
+    // because conductor.plan_window advertises their features. The same
+    // tokens among the conductor.plan features are about whole Scripts.
+    if let Some(feature) = crate::protocol::fragment_feature_missing(
+        m.schema_version,
+        m.inputs.segmentation.schema_version,
+        m.inputs.attribution.schema_version,
+        &crate::protocol::WINDOW_REQUIRED_FEATURES,
+    ) {
+        return Err(Error::domain(
+            "unsupported_fragment",
+            format!("conductor.plan_window does not advertise {feature}"),
+        ));
+    }
+    // The manifest has the version of the Script it binds, which is the
+    // version of its reading_book. Anything else is malformed.
+    if m.script.schema_version != m.schema_version
+        || m.inputs.reading_book.schema_version != m.schema_version
+    {
+        return Err(Error::domain(
+            "invalid_window",
+            "manifest, Script and reading_book versions must be equal",
+        ));
     }
     if Some(&m.inputs.reading_book) != s.reading_book.as_ref() {
         return Err(Error::domain(
@@ -615,19 +707,6 @@ pub(super) fn adopt(
         max_utterances: (count as usize).max(1),
         max_script_bytes: 131072,
     };
-    for r in [
-        &payload.reading_book,
-        &payload.segmentation,
-        &payload.attribution,
-        &payload.voice_assignment,
-    ] {
-        if r.schema_version != 1 {
-            return Err(Error::domain(
-                "unsupported_window_input",
-                "window inputs require version 1",
-            ));
-        }
-    }
     payload.validate()?;
     let keep = BTreeSet::from([
         m.script.clone(),
@@ -683,6 +762,14 @@ pub(super) fn adopt(
         return Ok(result(&p.fragment, &m, c, 0));
     }
     let previous = s.utterances.clone();
+    // The render language of a version-2 line: read_as under a supported
+    // voice language policy, else the language of its text. Without recorded
+    // voice capabilities there is no rule, and none is looked for.
+    let rule = if s.voice_capabilities.is_some() {
+        read_as_rule(s)?
+    } else {
+        None
+    };
     let mut fresh = Vec::new();
     for item in arr(&script, "utterances")? {
         let block = field_str(item, "block_id")?.to_owned();
@@ -706,7 +793,12 @@ pub(super) fn adopt(
             .get(&character)
             .and_then(|c| c.voice_id.clone())
             .unwrap_or(field_str(item, "voice_id")?.to_owned());
-        let binding = voice_binding(&script, &voice, store, voices)?;
+        let binding = crate::language::utterance_binding(
+            voice_binding(&script, &voice, store, voices)?,
+            &script,
+            field_str(item, "utterance_id")?,
+            rule.as_ref(),
+        )?;
         let id = format!(
             "lu-{}",
             &key(&json!({"book":s.book_id,"block":block,"range":range}))?[..24]
@@ -914,10 +1006,14 @@ pub(super) fn invalidate(s: &mut BookState, documents: &[(&ArtifactRef, Value)])
     }
 }
 
+/// Rewrite the effective Script of every current fragment: the Script its
+/// placements retain for prepare. Only here does a fragment's line get
+/// `read_as`; the manifest and the Script the planner emitted keep their bytes.
 pub(super) fn refresh(
     s: &mut BookState,
     projected: &Option<ArtifactRef>,
     edits: &BTreeMap<String, Vec<(TextRange, String, String)>>,
+    rule: Option<&crate::language::ReadAs>,
     store: Option<&Store>,
 ) -> Result<()> {
     let fragments = s
@@ -952,6 +1048,9 @@ pub(super) fn refresh(
             let mut item = original.clone();
             item["text"] = json!(u.text);
             item["voice_id"] = json!(u.voice_id);
+            if let Some(read_as) = crate::language::utterance_read_as(&script, &item, rule) {
+                item["read_as"] = json!(read_as);
+            }
             let delta = edits
                 .get(&u.block_id)
                 .map(|list| {

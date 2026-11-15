@@ -733,10 +733,9 @@ struct Alternative {
 
 fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Result<Value> {
     let mut voices = VoiceInputs::new();
-    // A window book keeps the rules of 1.1.0. What whole-Script books gained
-    // since (cast analysis, Script version 2 and the voice language policy,
-    // the switch to character identity) is refused where a command asks for
-    // it and is otherwise absent; see `windows::whole_script_only`.
+    // A window book has no Cast analysis planned by the Conductor and cannot
+    // be switched to character identity: a command that asks for either is
+    // refused, and what they derive is absent; see `windows::whole_script_only`.
     if state.windows.is_some() {
         if let Some(feature) = windows::whole_script_only(&cmd.command_type) {
             return Err(windows::not_available(feature));
@@ -784,9 +783,17 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     "artifacts must not be empty",
                 ));
             }
-            // Version-2 artifacts belong to features a window book does not have.
-            if state.windows.is_some() && p.artifacts.iter().any(|r| r.schema_version != 1) {
-                return Err(windows::not_available("version-2 artifacts"));
+            // A window book takes version 2 of what window planning reads and
+            // emits, as a host that runs Cast itself supplies it. Any other
+            // version-2 artifact belongs to a feature a window book does not
+            // have; see `windows::accepts`.
+            if state.windows.is_some() {
+                if let Some(r) = p.artifacts.iter().find(|r| !windows::accepts(r)) {
+                    return Err(windows::not_available(&format!(
+                        "{} version {}",
+                        r.schema_id, r.schema_version
+                    )));
+                }
             }
             let mut grants = p.input_artifacts;
             grants.extend(p.artifacts.clone());
@@ -1602,8 +1609,9 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 &["voice.prepare", "voice.synthesize"],
             )?;
             state.voice_capabilities = Some(p.capabilities);
-            // The render language of every Script version 2 utterance may change.
-            if !state.scripts.is_empty() {
+            // The render language of every Script version 2 utterance may
+            // change, in a whole Script as in the fragments of a window book.
+            if !state.scripts.is_empty() || state.windows.is_some() {
                 rebuild_overlays(state, store_required(store)?, &mut voices)?;
                 refresh_script(state, store)?;
             }
@@ -1896,7 +1904,9 @@ fn accept_reading(
             "reading belongs to a different original source",
         ));
     }
-    if s.windows.is_none() {
+    // A window book keeps the checks of 1.1.0 for a version-1 reading; a
+    // version-2 reading has its block languages validated in every book.
+    if s.windows.is_none() || doc["schema_version"] != 1 {
         crate::language::validate_reading(&doc)?;
     }
     let mut ids = BTreeSet::new();
@@ -1949,12 +1959,11 @@ fn accept_script(
             "read_as is set only by the Conductor in effective Scripts",
         ));
     }
-    // A whole Script accepted into a window book keeps the legacy rules: no
-    // Script version 2 and no read_as. Speakers follow the book: the identity
+    // A whole Script accepted into a window book follows the same rules, for
+    // a chapter that has no windows. Speakers follow the book: the identity
     // rules once it is switched, the accepted candidate mapping otherwise.
-    let windowed = s.windows.is_some();
     let switched = s.character_identity;
-    let rule = if windowed { None } else { read_as_rule(s)? };
+    let rule = read_as_rule(s)?;
     let previous = s.utterances.clone();
     if Some(decode::<ArtifactRef>(&doc["reading_book"])?) != s.reading_book {
         return Err(Error::domain(
@@ -2332,8 +2341,7 @@ fn apply_correction(
     if p.status != "attached" {
         return Ok(vec![]);
     }
-    let windowed = s.windows.is_some();
-    let rule = if windowed { None } else { read_as_rule(s)? };
+    let rule = read_as_rule(s)?;
     let block = p.block_id.as_ref().unwrap();
     let range = p.range.as_ref().unwrap();
     let targets = s
@@ -2510,13 +2518,12 @@ fn apply_chapter_selection(s: &mut BookState) {
 // Rebuild from accepted suggestions, then replay only live source-anchored edits.
 // Taking a correction out never writes a compensating edit over its old result.
 fn rebuild_overlays(s: &mut BookState, store: &Store, voices: &mut VoiceInputs) -> Result<()> {
-    let windowed = s.windows.is_some();
     let switched = s.character_identity;
     if switched {
         register::ensure_fresh(s, store)?;
     }
     let previous = s.utterances.clone();
-    let rule = if windowed { None } else { read_as_rule(s)? };
+    let rule = read_as_rule(s)?;
     // The base speaker and voice of every line. In a book that is not
     // switched: the accepted candidate mapping and the listener's voice (in a
     // window book, for lines with current coverage only). In a switched book:
@@ -2620,12 +2627,13 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
         .reading
         .as_ref()
         .ok_or_else(|| Error::domain("reading_required", "reading required for projection"))?;
-    let windowed = s.windows.is_some();
+    // A window book over a version-1 reading keeps the projection of 1.1.0.
+    let plain_text = s.windows.is_some() && reading_base["schema_version"] == 1;
     let book_language = reading_base["language"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    let rule = if windowed { None } else { read_as_rule(s)? };
+    let rule = read_as_rule(s)?;
     let mut edits: BTreeMap<String, Vec<(TextRange, String, String)>> = BTreeMap::new();
     for record in &s.corrections {
         if record.active
@@ -2682,7 +2690,7 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
                         ));
                     }
                 }
-                if windowed {
+                if plain_text {
                     // No block languages to keep: only the text is replaced.
                     let mut text = field_str(block, "text")?.to_owned();
                     for (range, value, _) in list.iter().rev() {
@@ -2867,7 +2875,7 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
         s.script_refs.insert(chapter, reference.clone());
         s.script_ref = Some(reference);
     }
-    windows::refresh(s, &projected_reading, &edits, store)?;
+    windows::refresh(s, &projected_reading, &edits, rule.as_ref(), store)?;
     Ok(())
 }
 fn reading_chapter_ids(s: &BookState) -> Vec<String> {
@@ -3483,9 +3491,16 @@ fn voice_work_item(s: &BookState, priority: u64, index: usize) -> Result<Value> 
     }
     Ok(item)
 }
-/// The voice language policy of a book that can have one: a window book has none.
+/// The voice language policy a book reports and plans under. A window book
+/// over a version-1 reading has one from the moment voice capabilities are
+/// recorded; until then it reports none, as under 1.1.0, so nothing a
+/// version-1 window book publishes changes. Every other book has one as soon
+/// as its reading names a language.
 fn book_voice_policy(s: &BookState) -> Result<Option<crate::language::VoiceLanguagePolicy>> {
-    if s.windows.is_some() {
+    if s.windows.is_some()
+        && s.voice_capabilities.is_none()
+        && s.reading.as_ref().is_none_or(|r| r["schema_version"] != 2)
+    {
         return Ok(None);
     }
     voice_policy(s)
@@ -3540,15 +3555,25 @@ fn voice_policy(s: &BookState) -> Result<Option<crate::language::VoiceLanguagePo
     let Some(reading) = s.reading.as_ref().filter(|r| r["language"].is_string()) else {
         return Ok(None);
     };
-    crate::language::voice_language_policy(
+    let mut policy = crate::language::voice_language_policy(
         reading,
         recorded_voice_languages(s).as_deref(),
         &s.scripts,
-    )
-    .map(Some)
+    )?;
+    // A window book counts the covered utterances of its fragments.
+    if let Some(rule) = policy.read_as_rule() {
+        policy
+            .read_as_by_chapter
+            .extend(windows::read_as_counts(s, &rule));
+    }
+    Ok(Some(policy))
 }
-/// The `read_as` rule in force: only under a `supported` policy.
+/// The `read_as` rule in force: only under a `supported` policy. A window
+/// book without recorded voice capabilities has no policy, hence no rule.
 fn read_as_rule(s: &BookState) -> Result<Option<crate::language::ReadAs>> {
+    if s.windows.is_some() && s.voice_capabilities.is_none() {
+        return Ok(None);
+    }
     let Some(reading) = s.reading.as_ref().filter(|r| r["language"].is_string()) else {
         return Ok(None);
     };

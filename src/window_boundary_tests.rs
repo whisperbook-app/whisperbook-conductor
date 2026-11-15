@@ -1,8 +1,11 @@
 //! Where Script windows meet cast analysis, Script version 2, the voice
-//! language policy and character identity. A window book keeps the rules of
-//! 1.1.0 and cannot be switched to character identity; a book without windows
-//! keeps those features, and a switched one cannot become a window book; and
-//! the compact stored form holds together with bounded acknowledgements.
+//! language policy and character identity. A window book has the voice
+//! language policy, the version-2 inputs of window planning and whole
+//! Scripts of either version for chapters without windows; it has no
+//! Conductor-planned cast analysis and cannot be switched to character
+//! identity. A book without windows keeps those features, and a switched one
+//! cannot become a window book; and the compact stored form holds together
+//! with bounded acknowledgements.
 use super::*;
 use crate::window_plan::{plan_window, PlanWindowPayload};
 
@@ -230,13 +233,20 @@ fn a_window_book_refuses_the_commands_and_artifacts_of_whole_script_features() {
     for command in [
         "set_cast_processor",
         "adopt_analysis",
-        "set_voice_capabilities",
         "merge_characters",
         "separate_characters",
         "enable_character_identity",
     ] {
         f.refused(command, json!({}), "unsupported", NOT_AVAILABLE);
     }
+    // set_voice_capabilities is valid in a window book: this empty payload is
+    // refused for what it lacks, not for the book it is sent to.
+    f.refused(
+        "set_voice_capabilities",
+        json!({}),
+        "invalid_input",
+        "capabilities",
+    );
     let cast = f.later_cast();
     let revision = f.state().revision;
     f.refused(
@@ -245,8 +255,10 @@ fn a_window_book_refuses_the_commands_and_artifacts_of_whole_script_features() {
         "unsupported",
         NOT_AVAILABLE,
     );
-    // A version-2 artifact is refused by its reference, before anything is read.
-    let version_2 = f.put(json!({"schema_id":"whisperbook.script","schema_version":2}));
+    // A version-2 artifact of cast analysis is refused by its reference,
+    // before anything is read. (Version 2 of what window planning reads and
+    // emits is taken: tests/window_language.rs.)
+    let version_2 = f.put(json!({"schema_id":"whisperbook.mentions","schema_version":2}));
     assert_eq!(version_2.schema_version, 2);
     f.refused(
         "accept_artifacts",
@@ -254,14 +266,22 @@ fn a_window_book_refuses_the_commands_and_artifacts_of_whole_script_features() {
         "unsupported",
         NOT_AVAILABLE,
     );
-    // Work can require the window feature and the features of 1.1.0, no later one.
+    // Work can require the window feature, the features of 1.1.0 and those a
+    // window book has since: slice-bound analysis, the language-tagged
+    // reading and the voice language policy. No other later one.
     for feature in &crate::protocol::FEATURES[3..] {
-        f.refused(
-            "request_work",
-            json!({"scope":{"chapter_ids":[],"utterance_ids":[]},"required_features":[feature]}),
-            "unsupported",
-            "required work features are not implemented",
-        );
+        let payload =
+            json!({"scope":{"chapter_ids":[],"utterance_ids":[]},"required_features":[feature]});
+        if WINDOW_BOOK_FEATURES_AFTER_1_1_0.contains(feature) {
+            f.ok("request_work", payload);
+        } else {
+            f.refused(
+                "request_work",
+                payload,
+                "unsupported",
+                "required work features are not implemented",
+            );
+        }
     }
     let mut features = BOOK_FEATURES_OF_1_1_0.to_vec();
     features.push(crate::protocol::WINDOW_FEATURE);
@@ -283,19 +303,18 @@ const BOOK_FEATURES_OF_1_1_0: [&str; 3] = [
     "conductor.undo_correction.v1",
     "conductor.snapshot.v2",
 ];
+const WINDOW_BOOK_FEATURES_AFTER_1_1_0: [&str; 3] = [
+    "cast.chapter_slice.v1",
+    "reading.block_language.v1",
+    "conductor.voice_languages.v1",
+];
 
 #[test]
 fn a_book_that_uses_a_whole_script_feature_cannot_adopt_a_fragment() {
     type Edit = fn(&mut Value);
-    let edits: [(&str, Edit); 5] = [
+    let edits: [(&str, Edit); 3] = [
         ("cast analysis", |s| {
             s["cast_processor"] = json!({"profile":{},"capabilities":{}})
-        }),
-        ("the voice language policy", |s| {
-            s["voice_capabilities"] = json!({})
-        }),
-        ("Script version 2", |s| {
-            s["scripts"]["other"] = json!({"schema_version":2})
         }),
         (
             "character identity",
@@ -334,6 +353,17 @@ fn a_book_that_uses_a_whole_script_feature_cannot_adopt_a_fragment() {
     let payload = f.adopt_payload(0, 4);
     let adopted = f.ok("adopt_script_fragment", payload);
     assert_eq!(adopted.result["coverage_complete"], true);
+    // Recorded voice capabilities are not one of them: a window book has the
+    // voice language policy, so the book adopts and keeps what was recorded.
+    // Nor is a whole Script of version 2 in another chapter, which a window
+    // book holds by the legacy rules (tests/window_language.rs).
+    let mut f = Book::new();
+    f.rewrite(|s| s["voice_capabilities"] = json!({}));
+    let payload = f.adopt_payload(0, 4);
+    let adopted = f.ok("adopt_script_fragment", payload);
+    assert_eq!(adopted.result["coverage_complete"], true);
+    assert!(f.state().windows.is_some());
+    assert_eq!(f.state().voice_capabilities, Some(json!({})));
 }
 
 #[test]

@@ -96,15 +96,15 @@ fn readiness(s: &BookState, u: &Utterance) -> Value {
     json!({"logical_utterance_id":u.logical_utterance_id,"status":if !u.included{"skipped"}else if take.is_some(){"ready"}else{"missing_audio"},"timing_ready":take.is_some_and(|t|t.timing.is_some()),"heard_complete":u.heard_complete,"wanted_key":u.wanted_key,"placement_epoch":u.placement_epoch})
 }
 /// The voice work rows of a book, as (priority, utterance index), in page
-/// order. A book without windows has the rows of `work`, in its order and
-/// none while the voice language policy withholds voice work; a chapter
-/// filter keeps the rows of that chapter. A window book keeps `work_indices`.
+/// order: none while the voice language policy withholds voice work. A book
+/// without windows has the rows of `work`, in its order; a chapter filter
+/// keeps the rows of that chapter. A window book keeps `work_indices`.
 fn work_rows(s: &BookState, chapter: Option<&str>) -> Result<Vec<(u64, usize)>> {
-    if s.windows.is_some() {
-        return work_indices(s, chapter);
-    }
     if book_voice_policy(s)?.is_some_and(|policy| policy.blocks_voice_work()) {
         return Ok(vec![]);
+    }
+    if s.windows.is_some() {
+        return work_indices(s, chapter);
     }
     Ok(voice_work_order(s)?
         .into_iter()
@@ -399,8 +399,9 @@ impl Conductor {
             .map(|(plan, _)| (plan.pending(&s.analyses).count(), plan.ready.len()))
             .unwrap_or((0, 0));
         let mut head = json!({"schema_version":3,"view_type":"conductor.book_head","book_id":s.book_id,"revision":s.revision,"event_cursor":s.event_cursor,"compacted_through":s.compacted_through,"script_mode":if s.windows.is_some(){"windowed"}else{"whole"},"source_snapshot":s.source_snapshot,"reading_book":s.reading_book,"cast_snapshot_ref":cast,"cast_revision":s.cast_revision,"playback_locator":locator,"planning_locator":planning_locator(&s),"profile":s.profile,"playback":playback,"conditions":s.conditions,"chapter_selection_mode":if s.chapter_selection.is_some(){"explicit"}else{"all"},"counts":{"chapters":chapters.map(Vec::len).unwrap_or(0),"utterances":count,"readiness":count,"characters":s.characters.len(),"candidate_bindings":cast_bindings(&s).len(),"corrections":s.corrections.len(),"events":s.event_cursor-s.compacted_through,"work":work_rows(&s,None)?.len(),"fragments":fragments,"accepted_artifacts":s.accepted_artifacts.len(),"identity_proposals":identity_proposals(&s).len(),"reading_blocks":blocks,"analysis_requests":analysis_requests,"analysis_ready":analysis_ready},"contiguous_ready_utterances":contiguous(&s),"language":s.reading.as_ref().and_then(|r|r["language"].as_str()).unwrap_or("und")});
-        // Optional fields: the policy of a book that has one (never a window
-        // book), and the flag of a book switched to character identity.
+        // Optional fields: the policy of a book that has one (a window book
+        // over a version-1 reading only once voice capabilities are
+        // recorded), and the flag of a book switched to character identity.
         if let Some(policy) = book_voice_policy(&s)? {
             head["voice_language_policy"] = json!(policy);
         }
