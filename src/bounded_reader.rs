@@ -321,11 +321,10 @@ impl Conductor {
             });
         let mut playback = serde_json::to_value(&s.playback)?;
         playback["can_play"] = json!(s.playback.intent == "playing" && available);
-        playback["finish_current_utterance"] = json!(s
-            .playback
-            .active_take
-            .as_ref()
-            .is_some_and(|t| current.is_some_and(|u| t.wanted_key != u.wanted_key)));
+        playback["finish_current_utterance"] =
+            json!(s.playback.active_take.as_ref().is_some_and(
+                |t| current.is_some_and(|u| !u.included || t.wanted_key != u.wanted_key)
+            ));
         let count = s
             .utterances
             .iter()

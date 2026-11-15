@@ -3150,7 +3150,7 @@ fn snapshot(mut state: BookState) -> Result<Value> {
         .playback
         .active_take
         .as_ref()
-        .is_some_and(|t| current.is_some_and(|u| t.wanted_key != u.wanted_key));
+        .is_some_and(|t| current.is_some_and(|u| !u.included || t.wanted_key != u.wanted_key));
     let start = current.and_then(|u| {
         s.utterances
             .iter()

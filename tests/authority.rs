@@ -1325,6 +1325,38 @@ fn explicit_chapter_selection_survives_restart_and_reuses_prepared_audio() {
 }
 
 #[test]
+fn deselecting_a_pinned_legacy_take_reports_finish_current_without_changing_render_identity() {
+    let mut f = Fixture::new(false);
+    let (render, key) = f.prepare(0);
+    let take = f.take(&render, "finish-excluded-current");
+    assert!(f.adopt(0, take.clone(), &key).accepted);
+    f.ok("set_playback", json!({"intent":"playing"}));
+    let before = f.snap();
+    assert!(before["playback"]["active_take"].is_object());
+    assert_eq!(before["playback"]["finish_current_utterance"], false);
+    f.ok("set_chapter_selection", json!({"chapter_ids":["c1"]}));
+    assert_eq!(f.snap()["playback"]["finish_current_utterance"], false);
+    let receipt = f.ok("set_chapter_selection", json!({"chapter_ids":[]}));
+    let after = f.snap();
+    assert_eq!(receipt.result["finish_current_utterance"], true);
+    assert_eq!(after["utterances"][0]["included"], false);
+    assert_eq!(after["utterances"][0]["wanted_key"], key);
+    assert_eq!(
+        after["utterances"][0]["render_request"],
+        before["utterances"][0]["render_request"]
+    );
+    assert_eq!(
+        after["playback"]["active_take"],
+        before["playback"]["active_take"]
+    );
+    assert_eq!(
+        after["playback"]["finish_current_utterance"], true,
+        "Pinned excluded current take must finish even when the wanted key is unchanged"
+    );
+    assert_eq!(after["playback"]["can_play"], true);
+}
+
+#[test]
 fn undo_replays_live_corrections_and_recovers_the_previous_exact_take() {
     let mut f = Fixture::new(false);
     let (render, key) = f.prepare(0);

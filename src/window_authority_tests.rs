@@ -1286,3 +1286,52 @@ fn anchored_page_full_utf8_budget_includes_resolved_cursor_and_keeps_indivisible
     assert_eq!(exact["items"][0], normal["items"][0]);
     assert!(exact.get("resolved_cursor").is_some());
 }
+
+#[test]
+fn deselecting_a_pinned_window_take_reports_finish_current_without_changing_render_identity() {
+    let mut f = Fixture::new(3);
+    let fragment = f.fragment(0, 3);
+    f.adopt(fragment);
+    let take = f.prepare_take(0);
+    let id = f.state().utterances[0].logical_utterance_id.clone();
+    f.ok("set_playback", json!({"intent":"playing"}));
+    let before = f.state();
+    let sounding = serde_json::to_value(&before.playback.active_take).unwrap();
+    assert!(!sounding.is_null());
+    assert_eq!(
+        f.conductor.head("book", &[3], 4096).unwrap()["playback"]["finish_current_utterance"],
+        false
+    );
+    f.ok("set_chapter_selection", json!({"chapter_ids":["c"]}));
+    assert_eq!(
+        f.conductor.head("book", &[3], 4096).unwrap()["playback"]["finish_current_utterance"],
+        false
+    );
+    let receipt = f.ok("set_chapter_selection", json!({"chapter_ids":[]}));
+    let after = f.state();
+    assert_eq!(receipt.result["finish_current_utterance"], true);
+    assert!(!after.utterances[0].included);
+    assert_eq!(
+        after.utterances[0].wanted_key,
+        before.utterances[0].wanted_key
+    );
+    assert_eq!(
+        after.utterances[0].render_request,
+        before.utterances[0].render_request
+    );
+    assert_eq!(
+        serde_json::to_value(&after.playback.active_take).unwrap(),
+        sounding
+    );
+    let playback = f.conductor.head("book", &[3], 4096).unwrap()["playback"].clone();
+    assert_eq!(playback["finish_current_utterance"],true,"Pinned excluded current take must be allowed to finish even when its wanted key is unchanged");
+    assert_eq!(playback["can_play"], true);
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":id,"take":take,"start_frame":0,"end_frame":100}),
+    );
+    assert_eq!(
+        f.conductor.head("book", &[3], 4096).unwrap()["playback"]["finish_current_utterance"],
+        false
+    );
+}
