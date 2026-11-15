@@ -7,6 +7,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+// Window planning (src/window_plan.rs) yields the sequence of `plan_with` and
+// reaches the pure slice and language rules through this module alone.
+pub use crate::{
+    analysis::slice_binds,
+    language::{block_runs, split_by_language, LanguageRun},
+};
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct TextRange {

@@ -125,13 +125,19 @@ fn advertised_window_operation_preserves_legacy_profile_and_execution_identity()
         .as_array()
         .unwrap()
         .contains(&json!(UTTERANCE_ANCHOR_FEATURE)));
+    // The window operation also advertises the two input features, on the
+    // operation and on its profile entry, version 2 of the inputs they
+    // admit, and both versions of its two outputs.
+    let window_features = json!([
+        WINDOW_FEATURE,
+        "cast.chapter_slice.v1",
+        "reading.block_language.v1",
+        DEREFERENCED_FEATURE
+    ]);
     let mut new_profile = profile;
-    new_profile["features"] = json!([WINDOW_FEATURE, DEREFERENCED_FEATURE]);
+    new_profile["features"] = window_features.clone();
     assert_eq!(new["profiles"], json!([new_profile]));
-    assert_eq!(
-        new["features"],
-        json!([WINDOW_FEATURE, DEREFERENCED_FEATURE])
-    );
+    assert_eq!(new["features"], window_features);
     assert!(!old["features"]
         .as_array()
         .unwrap()
@@ -139,15 +145,19 @@ fn advertised_window_operation_preserves_legacy_profile_and_execution_identity()
     assert_eq!(
         new["output_schema_versions"],
         json!([
-            {"schema_id":"whisperbook.script_fragment","versions":[1]},
-            {"schema_id":"whisperbook.script","versions":[1]}
+            {"schema_id":"whisperbook.script_fragment","versions":[1,2]},
+            {"schema_id":"whisperbook.script","versions":[1,2]}
         ])
     );
-    assert!(new["input_schema_versions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|s| s["versions"] == json!([1])));
+    assert_eq!(
+        new["input_schema_versions"],
+        json!([
+            {"schema_id":"whisperbook.reading_book","versions":[1,2]},
+            {"schema_id":"whisperbook.segmentation","versions":[1,2]},
+            {"schema_id":"whisperbook.attribution","versions":[1,2]},
+            {"schema_id":"whisperbook.voice_assignment","versions":[1]}
+        ])
+    );
 }
 
 #[test]
@@ -234,8 +244,17 @@ fn window_feature_profile_version_and_closed_payload_errors_are_typed_before_rea
     let mut bad = inv.clone();
     bad.request.payload["accepted_cast"] = json!(null);
     cases.push((bad, "invalid_input"));
+    // A version-2 reading_book without reading.block_language.v1 breaks the
+    // request schema: invalid_input, before any feature is negotiated.
     let mut bad = inv.clone();
     bad.request.payload["reading_book"]["schema_version"] = json!(2);
+    cases.push((bad, "invalid_input"));
+    // Versions the operation does not advertise stay unsupported.
+    let mut bad = inv.clone();
+    bad.request.payload["reading_book"]["schema_version"] = json!(3);
+    cases.push((bad, "unsupported"));
+    let mut bad = inv.clone();
+    bad.request.payload["voice_assignment"]["schema_version"] = json!(2);
     cases.push((bad, "unsupported"));
     for (bad, expected) in cases {
         let missing = tempfile::tempdir().unwrap();

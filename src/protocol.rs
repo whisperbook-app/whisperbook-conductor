@@ -16,6 +16,42 @@ pub const WINDOW_FEATURE: &str = "conductor.script_windows.v1";
 /// never accepted in a request's `required_features`.
 pub const DEREFERENCED_FEATURE: &str = crate::capabilities::GRANTS_DEREFERENCED_FEATURE;
 pub const UTTERANCE_ANCHOR_FEATURE: &str = "conductor.utterance_anchor.v1";
+/// The features a `conductor.plan_window` request may require. The window
+/// token is required on every request. Under `cast.chapter_slice.v1` the
+/// operation accepts version-2 segmentation and attribution; under
+/// `reading.block_language.v1` a version-2 reading_book, for which it emits a
+/// Script and a `script_fragment` of version 2. `describe` advertises these on
+/// the operation, and fragment adoption reads them there.
+pub const WINDOW_REQUIRED_FEATURES: [&str; 3] = [
+    WINDOW_FEATURE,
+    crate::analysis::CHAPTER_SLICE_FEATURE,
+    crate::language::BLOCK_LANGUAGE_FEATURE,
+];
+/// The feature a `script_fragment` needs on `conductor.plan_window` and
+/// `advertised` lacks, if any: `reading.block_language.v1` for a version-2
+/// manifest, `cast.chapter_slice.v1` for version-2 segmentation or
+/// attribution, and the window token for every manifest.
+pub fn fragment_feature_missing(
+    manifest_version: u32,
+    segmentation_version: u32,
+    attribution_version: u32,
+    advertised: &[&str],
+) -> Option<&'static str> {
+    [
+        (true, WINDOW_FEATURE),
+        (
+            manifest_version == 2,
+            crate::language::BLOCK_LANGUAGE_FEATURE,
+        ),
+        (
+            segmentation_version == 2 || attribution_version == 2,
+            crate::analysis::CHAPTER_SLICE_FEATURE,
+        ),
+    ]
+    .into_iter()
+    .find(|(needed, feature)| *needed && !advertised.contains(feature))
+    .map(|(_, feature)| feature)
+}
 pub const FEATURES: [&str; 9] = [
     "conductor.chapter_selection.v1",
     "conductor.undo_correction.v1",
@@ -109,20 +145,23 @@ pub fn describe() -> Value {
         let id = format!("whisperbook.{name}");
         json!({"versions":crate::artifact::schema_versions(&id),"schema_id":id})
     };
-    // Window planning accepts and emits version-1 artifacts only.
-    let window_schema =
-        |name: &str| json!({"schema_id":format!("whisperbook.{name}"),"versions":[1]});
+    // Window planning accepts both versions of the reading_book, the
+    // segmentation and the attribution, and emits the Script and the
+    // script_fragment in the version of the reading_book.
+    let window_schema = |name: &str, versions: &[u32]| json!({"schema_id":format!("whisperbook.{name}"),"versions":versions});
     let profile = json!({"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"model_assets":[],"settings":{}});
     // Only conductor.plan_window advertises the grant capability.
     let mut book_features = FEATURES.to_vec();
     book_features.retain(|feature| *feature != DEREFERENCED_FEATURE);
     book_features.push(WINDOW_FEATURE);
     book_features.push(UTTERANCE_ANCHOR_FEATURE);
+    let mut window_features = WINDOW_REQUIRED_FEATURES.to_vec();
+    window_features.push(DEREFERENCED_FEATURE);
     let mut window_profile = profile.clone();
-    window_profile["features"] = json!([WINDOW_FEATURE, DEREFERENCED_FEATURE]);
+    window_profile["features"] = json!(window_features);
     json!({"wire_version":"1.2.0","adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"diagnostic":false,"operations":[
         {"operation_id":"conductor.plan","operation_versions":[1],"input_schema_versions":[schema("reading_book"),schema("segmentation"),schema("attribution"),schema("voice_assignment")],"output_schema_versions":[schema("script")],"features":book_features,"languages":["en","fr"],"media_types":["application/json"],"profiles":[profile]},
-        {"operation_id":"conductor.plan_window","operation_versions":[1],"input_schema_versions":[window_schema("reading_book"),window_schema("segmentation"),window_schema("attribution"),window_schema("voice_assignment")],"output_schema_versions":[window_schema("script_fragment"),window_schema("script")],"features":[WINDOW_FEATURE,DEREFERENCED_FEATURE],"languages":["en","fr"],"media_types":["application/json"],"profiles":[window_profile]}
+        {"operation_id":"conductor.plan_window","operation_versions":[1],"input_schema_versions":[window_schema("reading_book",&[1,2]),window_schema("segmentation",&[1,2]),window_schema("attribution",&[1,2]),window_schema("voice_assignment",&[1])],"output_schema_versions":[window_schema("script_fragment",&[1,2]),window_schema("script",&[1,2])],"features":window_features,"languages":["en","fr"],"media_types":["application/json"],"profiles":[window_profile]}
     ]})
 }
 pub fn execute(invocation: &Invocation, store: &Store) -> Vec<Value> {
@@ -142,22 +181,51 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
         }
         let req = &inv.request;
         let is_window = req.operation_id == "conductor.plan_window";
-        if is_window
-            && !req
-                .required_features
-                .iter()
-                .any(|feature| feature == WINDOW_FEATURE)
-        {
-            return Err(Error::domain(
-                "invalid_input",
-                "plan_window requires conductor.script_windows.v1",
-            ));
+        if is_window {
+            // The request schema comes first: what it refuses is
+            // invalid_input, before any feature or version is negotiated.
+            let requires = |token: &str| req.required_features.iter().any(|f| f == token);
+            let version = |field: &str| req.payload[field]["schema_version"].as_u64();
+            if !requires(WINDOW_FEATURE) {
+                return Err(Error::domain(
+                    "invalid_input",
+                    "plan_window requires conductor.script_windows.v1",
+                ));
+            }
+            let slices = crate::analysis::CHAPTER_SLICE_FEATURE;
+            let language = crate::language::BLOCK_LANGUAGE_FEATURE;
+            if [version("segmentation"), version("attribution")].contains(&Some(2))
+                && !requires(slices)
+            {
+                return Err(Error::domain(
+                    "invalid_input",
+                    "version-2 segmentation or attribution requires cast.chapter_slice.v1",
+                ));
+            }
+            // The plan key excludes required features, so the four references
+            // decide the Script version: the language token goes with a
+            // version-2 reading_book, and only with one.
+            match version("reading_book") {
+                Some(2) if !requires(language) => {
+                    return Err(Error::domain(
+                        "invalid_input",
+                        "a version-2 reading_book requires reading.block_language.v1",
+                    ));
+                }
+                Some(1) if requires(language) => {
+                    return Err(Error::domain(
+                        "invalid_input",
+                        "plan_window with a version-1 reading_book must not require reading.block_language.v1",
+                    ));
+                }
+                _ => {}
+            }
         }
         if (!is_window && req.operation_id != "conductor.plan")
             || req.operation_version != 1
             || req.required_features.iter().any(|feature| {
                 if is_window {
-                    feature != WINDOW_FEATURE
+                    !WINDOW_REQUIRED_FEATURES.contains(&feature.as_str())
                 } else {
                     feature == DEREFERENCED_FEATURE || !FEATURES.contains(&feature.as_str())
                 }
@@ -205,16 +273,16 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
         if is_window {
             let p: PlanWindowPayload = serde_json::from_value(req.payload.clone())?;
             // Decide unsupported versions from references before opening any bytes.
-            for input in [
-                &p.reading_book,
-                &p.segmentation,
-                &p.attribution,
-                &p.voice_assignment,
+            for (input, latest) in [
+                (&p.reading_book, 2),
+                (&p.segmentation, 2),
+                (&p.attribution, 2),
+                (&p.voice_assignment, 1),
             ] {
-                if input.schema_version != 1 {
+                if !(1..=latest).contains(&input.schema_version) {
                     return Err(Error::domain(
                         "unsupported",
-                        "plan_window supports only version-1 inputs",
+                        "plan_window input version is not advertised",
                     ));
                 }
             }
