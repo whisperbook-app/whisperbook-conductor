@@ -508,7 +508,8 @@ impl Book {
         self.store.write_json(&json!({"schema_id":"whisperbook.cast_candidates","schema_version":1,"mention_sets":sets,"candidates":candidates,"base_cast":null})).unwrap()
     }
     /// Plan and accept a chapter's Script: narration by the narrator in
-    /// `narrator`, every dialogue span by `speaker`, suggested `voice`.
+    /// `narrator`, every dialogue span by `speaker`, suggested `voice`
+    /// (`unknown`: dialogue nobody is attributed, read in the narrator voice).
     fn script(
         &mut self,
         chapter: &str,
@@ -522,13 +523,15 @@ impl Book {
         let decisions = segmentation["spans"].as_array().unwrap().iter().map(|s| {
             if s["kind"] == "narration" {
                 json!({"span_id":s["span_id"],"speaker_kind":"narrator","confidence":null,"alternatives":[]})
+            } else if speaker == "unknown" {
+                json!({"span_id":s["span_id"],"speaker_kind":"unknown","confidence":null,"alternatives":[]})
             } else {
                 json!({"span_id":s["span_id"],"speaker_kind":"candidate","candidate_id":speaker,"confidence":null,"alternatives":[]})
             }
         }).collect::<Vec<_>>();
         let attribution = json!({"schema_id":"whisperbook.attribution","schema_version":1,"reading_book":self.reading,"segmentation":segmentation_ref,"cast_candidates":cast,"decisions":decisions});
         let attribution_ref = self.store.write_json(&attribution).unwrap();
-        let assignment = json!({"schema_id":"whisperbook.voice_assignment","schema_version":1,"cast_candidates":cast,"voice_library":self.library,"assignments":[{"speaker_kind":"candidate","candidate_id":speaker,"voice_id":voice}],"narrator_voice_id":narrator});
+        let assignment = json!({"schema_id":"whisperbook.voice_assignment","schema_version":1,"cast_candidates":cast,"voice_library":self.library,"assignments":if speaker == "unknown" {json!([])} else {json!([{"speaker_kind":"candidate","candidate_id":speaker,"voice_id":voice}])},"narrator_voice_id":narrator});
         let assignment_ref = self.store.write_json(&assignment).unwrap();
         let payload: PlanPayload = serde_json::from_value(json!({"reading_book":self.reading,"segmentation":segmentation_ref,"attribution":attribution_ref,"voice_assignment":assignment_ref})).unwrap();
         let script = planner::plan(
@@ -680,8 +683,9 @@ fn two_maries(book: &mut Book) -> TwoMaries {
 type Event = fn(&mut Book, &TwoMaries);
 
 /// (event, heard lines it re-renders). Heard before each event: `c1#0`
-/// (narrator), `c1#1` (chapter 1's Marie, v2) and `c2#0` (narrator); the
+/// (narrator, v1), `c1#1` (chapter 1's Marie, v2) and `c2#0` (narrator); the
 /// listener has reached chapter 2's "Marie", so a same-label proposal exists.
+/// After every event the book has one narrator voice.
 #[rustfmt::skip]
 const HEARD_VOICES: &[(&str, Event, &[&str])] = &[
     // Arrivals nobody asked for: no heard line is re-rendered.
@@ -703,6 +707,16 @@ const HEARD_VOICES: &[(&str, Event, &[&str])] = &[
     ("the same Script is accepted again", |b, m| {
         let cast = m.cast1.clone();
         b.script("c1", &cast, "marie-1", "v2", "v1");
+    }, &[]),
+    // The narrator keeps the voice its first heard line had, like a character.
+    ("a re-plan of chapter 1 with another narrator voice", |b, m| {
+        let cast = m.cast1.clone();
+        b.script("c1", &cast, "marie-1", "v2", "v3");
+    }, &[]),
+    ("a later chapter planned with another narrator voice", |b, m| {
+        let m3 = b.mentions("c3", "waiter", &[0]);
+        let cast = b.candidates(&[&m.m1, &m3], &[("waiter", &["waiter"], ids(&[(&m3, "c3-waiter-0")]))]);
+        b.script("c3", &cast, "waiter", "v2", "v3");
     }, &[]),
     ("a text correction of an unheard line", |b, _| {
         b.correct("c1#2", "text", "Good", "Fine", 0);
@@ -736,7 +750,16 @@ const HEARD_VOICES: &[(&str, Event, &[&str])] = &[
     }, &[]),
 ];
 
-fn heard_voices(event: Event) -> (Vec<String>, Vec<String>) {
+/// The distinct voices of the narrator's lines.
+fn narrator_voices(book: &Book) -> BTreeSet<String> {
+    book.lines()
+        .iter()
+        .filter(|(_, u)| u["logical_character_id"] == "narrator")
+        .map(|(_, u)| u["voice_id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn heard_voices(event: Event) -> (Vec<String>, Vec<String>, BTreeSet<String>) {
     let mut book = Book::open();
     let maries = two_maries(&mut book);
     for line in ["c1#0", "c1#1", "c2#0"] {
@@ -764,14 +787,15 @@ fn heard_voices(event: Event) -> (Vec<String>, Vec<String>) {
         .filter(|(n, voice)| book.line(n)["voice_id"] != **voice)
         .map(|(n, _)| n.clone())
         .collect();
-    (rerendered, changed)
+    (rerendered, changed, narrator_voices(&book))
 }
 
 #[test]
 fn heard_voices_table() {
     for (event, name, expected) in HEARD_VOICES.iter().map(|(n, e, x)| (e, n, x)) {
-        let (rerendered, changed) = heard_voices(*event);
+        let (rerendered, changed, narrator) = heard_voices(*event);
         assert_eq!(rerendered, *expected, "{name}: re-rendered heard lines");
+        assert_eq!(narrator.len(), 1, "{name}: narrator voices {narrator:?}");
         // A heard line changes voice only where it is re-rendered.
         for line in &changed {
             assert!(
@@ -782,18 +806,94 @@ fn heard_voices_table() {
     }
 }
 
-/// The narrator is not a character: its heard voice is not frozen, so a new
-/// Script whose voice assignment names another narrator voice re-renders
-/// heard narration in that voice without a listener command.
-#[test]
-#[ignore = "design gap: a re-plan with another narrator voice re-renders heard narration"]
-fn heard_voices_design_gaps() {
-    let replan: Event = |b, m| {
+/// The narrator's voice, as `line voice` for every narrator and `unknown` line. Before any
+/// narration is heard each Script's narrator voice applies to its chapter; the
+/// first heard narrator line fixes the voice of every narrator line, heard or
+/// not, until the listener sets another.
+type NarratorRow = (&'static str, fn(&mut Book, &TwoMaries), &'static str);
+#[rustfmt::skip]
+const NARRATOR: &[NarratorRow] = &[
+    ("nothing heard", |_, _| {}, "c1#0 v1, c2#0 v1"),
+    ("nothing heard, chapter 1 re-planned with v3: it applies", |b, m| {
         let cast = m.cast1.clone();
         b.script("c1", &cast, "marie-1", "v2", "v3");
-    };
-    let (rerendered, changed) = heard_voices(replan);
-    assert_eq!((rerendered, changed), (vec![], vec![]));
+    }, "c1#0 v3, c2#0 v1"),
+    ("then chapter 1's narration is heard: one narrator voice", |b, m| {
+        let cast = m.cast1.clone();
+        b.script("c1", &cast, "marie-1", "v2", "v3");
+        b.hear("c1#0");
+    }, "c1#0 v3, c2#0 v3"),
+    ("narration heard, then chapter 1 re-planned with v3", |b, m| {
+        b.hear("c1#0");
+        let cast = m.cast1.clone();
+        b.script("c1", &cast, "marie-1", "v2", "v3");
+    }, "c1#0 v1, c2#0 v1"),
+    ("narration heard, then the listener sets v2, then a re-plan with v3", |b, m| {
+        b.hear("c1#0");
+        b.ok("set_voice", json!({"logical_character_id":"narrator","voice_id":"v2"}));
+        let cast = m.cast1.clone();
+        b.script("c1", &cast, "marie-1", "v2", "v3");
+    }, "c1#0 v2, c2#0 v2"),
+    ("only dialogue heard: the narrator voice may still change", |b, m| {
+        b.hear("c1#1");
+        let cast = m.cast1.clone();
+        b.script("c1", &cast, "marie-1", "v2", "v3");
+    }, "c1#0 v3, c2#0 v1"),
+    // Unattributed dialogue (`unknown`) is read in the effective narrator voice.
+    ("chapter 1's dialogue unknown, nothing heard", |b, _| {
+        unknown_dialogue(b, "v1");
+    }, "c1#0 v1, c1#1 v1, c1#2 v1, c2#0 v1"),
+    ("an unknown line heard first fixes the narrator voice", |b, _| {
+        unknown_dialogue(b, "v3");
+        b.hear("c1#1");
+    }, "c1#0 v3, c1#1 v3, c1#2 v3, c2#0 v3"),
+    ("an unknown line heard, then a re-plan with another narrator voice", |b, _| {
+        unknown_dialogue(b, "v1");
+        b.hear("c1#1");
+        unknown_dialogue(b, "v3");
+    }, "c1#0 v1, c1#1 v1, c1#2 v1, c2#0 v1"),
+    ("an unknown line heard, then the listener sets the narrator's voice", |b, _| {
+        unknown_dialogue(b, "v1");
+        b.hear("c1#1");
+        b.ok("set_voice", json!({"logical_character_id":"narrator","voice_id":"v2"}));
+    }, "c1#0 v2, c1#1 v2, c1#2 v2, c2#0 v2"),
+    ("unknown has its own voice, then the listener sets the narrator's", |b, _| {
+        unknown_dialogue(b, "v1");
+        b.ok("set_voice", json!({"logical_character_id":"unknown","voice_id":"v3"}));
+        b.ok("set_voice", json!({"logical_character_id":"narrator","voice_id":"v2"}));
+    }, "c1#0 v2, c1#1 v3, c1#2 v3, c2#0 v2"),
+    ("unknown has its own voice: hearing it does not fix the narrator's", |b, _| {
+        unknown_dialogue(b, "v1");
+        b.ok("set_voice", json!({"logical_character_id":"unknown","voice_id":"v3"}));
+        b.hear("c1#1");
+        unknown_dialogue(b, "v2");
+    }, "c1#0 v2, c1#1 v3, c1#2 v3, c2#0 v1"),
+];
+/// Plan chapter 1 with its dialogue unattributed and `narrator` as narrator voice.
+fn unknown_dialogue(b: &mut Book, narrator: &str) {
+    let cast = b.candidates(&[], &[]);
+    b.script("c1", &cast, "unknown", "-", narrator);
+}
+
+#[test]
+fn narrator_voice_table() {
+    for (name, act, expected) in NARRATOR {
+        let mut book = Book::open();
+        let maries = two_maries(&mut book);
+        act(&mut book, &maries);
+        let voices = book
+            .lines()
+            .iter()
+            .filter(|(_, u)| {
+                matches!(
+                    u["logical_character_id"].as_str(),
+                    Some("narrator" | "unknown")
+                )
+            })
+            .map(|(n, u)| format!("{n} {}", u["voice_id"].as_str().unwrap()))
+            .collect::<Vec<_>>();
+        assert_eq!(voices.join(", "), *expected, "{name}");
+    }
 }
 
 // ================================================ 3. the spoiler rule in planning
@@ -1025,12 +1125,11 @@ fn unavailable_analysis_names_what_is_missing() {
     );
 }
 
-/// Design gap in order: playback that waits at a chapter without a Script has
-/// no position, so the order restarts at the book's first line: a chapter the
-/// listener skipped comes before the chapters after the wait.
+/// Playback waiting at a chapter without a Script has no position: the order
+/// starts at that chapter, so the chapters after it come before a chapter the
+/// listener skipped.
 #[test]
-#[ignore = "design gap: a playback wait for a missing chapter orders work from the book start"]
-fn waiting_order_design_gaps() {
+fn waiting_for_a_chapter_orders_from_it() {
     let mut book = Book::open();
     let maries = two_maries(&mut book);
     let m4 = book.mentions("c4", "Marie", &[0, 1]);
@@ -1043,6 +1142,17 @@ fn waiting_order_design_gaps() {
     // Chapter 3 has no Script: playback waits there, without a position.
     assert_eq!(book.snap()["playback"]["logical_utterance_id"], Value::Null);
     assert_eq!(book.work_lines(), ["c4#0", "c4#1", "c1#0", "c1#1", "c1#2"]);
+    // Once chapter 3 arrives, playback resumes there and the order follows it.
+    let m3 = book.mentions("c3", "waiter", &[0]);
+    let cast3 = book.candidates(
+        &[&maries.m1, &m3],
+        &[("waiter", &["waiter"], ids(&[(&m3, "c3-waiter-0")]))],
+    );
+    book.script("c3", &cast3, "waiter", "v2", "v1");
+    assert_eq!(
+        book.work_lines(),
+        ["c3#0", "c3#1", "c4#0", "c4#1", "c1#0", "c1#1", "c1#2"]
+    );
 }
 
 // ======================================== 5. what may be deleted or obsolete

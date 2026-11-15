@@ -34,8 +34,9 @@ use std::{
 /// Speakers that are never characters.
 pub(super) const NOT_CHARACTERS: [&str; 2] = ["narrator", "unknown"];
 /// Version of the identity state: 0 is a database from before these rules;
-/// 1 bound candidates by id alone; 2 binds one candidate of one analysis.
-pub(super) const IDENTITY_VERSION: u32 = 2;
+/// 1 bound candidates by id alone; 2 binds one candidate of one analysis;
+/// 3 keeps the narrator's heard voice.
+pub(super) const IDENTITY_VERSION: u32 = 3;
 
 /// Identity register and derived cast view, private to the Conductor and
 /// stripped from snapshots. Additive: an older database deserialises to the
@@ -55,6 +56,11 @@ pub(super) struct IdentityState {
     /// Durable: listener-confirmed merges, published as cast_snapshot redirects.
     #[serde(default)]
     pub redirects: Vec<Redirect>,
+    /// Durable: the voice the narrator's first heard line had, when the
+    /// listener had chosen none. Every narrator line speaks in it until the
+    /// listener sets the narrator's voice, as a character keeps its heard voice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard_narrator_voice_id: Option<String>,
     /// Durable: explicit bindings of one candidate of one analysis
     /// (`sha256 \u{1f} candidate_id`), published as cast_snapshot bindings. A
     /// candidate id alone is only a name and never binds.
@@ -841,9 +847,19 @@ pub(super) fn heard_speaker(s: &BookState, logical_utterance_id: &str) -> Option
 /// first heard in (R7), else, for a derived identity, the suggestion for its
 /// first line. None: each line keeps its Script suggestion.
 pub(super) fn character_voice(s: &BookState, id: &str) -> Option<String> {
+    // Unattributed lines are read in the effective narrator voice unless the
+    // listener gave `unknown` a voice of its own.
+    if id == "unknown" && !voice_chosen(s, "unknown") {
+        return character_voice(s, "narrator");
+    }
     s.characters
         .get(id)
         .and_then(|c| c.voice_id.clone())
+        .or_else(|| {
+            (id == "narrator")
+                .then(|| s.identity.heard_narrator_voice_id.clone())
+                .flatten()
+        })
         .or_else(|| {
             s.identity
                 .register
@@ -883,6 +899,34 @@ pub(super) fn migrate(s: &mut BookState, store: Option<&Store>) -> Result<()> {
     let Some(store) = store else {
         return Ok(());
     };
+    if s.identity.version < 2 {
+        migrate_bindings(s, store)?;
+    }
+    // Version 3: the narrator keeps the voice of the first heard line read in it.
+    if s.identity.heard_narrator_voice_id.is_none() && !voice_chosen(s, "narrator") {
+        s.identity.heard_narrator_voice_id = s
+            .utterances
+            .iter()
+            .find(|u| {
+                in_narrator_voice(s, &u.logical_character_id) && heard(u) && !covered(s, u, "voice")
+            })
+            .map(|u| u.voice_id.clone());
+    }
+    s.identity.version = IDENTITY_VERSION;
+    s.identity.stale = true;
+    Ok(())
+}
+/// The listener set this speaker's voice.
+pub(super) fn voice_chosen(s: &BookState, id: &str) -> bool {
+    s.characters.get(id).is_some_and(|c| c.voice_id.is_some())
+}
+/// Lines of this speaker are read in the narrator's voice: the narrator's,
+/// and unattributed ones while `unknown` has no voice of its own.
+pub(super) fn in_narrator_voice(s: &BookState, speaker: &str) -> bool {
+    speaker == "narrator" || (speaker == "unknown" && !voice_chosen(s, "unknown"))
+}
+/// Versions 0 and 1: register entries and candidate bindings.
+fn migrate_bindings(s: &mut BookState, store: &Store) -> Result<()> {
     if s.identity.version == 0 {
         for (id, c) in &s.characters {
             if NOT_CHARACTERS.contains(&id.as_str()) || s.identity.register.contains_key(id) {
@@ -946,8 +990,6 @@ pub(super) fn migrate(s: &mut BookState, store: Option<&Store>) -> Result<()> {
             }
         }
     }
-    s.identity.version = IDENTITY_VERSION;
-    s.identity.stale = true;
     Ok(())
 }
 
@@ -1939,10 +1981,15 @@ fn commit_heard_speaker(
         .iter()
         .find(|u| u.logical_utterance_id == logical_utterance_id)
         .map(|u| u.logical_character_id.clone())
-        .filter(|id| !NOT_CHARACTERS.contains(&id.as_str()))
     else {
         return Ok(false);
     };
+    if in_narrator_voice(s, &id) {
+        return Ok(commit_heard_narrator(s, logical_utterance_id, store));
+    }
+    if NOT_CHARACTERS.contains(&id.as_str()) {
+        return Ok(false);
+    }
     let mut changed = false;
     if !s.characters.contains_key(&id) {
         if !s.identity.derived.contains_key(&id) {
@@ -1985,6 +2032,39 @@ fn commit_heard_speaker(
         changed = true;
     }
     Ok(changed)
+}
+
+/// The first heard line read in the narrator's voice (a narrator line, or an
+/// unattributed one while `unknown` has no voice) fixes the narrator's voice,
+/// unless the listener chose one. True when another such line must change.
+fn commit_heard_narrator(
+    s: &mut BookState,
+    logical_utterance_id: &str,
+    store: Option<&Store>,
+) -> bool {
+    if s.identity.heard_narrator_voice_id.is_some() || voice_chosen(s, "narrator") {
+        return false;
+    }
+    let u = s
+        .utterances
+        .iter()
+        .find(|u| u.logical_utterance_id == logical_utterance_id)
+        .expect("found by the caller");
+    // A passage voice correction is not the narrator's voice.
+    let voice = if covered(s, u, "voice") {
+        store
+            .and_then(|store| super::speaker_voice(s, &u.chapter_id, "narrator", store).ok())
+            .unwrap_or_else(|| u.voice_id.clone())
+    } else {
+        u.voice_id.clone()
+    };
+    let changes = s.utterances.iter().any(|other| {
+        in_narrator_voice(s, &other.logical_character_id)
+            && other.voice_id != voice
+            && !covered(s, other, "voice")
+    });
+    s.identity.heard_narrator_voice_id = Some(voice);
+    changes
 }
 
 /// A heard line moves the horizon to its end at most: publish what of every

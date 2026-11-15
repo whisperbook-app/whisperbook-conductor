@@ -27,10 +27,11 @@ pub struct Wanted {
 }
 
 /// The wanted lines, lowest priority first. With `n` lines and the current
-/// line at `c` (the first line when there is no listening position): the
-/// current line is 0; a later unheard line at `i` is `1 + (i - c)`; an earlier
-/// unheard line is `n + i`; any heard line is `2n + i`. Every priority is
-/// distinct, so the order is total.
+/// line at `c` (the first line when there is no position): the current line is
+/// 0; a later unheard line at `i` is `1 + (i - c)`; an earlier unheard line is
+/// `n + i`; any heard line is `2n + i`. Every priority is distinct, so the
+/// order is total. While playback waits for a chapter, `c` is the first line
+/// after the wait (`n` when there is none).
 pub fn voice_order(lines: &[LineFacts], current: Option<usize>) -> Vec<Wanted> {
     let n = lines.len() as u64;
     let current = current.unwrap_or(0);

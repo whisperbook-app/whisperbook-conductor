@@ -1034,8 +1034,15 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             let mut chapter_bindings = BTreeMap::new();
             let mut bindings = BTreeMap::new();
             let rule = read_as_rule(state)?;
+            // The narrator's voice is also that of unattributed lines without their own.
+            let speaks = |u: &Utterance, state: &BookState| {
+                u.logical_character_id == p.logical_character_id
+                    || (p.logical_character_id == "narrator"
+                        && u.logical_character_id == "unknown"
+                        && !register::voice_chosen(state, "unknown"))
+            };
             for u in &state.utterances {
-                if u.logical_character_id == p.logical_character_id {
+                if speaks(u, state) {
                     let script = state
                         .scripts
                         .get(&u.chapter_id)
@@ -1057,8 +1064,13 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     );
                 }
             }
-            for u in &mut state.utterances {
-                if u.logical_character_id == p.logical_character_id {
+            let speakers = state
+                .utterances
+                .iter()
+                .map(|u| speaks(u, state))
+                .collect::<Vec<_>>();
+            for (u, speaks) in state.utterances.iter_mut().zip(speakers) {
+                if speaks {
                     u.voice_id = p.voice_id.clone();
                     u.voice_binding = bindings[&u.logical_utterance_id].clone();
                     refresh_wanted(u, &state.profile)?;
@@ -3069,11 +3081,13 @@ fn validate_audio(
 fn desired_work(s: &BookState) -> Result<Value> {
     let policy = voice_policy(s)?;
     let current = s.playback.logical_utterance_id.as_ref();
-    let current_index = current.and_then(|id| {
-        s.utterances
+    let current_index = match current {
+        Some(id) => s
+            .utterances
             .iter()
-            .position(|u| &u.logical_utterance_id == id)
-    });
+            .position(|u| &u.logical_utterance_id == id),
+        None => awaited_index(s),
+    };
     let scope: Scope = decode(&s.requested_scope)?;
     let facts = s
         .utterances
@@ -3129,6 +3143,27 @@ fn desired_work(s: &BookState) -> Result<Value> {
         view["voice_language_policy"] = json!(policy);
     }
     Ok(view)
+}
+/// While playback waits at a chapter without a Script, the order starts there:
+/// the first line at or after that chapter in reading order (past the last
+/// line when there is none).
+fn awaited_index(s: &BookState) -> Option<usize> {
+    let chapters = reading_chapter_ids(s);
+    let awaited = s
+        .pending_chapter_id
+        .as_ref()
+        .and_then(|id| chapters.iter().position(|c| c == id))?;
+    Some(
+        s.utterances
+            .iter()
+            .position(|u| {
+                chapters
+                    .iter()
+                    .position(|c| *c == u.chapter_id)
+                    .is_some_and(|at| at >= awaited)
+            })
+            .unwrap_or(s.utterances.len()),
+    )
 }
 /// Languages the pinned voice profile speaks, when recorded capabilities advertise it.
 fn recorded_voice_languages(s: &BookState) -> Option<Vec<String>> {
