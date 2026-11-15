@@ -1335,3 +1335,113 @@ fn deselecting_a_pinned_window_take_reports_finish_current_without_changing_rend
         false
     );
 }
+
+fn fixture_timing(f: &mut Fixture, take: &ArtifactRef) -> ArtifactRef {
+    let doc = f.store.json(take, &f.inventory()).unwrap();
+    let render: ArtifactRef = decode(&doc["render_request"]).unwrap();
+    let request = f.store.json(&render, &f.inventory()).unwrap();
+    f.put(json!({"schema_id":"whisperbook.timing","schema_version":1,"take":take,"audio":doc["audio"],"render_request":render,"sample_rate":16000,"method":"authored-fixture","confidence":1,"granularity":"sentence","intervals":[{"text_range":{"start":0,"end":request["engine_text"].as_str().unwrap().len()},"start_frame":0,"end_frame":100}]}))
+}
+
+#[test]
+fn sixty_four_utterance_adoption_and_rebuild_reuse_verified_voice_metadata() {
+    let mut f = Fixture::new(64);
+    let fragment = f.fragment(0, 64);
+    let assignment = f.payload.voice_assignment.clone();
+    let library: ArtifactRef =
+        decode(&f.store.json(&assignment, &f.inventory()).unwrap()["voice_library"]).unwrap();
+    let _cache = crate::artifact::DecodeCacheScope::new(128 * 1024 * 1024);
+    crate::artifact::take_read_counts();
+    crate::artifact::take_decode_counts();
+    f.adopt(fragment);
+    let reads = crate::artifact::take_read_counts();
+    let decodes = crate::artifact::take_decode_counts();
+    assert_eq!(f.state().utterances.len(), 64);
+    assert_eq!(reads.get(&assignment), Some(&2));
+    assert_eq!(reads.get(&library), Some(&2));
+    assert_eq!(decodes.get(&assignment), Some(&1));
+    assert_eq!(decodes.get(&library), Some(&1));
+}
+
+#[test]
+fn take_and_timing_share_dependency_proof_without_eager_timing_validation() {
+    let mut f = Fixture::new(3);
+    let fragment = f.fragment(0, 3);
+    f.adopt(fragment);
+    let take = f.prepare_take(0);
+    let timing = fixture_timing(&mut f, &take);
+    let s = f.state();
+    let u = &s.utterances[0];
+    let source = s.source_text.clone().unwrap();
+    let _cache = crate::artifact::DecodeCacheScope::new(128 * 1024 * 1024);
+    crate::artifact::take_read_counts();
+    f.ok("adopt_take",json!({"logical_utterance_id":u.logical_utterance_id,"take":take,"derivation_key":u.wanted_key,"timing":timing,"quality":{"accepted":true,"diagnostic":false,"reason":"Authored timing fixture"},"input_artifacts":f.inventory()}));
+    assert_eq!(crate::artifact::take_read_counts().get(&source), Some(&1));
+    assert_eq!(
+        f.state().utterances[0]
+            .adopted_take
+            .as_ref()
+            .unwrap()
+            .timing
+            .as_ref(),
+        Some(&timing)
+    );
+    std::fs::remove_file(f.store.root().join("objects").join(&timing.sha256)).unwrap();
+    let mut invalid = f.store.json(&take, &f.inventory()).unwrap();
+    invalid["encoding"] = json!("invalid-encoding");
+    let invalid = f.put(invalid);
+    let state = f.state();
+    let id = state.utterances[0].logical_utterance_id.clone();
+    let key = state.utterances[0].wanted_key.clone();
+    let before = serde_json::to_string(&state).unwrap();
+    for (candidate, wanted, expected, detail) in [
+        (invalid, key.clone(), "invalid_input", "unknown variant"),
+        (take.clone(), "0".repeat(64), "conflict", "stale_wanted_key"),
+        (take, key, "unavailable", "No such file"),
+    ] {
+        let r=f.send("adopt_take",json!({"logical_utterance_id":id,"take":candidate,"derivation_key":wanted,"timing":timing,"quality":{"accepted":true,"diagnostic":false,"reason":"Authored dual-failure order"},"input_artifacts":f.inventory()}));
+        assert!(!r.accepted);
+        let error = r.error.unwrap();
+        assert_eq!(error["code"], expected);
+        assert!(
+            error["message"].as_str().unwrap().contains(detail),
+            "{error}"
+        );
+        assert_eq!(serde_json::to_string(&f.state()).unwrap(), before);
+    }
+}
+
+#[test]
+fn no_text_projection_avoids_reading_clone_but_preserves_validation_and_effective_refs() {
+    let mut f = Fixture::new(3);
+    let fragment = f.fragment(0, 3);
+    f.adopt(fragment);
+    let reading = f.state().reading.clone().unwrap();
+    take_reading_projection_clones();
+    f.prepare_take(0);
+    f.ok(
+        "set_voice",
+        json!({"logical_character_id":"narrator","voice_id":"v2"}),
+    );
+    assert_eq!(take_reading_projection_clones(), 0);
+    assert_eq!(f.state().reading.as_ref(), Some(&reading));
+    let s = f.state();
+    let script = windows::effective(&s, &s.utterances[0]).unwrap();
+    assert_eq!(
+        f.store.json(script, std::slice::from_ref(script)).unwrap()["reading_book"],
+        json!(f.payload.reading_book)
+    );
+    let u = &s.utterances[0];
+    f.ok("correct",json!({"correction":{"correction_id":"text-projection","logical_target_id":u.logical_utterance_id,"kind":"text","value":"Changé.","anchor":{"source_snapshot":f.source,"range":u.range,"quote":u.original_text,"prefix":"","suffix":""},"made_at":"2026-01-01T00:00:00Z"}}));
+    assert_eq!(take_reading_projection_clones(), 1);
+    assert_eq!(f.state().reading.as_ref(), Some(&reading));
+    let mut broken = f.state();
+    broken.corrections.clear();
+    broken.reading.as_mut().unwrap()["blocks"][0]["block_id"] = Value::Null;
+    assert_eq!(
+        refresh_script(&mut broken, Some(&f.store))
+            .unwrap_err()
+            .code(),
+        "invalid_artifact"
+    );
+}

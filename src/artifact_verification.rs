@@ -1,6 +1,6 @@
 //! One command's verified artifact graph. Full-reference keys preserve grant
 //! and envelope checks; only future supplied roots may retain a bounded DOM.
-use super::{ArtifactRef, Result, Store};
+use super::{owned_value_bytes, ArtifactRef, Result, Store};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -53,6 +53,9 @@ impl<'a> VerificationSession<'a> {
         }
         self.future_roots.remove(reference);
         Ok(value)
+    }
+    pub(crate) fn closure(&mut self, value: &Value) -> Result<()> {
+        self.value(value)
     }
     fn value(&mut self, value: &Value) -> Result<()> {
         match value {
@@ -126,26 +129,6 @@ impl<'a> VerificationSession<'a> {
         self.order.clear();
         self.cached_bytes = 0;
     }
-}
-
-fn owned_value_bytes(value: &Value) -> usize {
-    let inline = std::mem::size_of::<Value>();
-    inline.saturating_add(match value {
-        Value::String(text) => text.capacity(),
-        Value::Array(values) => values
-            .iter()
-            .fold(values.capacity().saturating_mul(inline), |size, value| {
-                size.saturating_add(owned_value_bytes(value))
-            }),
-        Value::Object(map) => map.iter().fold(1024usize, |size, (key, value)| {
-            // Conservatively cover BTree node slack, key/value ownership and
-            // singleton nodes; overcount inline values rather than undercount.
-            size.saturating_add(256)
-                .saturating_add(key.capacity())
-                .saturating_add(owned_value_bytes(value))
-        }),
-        _ => 0,
-    })
 }
 
 #[cfg(test)]

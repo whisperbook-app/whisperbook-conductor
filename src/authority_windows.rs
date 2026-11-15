@@ -276,7 +276,12 @@ fn verified_inputs(
     Ok(out)
 }
 
-pub(super) fn adopt(s: &mut BookState, payload: &Value, store: &Store) -> Result<Value> {
+pub(super) fn adopt(
+    s: &mut BookState,
+    payload: &Value,
+    store: &Store,
+    voices: &mut VoiceInputs,
+) -> Result<Value> {
     let p: AdoptFragment = decode(payload)?;
     crate::validation::reference(
         &p.fragment,
@@ -461,7 +466,7 @@ pub(super) fn adopt(s: &mut BookState, payload: &Value, store: &Store) -> Result
             .get(&character)
             .and_then(|c| c.voice_id.clone())
             .unwrap_or(field_str(item, "voice_id")?.to_owned());
-        let binding = voice_binding(&script, &voice, store)?;
+        let binding = voice_binding(&script, &voice, store, voices)?;
         let id = format!(
             "lu-{}",
             &key(&json!({"book":s.book_id,"block":block,"range":range}))?[..24]
@@ -566,7 +571,7 @@ pub(super) fn adopt(s: &mut BookState, payload: &Value, store: &Store) -> Result
         }
     }
     sort(s)?;
-    rebuild_overlays(s, store)?;
+    rebuild_overlays(s, store, voices)?;
     refresh_script(s, Some(store))?;
     for u in &mut s.utterances {
         if let Some(old) = previous.iter().find(|old| {

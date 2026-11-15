@@ -581,6 +581,7 @@ struct Alternative {
 }
 
 fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Result<Value> {
+    let mut voices = VoiceInputs::new();
     match cmd.command_type.as_str() {
         "open_book" => {
             let p: Open = decode(&cmd.payload)?;
@@ -658,12 +659,14 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             windows::invalidate(state, &documents);
             for (r, doc) in &documents {
                 match r.schema_id.as_str() {
-                    "whisperbook.script" => accept_script(state, (*r).clone(), doc.clone(), s)?,
+                    "whisperbook.script" => {
+                        accept_script(state, (*r).clone(), doc.clone(), s, &mut voices)?
+                    }
                     "whisperbook.reading_book" => {}
                     _ => {}
                 }
             }
-            rebuild_overlays(state, s)?;
+            rebuild_overlays(state, s, &mut voices)?;
             refresh_script(state, store)?;
             resume_progressive_playback(state);
             for (r, doc) in &documents {
@@ -680,7 +683,9 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 json!({"accepted_artifacts":state.accepted_artifacts,"utterance_count":state.utterances.len()}),
             )
         }
-        "adopt_script_fragment" => windows::adopt(state, &cmd.payload, store_required(store)?),
+        "adopt_script_fragment" => {
+            windows::adopt(state, &cmd.payload, store_required(store)?, &mut voices)
+        }
         "accept_cast" => {
             let p: Cast = decode(&cmd.payload)?;
             if p.base_revision != state.revision {
@@ -801,7 +806,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     let script = windows::base(state, u)?;
                     bindings.insert(
                         u.chapter_id.clone(),
-                        voice_binding(script, &p.voice_id, store_required(store)?)?,
+                        voice_binding(script, &p.voice_id, store_required(store)?, &mut voices)?,
                     );
                 }
             }
@@ -816,7 +821,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     affected.push(u.logical_utterance_id.clone());
                 }
             }
-            rebuild_overlays(state, store_required(store)?)?;
+            rebuild_overlays(state, store_required(store)?, &mut voices)?;
             refresh_script(state, store)?;
             Ok(
                 json!({"affected_utterance_ids":affected,"finish_current_utterance":state.playback.active_take.is_some()}),
@@ -857,7 +862,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             }
             validate_anchor(state, &p.correction.anchor, store)?;
             let placement = place(state, &p.correction.anchor, store_required(store)?)?;
-            let affected = apply_correction(state, &p.correction, &placement, store)?;
+            let affected = apply_correction(state, &p.correction, &placement, store, &mut voices)?;
             let correction_id = p.correction.correction_id.clone();
             state.corrections.push(CorrectionRecord {
                 correction: p.correction,
@@ -935,7 +940,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 })?;
             record.active = false;
             let previous = state.utterances.clone();
-            rebuild_overlays(state, store_required(store)?)?;
+            rebuild_overlays(state, store_required(store)?, &mut voices)?;
             refresh_script(state, store)?;
             let affected = state
                 .utterances
@@ -1087,7 +1092,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 r.placement_history.push(placement.clone());
             }
             state.corrections = corrections;
-            rebuild_overlays(state, store_required(store)?)?;
+            rebuild_overlays(state, store_required(store)?, &mut voices)?;
             refresh_script(state, store)?;
             Ok(
                 json!({"placements":state.corrections.iter().map(|r|json!({"correction_id":r.correction.correction_id,"placement":r.placement})).collect::<Vec<_>>()}),
@@ -1097,7 +1102,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             let p: Profile = decode(&cmd.payload)?;
             validate_profile(&p.profile)?;
             state.profile = p.profile;
-            rebuild_overlays(state, store_required(store)?)?;
+            rebuild_overlays(state, store_required(store)?, &mut voices)?;
             refresh_script(state, store)?;
             Ok(json!({"profile_pinned":true,"profile":state.profile}))
         }
@@ -1176,53 +1181,23 @@ fn find_u_mut<'a>(s: &'a mut BookState, id: &str) -> Result<&'a mut Utterance> {
         .find(|u| u.logical_utterance_id == id)
         .ok_or_else(|| Error::domain("unknown_utterance", id))
 }
-fn voice_binding(script: &Value, voice_id: &str, store: &Store) -> Result<Value> {
-    let assignment_ref: ArtifactRef = decode(&script["voice_assignment"])?;
-    let assignment = crate::validation::json(
-        store,
-        &assignment_ref,
-        "whisperbook.voice_assignment",
-        std::slice::from_ref(&assignment_ref),
-    )?;
-    let library_ref: ArtifactRef = decode(&assignment["voice_library"])?;
-    let library = crate::validation::json(
-        store,
-        &library_ref,
-        "whisperbook.voice_library",
-        std::slice::from_ref(&library_ref),
-    )?;
-    let matches = arr(&library, "voices")?
-        .iter()
-        .filter(|v| v["voice_id"] == voice_id)
-        .collect::<Vec<_>>();
-    if matches.len() != 1 {
-        return Err(Error::domain(
-            "unknown_voice",
-            "voice ID must select one immutable library entry",
-        ));
-    }
-    let voice = matches[0];
-    for field in ["engine_id", "preset_id", "language"] {
-        field_str(voice, field)?;
-    }
-    arr(voice, "model_assets")?;
-    Ok(
-        json!({"engine_id":voice["engine_id"],"preset_id":voice["preset_id"],"language":voice["language"],"model_assets":voice["model_assets"]}),
-    )
+fn voice_binding(
+    script: &Value,
+    voice_id: &str,
+    store: &Store,
+    voices: &mut VoiceInputs,
+) -> Result<Value> {
+    voices.binding(script, voice_id, store)
 }
 fn frozen_speaker_voice(
     s: &BookState,
     script: &Value,
     logical_character_id: &str,
     store: &Store,
+    voices: &mut VoiceInputs,
 ) -> Result<Option<String>> {
     let assignment_ref: ArtifactRef = decode(&script["voice_assignment"])?;
-    let assignment = crate::validation::json(
-        store,
-        &assignment_ref,
-        "whisperbook.voice_assignment",
-        std::slice::from_ref(&assignment_ref),
-    )?;
+    let assignment = voices.assignment(&assignment_ref, store)?;
     if matches!(logical_character_id, "narrator" | "unknown") {
         return Ok(Some(field_str(&assignment, "narrator_voice_id")?.into()));
     }
@@ -1273,6 +1248,7 @@ fn speaker_voice(
     chapter_id: &str,
     logical_character_id: &str,
     store: &Store,
+    voices: &mut VoiceInputs,
 ) -> Result<String> {
     if let Some(voice) = s
         .characters
@@ -1291,7 +1267,7 @@ fn speaker_voice(
     }
     let script = windows::chapter_base(s, chapter_id)
         .ok_or_else(|| Error::domain("script_required", "missing chapter"))?;
-    if let Some(voice) = frozen_speaker_voice(s, script, logical_character_id, store)? {
+    if let Some(voice) = frozen_speaker_voice(s, script, logical_character_id, store, voices)? {
         return Ok(voice);
     }
     // A listener can identify a speaker in a later chapter before that chapter
@@ -1303,7 +1279,9 @@ fn speaker_voice(
             continue;
         }
         if let Some(script) = windows::chapter_base(s, &u.chapter_id) {
-            if let Some(voice) = frozen_speaker_voice(s, script, logical_character_id, store)? {
+            if let Some(voice) =
+                frozen_speaker_voice(s, script, logical_character_id, store, voices)?
+            {
                 return Ok(voice);
             }
         }
@@ -1483,7 +1461,13 @@ fn accept_reading(
     s.corrections = records;
     Ok(())
 }
-fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -> Result<()> {
+fn accept_script(
+    s: &mut BookState,
+    r: ArtifactRef,
+    doc: Value,
+    store: &Store,
+    voices: &mut VoiceInputs,
+) -> Result<()> {
     crate::validation::reference(&r, "whisperbook.script", "application/json")?;
     crate::validation::script(&doc)?;
     let previous = s.utterances.clone();
@@ -1557,7 +1541,7 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
             .get(&logical_character_id)
             .and_then(|c| c.voice_id.clone())
             .unwrap_or(field_str(item, "voice_id")?.to_owned());
-        let binding = voice_binding(&doc, &voice, store)?;
+        let binding = voice_binding(&doc, &voice, store, voices)?;
         if voice.is_empty() {
             return Err(Error::domain("invalid_voice", "empty script voice"));
         }
@@ -1657,7 +1641,13 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
     s.script_ref = Some(r);
     let records = s.corrections.clone();
     for record in records.iter().filter(|r| r.active) {
-        apply_correction(s, &record.correction, &record.placement, Some(store))?;
+        apply_correction(
+            s,
+            &record.correction,
+            &record.placement,
+            Some(store),
+            voices,
+        )?;
     }
     apply_chapter_selection(s);
     // Reapplying base input plus durable overlays may pass through intermediate
@@ -1844,6 +1834,7 @@ fn apply_correction(
     c: &Correction,
     p: &Placement,
     store: Option<&Store>,
+    voices: &mut VoiceInputs,
 ) -> Result<Vec<String>> {
     if p.status != "attached" {
         return Ok(vec![]);
@@ -1877,6 +1868,7 @@ fn apply_correction(
                 &s.utterances[index].chapter_id,
                 &c.value,
                 store_required(store)?,
+                voices,
             )?)
         } else {
             None
@@ -1977,7 +1969,7 @@ fn apply_correction(
         }
         if c.kind == "voice" || c.kind == "speaker" {
             let script = binding_script.as_ref().unwrap();
-            u.voice_binding = voice_binding(script, &u.voice_id, store_required(store)?)?;
+            u.voice_binding = voice_binding(script, &u.voice_id, store_required(store)?, voices)?;
         }
         if c.kind != "inclusion" {
             refresh_wanted(u, &s.profile)?;
@@ -2020,7 +2012,7 @@ fn apply_chapter_selection(s: &mut BookState) {
 
 // Rebuild from accepted suggestions, then replay only live source-anchored edits.
 // Taking a correction out never writes a compensating edit over its old result.
-fn rebuild_overlays(s: &mut BookState, store: &Store) -> Result<()> {
+fn rebuild_overlays(s: &mut BookState, store: &Store, voices: &mut VoiceInputs) -> Result<()> {
     let previous = s.utterances.clone();
     let covered = s
         .utterances
@@ -2051,7 +2043,7 @@ fn rebuild_overlays(s: &mut BookState, store: &Store) -> Result<()> {
             .get(&u.logical_character_id)
             .and_then(|c| c.voice_id.clone())
             .unwrap_or(field_str(item, "voice_id")?.into());
-        u.voice_binding = voice_binding(script, &u.voice_id, store)?;
+        u.voice_binding = voice_binding(script, &u.voice_id, store, voices)?;
         u.text = u.original_text.clone();
         u.included = true;
         u.variant_id = s.profile["settings"]["variant_id"]
@@ -2061,7 +2053,7 @@ fn rebuild_overlays(s: &mut BookState, store: &Store) -> Result<()> {
         refresh_wanted(u, &s.profile)?;
     }
     for r in s.corrections.clone().iter().filter(|r| r.active) {
-        apply_correction(s, &r.correction, &r.placement, Some(store))?;
+        apply_correction(s, &r.correction, &r.placement, Some(store), voices)?;
     }
     apply_chapter_selection(s);
     for u in &mut s.utterances {
@@ -2108,9 +2100,9 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
     if s.scripts.is_empty() && s.windows.is_none() {
         return Ok(());
     }
-    let mut reading = s
+    let reading_base = s
         .reading
-        .clone()
+        .as_ref()
         .ok_or_else(|| Error::domain("reading_required", "reading required for projection"))?;
     let mut edits: BTreeMap<String, Vec<(TextRange, String, String)>> = BTreeMap::new();
     for record in &s.corrections {
@@ -2137,114 +2129,133 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
             }
         }
     }
-    for block in reading["blocks"]
-        .as_array_mut()
-        .ok_or_else(|| Error::domain("invalid_artifact", "missing reading blocks"))?
-    {
-        let id = field_str(block, "block_id")?.to_owned();
-        if let Some(list) = edits.get_mut(&id) {
-            list.sort_by_key(|(r, _, _)| r.start);
-            for pair in list.windows(2) {
-                if pair[0].0.end > pair[1].0.start {
+    let mut reading = if edits.is_empty() {
+        // Preserve malformed-state checks without cloning the book or walking
+        // mutable text/source-map projections for a no-op text overlay.
+        for block in reading_base["blocks"]
+            .as_array()
+            .ok_or_else(|| Error::domain("invalid_artifact", "missing reading blocks"))?
+        {
+            field_str(block, "block_id")?;
+        }
+        None
+    } else {
+        #[cfg(test)]
+        READING_PROJECTION_CLONES.with(|count| count.set(count.get() + 1));
+        Some(reading_base.clone())
+    };
+    if let Some(reading) = reading.as_mut() {
+        for block in reading["blocks"]
+            .as_array_mut()
+            .ok_or_else(|| Error::domain("invalid_artifact", "missing reading blocks"))?
+        {
+            let id = field_str(block, "block_id")?.to_owned();
+            if let Some(list) = edits.get_mut(&id) {
+                list.sort_by_key(|(r, _, _)| r.start);
+                for pair in list.windows(2) {
+                    if pair[0].0.end > pair[1].0.start {
+                        return Err(Error::domain(
+                            "overlapping_corrections",
+                            "overlapping reading projection edits",
+                        ));
+                    }
+                }
+                let mut text = field_str(block, "text")?.to_owned();
+                for (range, value, _) in list.iter().rev() {
+                    range.slice(&text)?;
+                    text.replace_range(range.start..range.end, value);
+                }
+                block["text"] = json!(text);
+            }
+        }
+        if !edits.is_empty() {
+            let mut projected_map = vec![];
+            for map in arr(reading, "source_map")? {
+                let block = field_str(map, "block_id")?;
+                let original: TextRange = decode(&map["reading_range"])?;
+                let raw: TextRange = decode(&map["raw_range"])?;
+                if original.end < original.start
+                    || raw.end < raw.start
+                    || original.end - original.start != raw.end - raw.start
+                {
                     return Err(Error::domain(
-                        "overlapping_corrections",
-                        "overlapping reading projection edits",
+                        "invalid_source_map",
+                        "exact source map spans must have equal byte lengths",
                     ));
                 }
-            }
-            let mut text = field_str(block, "text")?.to_owned();
-            for (range, value, _) in list.iter().rev() {
-                range.slice(&text)?;
-                text.replace_range(range.start..range.end, value);
-            }
-            block["text"] = json!(text);
-        }
-    }
-    if !edits.is_empty() {
-        let mut projected_map = vec![];
-        for map in arr(&reading, "source_map")? {
-            let block = field_str(map, "block_id")?;
-            let original: TextRange = decode(&map["reading_range"])?;
-            let raw: TextRange = decode(&map["raw_range"])?;
-            if original.end < original.start
-                || raw.end < raw.start
-                || original.end - original.start != raw.end - raw.start
-            {
-                return Err(Error::domain(
-                    "invalid_source_map",
-                    "exact source map spans must have equal byte lengths",
-                ));
-            }
-            let list = edits.get(block);
-            let mut pieces = vec![original.clone()];
-            if let Some(list) = list {
-                for (edit, _, _) in list {
-                    let mut next = vec![];
-                    for piece in pieces {
-                        if edit.end <= piece.start || edit.start >= piece.end {
-                            next.push(piece);
-                        } else {
-                            if piece.start < edit.start {
-                                next.push(TextRange {
-                                    start: piece.start,
-                                    end: edit.start,
-                                });
-                            }
-                            if edit.end < piece.end {
-                                next.push(TextRange {
-                                    start: edit.end,
-                                    end: piece.end,
-                                });
+                let list = edits.get(block);
+                let mut pieces = vec![original.clone()];
+                if let Some(list) = list {
+                    for (edit, _, _) in list {
+                        let mut next = vec![];
+                        for piece in pieces {
+                            if edit.end <= piece.start || edit.start >= piece.end {
+                                next.push(piece);
+                            } else {
+                                if piece.start < edit.start {
+                                    next.push(TextRange {
+                                        start: piece.start,
+                                        end: edit.start,
+                                    });
+                                }
+                                if edit.end < piece.end {
+                                    next.push(TextRange {
+                                        start: edit.end,
+                                        end: piece.end,
+                                    });
+                                }
                             }
                         }
+                        pieces = next;
                     }
-                    pieces = next;
+                }
+                for piece in pieces {
+                    if piece.start == piece.end {
+                        continue;
+                    }
+                    let shift = list
+                        .map(|list| {
+                            list.iter()
+                                .filter(|(r, _, _)| r.end <= piece.start)
+                                .map(|(r, value, _)| {
+                                    value.len() as i128 - (r.end - r.start) as i128
+                                })
+                                .sum::<i128>()
+                        })
+                        .unwrap_or(0);
+                    let start = usize::try_from(piece.start as i128 + shift).map_err(|_| {
+                        Error::domain("invalid_range", "source map offset overflow")
+                    })?;
+                    let mut segment = map.clone();
+                    segment["reading_range"] =
+                        json!({"start":start,"end":start+piece.end-piece.start});
+                    segment["raw_range"] = json!({"start":raw.start+piece.start-original.start,"end":raw.start+piece.end-original.start});
+                    projected_map.push(segment);
                 }
             }
-            for piece in pieces {
-                if piece.start == piece.end {
-                    continue;
+            reading["source_map"] = json!(projected_map);
+            let mut correction_map = vec![];
+            for (block, list) in &edits {
+                for (range, value, id) in list {
+                    let shift = list
+                        .iter()
+                        .filter(|(r, _, _)| r.end <= range.start && r != range)
+                        .map(|(r, value, _)| value.len() as i128 - (r.end - r.start) as i128)
+                        .sum::<i128>();
+                    let start = usize::try_from(range.start as i128 + shift)
+                        .map_err(|_| Error::domain("invalid_range", "correction map overflow"))?;
+                    let record = s
+                        .corrections
+                        .iter()
+                        .find(|r| &r.correction.correction_id == id)
+                        .unwrap();
+                    correction_map.push(json!({"correction_id":id,"block_id":block,"reading_range":{"start":start,"end":start+value.len()},"original_reading_range":range,"anchor":record.correction.anchor}));
                 }
-                let shift = list
-                    .map(|list| {
-                        list.iter()
-                            .filter(|(r, _, _)| r.end <= piece.start)
-                            .map(|(r, value, _)| value.len() as i128 - (r.end - r.start) as i128)
-                            .sum::<i128>()
-                    })
-                    .unwrap_or(0);
-                let start = usize::try_from(piece.start as i128 + shift)
-                    .map_err(|_| Error::domain("invalid_range", "source map offset overflow"))?;
-                let mut segment = map.clone();
-                segment["reading_range"] = json!({"start":start,"end":start+piece.end-piece.start});
-                segment["raw_range"] = json!({"start":raw.start+piece.start-original.start,"end":raw.start+piece.end-original.start});
-                projected_map.push(segment);
             }
+            reading["correction_map"] = json!(correction_map);
         }
-        reading["source_map"] = json!(projected_map);
-        let mut correction_map = vec![];
-        for (block, list) in &edits {
-            for (range, value, id) in list {
-                let shift = list
-                    .iter()
-                    .filter(|(r, _, _)| r.end <= range.start && r != range)
-                    .map(|(r, value, _)| value.len() as i128 - (r.end - r.start) as i128)
-                    .sum::<i128>();
-                let start = usize::try_from(range.start as i128 + shift)
-                    .map_err(|_| Error::domain("invalid_range", "correction map overflow"))?;
-                let record = s
-                    .corrections
-                    .iter()
-                    .find(|r| &r.correction.correction_id == id)
-                    .unwrap();
-                correction_map.push(json!({"correction_id":id,"block_id":block,"reading_range":{"start":start,"end":start+value.len()},"original_reading_range":range,"anchor":record.correction.anchor}));
-            }
-        }
-        reading["correction_map"] = json!(correction_map);
     }
-    let projected_reading = if edits.is_empty() {
-        s.reading_book.clone()
-    } else {
+    let projected_reading = if let Some(mut reading) = reading {
         reading["projection_of"] = json!(s.reading_book);
         reading["correction_ids"] = json!(edits
             .values()
@@ -2256,6 +2267,8 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
         } else {
             crate::artifact::reference(&reading)?
         })
+    } else {
+        s.reading_book.clone()
     };
     for mut script in s.scripts.values().cloned().collect::<Vec<_>>() {
         let chapter = field_str(&script, "chapter_id")?.to_owned();
@@ -2596,7 +2609,9 @@ fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
     }
     let take = crate::validation::json(store, &p.take, "whisperbook.take", &p.input_artifacts)?;
     crate::validation::take(&take)?;
-    store.verify_closure(&take, &p.input_artifacts)?;
+    let mut verification =
+        crate::artifact::VerificationSession::new(store, &p.input_artifacts, &[]);
+    verification.closure(&take)?;
     let render_ref: ArtifactRef = decode(&take["render_request"])?;
     let render = crate::validation::json(
         store,
@@ -2725,7 +2740,7 @@ fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
         let timing =
             crate::validation::json(store, timing_ref, "whisperbook.timing", &p.input_artifacts)?;
         crate::validation::timing(&timing)?;
-        store.verify_closure(&timing, &p.input_artifacts)?;
+        verification.closure(&timing)?;
         if timing["take"] != serde_json::to_value(&p.take)?
             || timing["audio"] != serde_json::to_value(&audio)?
             || timing["render_request"] != serde_json::to_value(&render_ref)?
@@ -3238,3 +3253,13 @@ pub use bounded::{PageCursor, PageQuery};
 #[cfg(test)]
 #[path = "window_authority_tests.rs"]
 mod window_authority_tests;
+
+#[path = "voice_inputs.rs"]
+mod voice_inputs;
+use voice_inputs::VoiceInputs;
+#[cfg(test)]
+thread_local! {static READING_PROJECTION_CLONES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+#[cfg(test)]
+fn take_reading_projection_clones() -> usize {
+    READING_PROJECTION_CLONES.with(|count| count.replace(0))
+}

@@ -1,6 +1,6 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner, version 1.1.4.
+Independent Rust book authority and pure semantic script planner, version 1.1.5.
 It has no processor implementation dependencies, shared runtime, inference model
 or worker database access. Portable interfaces retain Whisperbook wire v1.1.0
 and add opt-in v1.2.0 Script windows.
@@ -82,6 +82,19 @@ obsolete anchor returns the explicit `anchor_missing` reset; stale revisions
 retain `revision_changed`. The complete response, including the resolved
 cursor, stays within the existing item/byte budgets. The capability is never
 placed in processor request `required_features`; nonanchored pages are unchanged.
+
+Decoded immutable JSON may be reused in a process-local 128 MiB owned-DOM/key
+FIFO. Every access still reads fresh bytes and checks the full grant/reference,
+length and SHA-256 before any cache hit; only completed envelope/JCS-valid
+content is retained, and callers receive independent values. Oversized DOMs
+are not retained; a bounded full-reference marker can retain the completed
+canonical-byte proof. Marker hits still parse freshly verified bytes and check
+their header, while skipping repeated JCS serialization. Keys that exceed the
+budget bypass both forms of reuse. Command-local voice metadata/bindings are independently
+bounded and never retain book decisions. Take/timing closure checks share only
+one command's verified dependency proof, and no-text overlays avoid cloning the
+ReadingBook. These optimizations do not change validation policy, wire output,
+execution profiles or the separate Android latency/memory acceptance boundary.
 
 These bounds apply to delivered JSON and selected planner output. Native book
 state and required verified input artifacts may still grow with the book;
