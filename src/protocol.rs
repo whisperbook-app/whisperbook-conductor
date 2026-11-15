@@ -13,6 +13,7 @@ use std::sync::{
 };
 pub const WINDOW_FEATURE: &str = "conductor.script_windows.v1";
 pub const DEREFERENCED_FEATURE: &str = "grants.dereferenced.v1";
+pub const UTTERANCE_ANCHOR_FEATURE: &str = "conductor.utterance_anchor.v1";
 pub const FEATURES: [&str; 3] = [
     "conductor.chapter_selection.v1",
     "conductor.undo_correction.v1",
@@ -96,6 +97,7 @@ pub fn describe() -> Value {
     ]);
     let mut book_features = FEATURES.to_vec();
     book_features.push(WINDOW_FEATURE);
+    book_features.push(UTTERANCE_ANCHOR_FEATURE);
     let mut window_profile = profile.clone();
     window_profile["features"] = json!([WINDOW_FEATURE, DEREFERENCED_FEATURE]);
     json!({"wire_version":"1.2.0","adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"diagnostic":false,"operations":[

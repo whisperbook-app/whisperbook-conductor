@@ -1,6 +1,6 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner, version 1.1.2.
+Independent Rust book authority and pure semantic script planner, version 1.1.3.
 It has no processor implementation dependencies, shared runtime, inference model
 or worker database access. Portable interfaces retain Whisperbook wire v1.1.0
 and add opt-in v1.2.0 Script windows.
@@ -73,6 +73,15 @@ future supplied-root JSON may be reused under a 128 MiB conservative ownership
 budget. Cache bypass or eviction rechecks root bytes, and every new command
 starts fresh. Existing root documents, native book state and transitive inputs
 remain book-sized; this is not a process-memory limit or an authority cache.
+
+The book capability `conductor.utterance_anchor.v1` permits
+`page(utterances)` with `anchor_logical_utterance_id` instead of a cursor.
+An anchored page starts at that exact current covered row and returns
+`resolved_cursor` with its actual offset in the requested filter. A missing or
+obsolete anchor returns the explicit `anchor_missing` reset; stale revisions
+retain `revision_changed`. The complete response, including the resolved
+cursor, stays within the existing item/byte budgets. The capability is never
+placed in processor request `required_features`; nonanchored pages are unchanged.
 
 These bounds apply to delivered JSON and selected planner output. Native book
 state and required verified input artifacts may still grow with the book;

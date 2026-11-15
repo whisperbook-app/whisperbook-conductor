@@ -1,7 +1,10 @@
 use serde_json::{json, Value};
 use whisperbook_conductor::{
     artifact::{canonical, ArtifactRef, Store},
-    protocol::{self, ExecutionContext, Invocation, DEREFERENCED_FEATURE, WINDOW_FEATURE},
+    protocol::{
+        self, ExecutionContext, Invocation, DEREFERENCED_FEATURE, UTTERANCE_ANCHOR_FEATURE,
+        WINDOW_FEATURE,
+    },
 };
 
 fn fixture(language: &str) -> (tempfile::TempDir, Store, Invocation, u64) {
@@ -118,6 +121,10 @@ fn advertised_window_operation_preserves_legacy_profile_and_execution_identity()
         .as_array()
         .unwrap()
         .contains(&json!(WINDOW_FEATURE)));
+    assert!(old["features"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(UTTERANCE_ANCHOR_FEATURE)));
     let mut new_profile = profile;
     new_profile["features"] = json!([WINDOW_FEATURE, DEREFERENCED_FEATURE]);
     assert_eq!(new["profiles"], json!([new_profile]));
@@ -242,6 +249,21 @@ fn window_feature_profile_version_and_closed_payload_errors_are_typed_before_rea
     legacy.request.operation_id = "conductor.plan".into();
     assert_eq!(
         protocol::execute(&legacy, &store)[0]["error"]["code"],
+        "unsupported"
+    );
+    let mut anchor_feature = inv.clone();
+    anchor_feature
+        .request
+        .required_features
+        .push(UTTERANCE_ANCHOR_FEATURE.into());
+    assert_eq!(
+        protocol::execute(&anchor_feature, &store)[0]["error"]["code"],
+        "unsupported"
+    );
+    anchor_feature.request.operation_id = "conductor.plan".into();
+    anchor_feature.request.required_features = vec![UTTERANCE_ANCHOR_FEATURE.into()];
+    assert_eq!(
+        protocol::execute(&anchor_feature, &store)[0]["error"]["code"],
         "unsupported"
     );
 }
