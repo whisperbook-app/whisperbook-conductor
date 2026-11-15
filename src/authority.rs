@@ -585,6 +585,9 @@ struct PlaybackRange {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Conditions {
+    /// Deprecated in the contract: stored and echoed because the closed
+    /// version-2 structures require it, never read. Consent to send work off
+    /// the device belongs to the host.
     network_allowed: bool,
     background_allowed: bool,
     thermal_state: String,

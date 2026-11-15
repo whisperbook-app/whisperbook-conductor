@@ -1093,6 +1093,23 @@ fn blocked_and_withheld_table() {
     }
 }
 
+/// `network_allowed` is deprecated in the contract and carries no meaning: the
+/// plan is the same whatever its value. Consent to send work off the device
+/// belongs to the host, which checks it before dispatch.
+#[test]
+fn network_flag_changes_no_plan() {
+    let plans = [false, true].map(|network| {
+        let mut book = Book::open();
+        two_maries(&mut book);
+        book.ok(
+            "set_conditions",
+            json!({"network_allowed":network,"background_allowed":true,"thermal_state":"normal","power_connected":true}),
+        );
+        book.work()
+    });
+    assert_eq!(plans[0], plans[1]);
+}
+
 /// What `unavailable` adds to the plan: the input versions the processor lacks.
 #[test]
 fn unavailable_analysis_names_what_is_missing() {
