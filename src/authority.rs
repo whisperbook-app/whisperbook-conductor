@@ -264,7 +264,11 @@ impl Conductor {
             .map(|s| serde_json::from_str(&s))
             .transpose()?
             .unwrap_or_else(|| BookState::new(&command.book_id));
-        let mut candidate = state.clone();
+        // The database row remains unchanged until apply succeeds. Retain only
+        // the original receipt metadata for rejection; a rejected local state
+        // is discarded, so rollback needs no second copy of the reading DOM.
+        let original_revision = state.revision;
+        let original_cursor = state.event_cursor;
         let outcome = if !existed && command.command_type != "open_book" {
             Err(Error::domain("book_not_found", "open_book is required"))
         } else if command.command_type != "adopt_take"
@@ -275,16 +279,15 @@ impl Conductor {
                 format!("current revision {}", state.revision),
             ))
         } else {
-            apply(&mut candidate, &command, store.as_ref())
+            apply(&mut state, &command, store.as_ref())
         };
         let (accepted, result, error) = match outcome {
             Ok(mut result) => {
-                candidate.revision += 1;
-                candidate.event_cursor += 1;
+                state.revision += 1;
+                state.event_cursor += 1;
                 if command.command_type == "request_work" {
-                    result["revision"] = json!(candidate.revision);
+                    result["revision"] = json!(state.revision);
                 }
-                state = candidate;
                 let event = BookEvent {
                     cursor: state.event_cursor,
                     revision: state.revision,
@@ -315,8 +318,16 @@ impl Conductor {
             command_id: command.command_id,
             book_id: command.book_id,
             accepted,
-            revision: state.revision,
-            event_cursor: state.event_cursor,
+            revision: if accepted {
+                state.revision
+            } else {
+                original_revision
+            },
+            event_cursor: if accepted {
+                state.event_cursor
+            } else {
+                original_cursor
+            },
             result,
             error,
         };
@@ -3022,3 +3033,7 @@ fn snapshot(mut state: BookState) -> Result<Value> {
 #[cfg(test)]
 #[path = "observation_tests.rs"]
 mod observation_tests;
+
+#[cfg(test)]
+#[path = "command_allocation_tests.rs"]
+mod command_allocation_tests;
