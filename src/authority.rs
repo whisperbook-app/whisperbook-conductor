@@ -783,7 +783,10 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 .map(|v| field_str(v, "candidate_id"))
                 .collect::<Result<BTreeSet<_>>>()?;
             let st = store_required(store)?;
-            let docs = register::Docs::new(st);
+            // One command-local cache of verified inputs serves the placer and
+            // every candidate's evidence.
+            let mut anchor_inputs = AnchorInputs::new(st);
+            let docs = register::Docs::new(&mut anchor_inputs);
             let placer = state
                 .reading
                 .as_ref()
@@ -1693,6 +1696,7 @@ fn cast_snapshot(s: &BookState) -> Value {
 /// A candidate's evidence, strictly: every item must name a present mention
 /// whose text and source endpoints verify. Version-2 evidence whose slice the
 /// accepted reading no longer projects gives no anchor and is never re-placed.
+/// Every verified input is read once per command, however many items cite it.
 fn candidate_anchors(
     s: &BookState,
     candidate: &Value,
@@ -1701,7 +1705,7 @@ fn candidate_anchors(
     let mut resolved = vec![];
     for evidence in arr(candidate, "evidence")? {
         if let Some(r) = register::resolve_mention(s, docs, evidence)? {
-            validate_anchor(s, &r.anchor, Some(docs.store()))?;
+            validate_anchor_cached(s, &r.anchor, docs)?;
             resolved.push(r);
         }
     }
@@ -1984,6 +1988,25 @@ fn validate_anchor(s: &BookState, a: &Anchor, store: Option<&Store>) -> Result<(
     let bytes = store.read(&content, std::slice::from_ref(&content))?;
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| Error::domain("invalid_anchor", "original source is not UTF-8"))?;
+    validate_anchor_text(a, text)
+}
+fn validate_anchor_cached(s: &BookState, a: &Anchor, docs: &register::Docs) -> Result<()> {
+    if Some(&a.source_snapshot) != s.source_snapshot.as_ref() {
+        return Err(Error::domain(
+            "invalid_anchor",
+            "anchor must retain original source snapshot",
+        ));
+    }
+    let content = s.source_text.as_ref().ok_or_else(|| {
+        Error::domain(
+            "reading_required",
+            "original extracted source_text is required for anchors",
+        )
+    })?;
+    let text = docs.text(content, "invalid_anchor", "original source is not UTF-8")?;
+    validate_anchor_text(a, text.as_str())
+}
+fn validate_anchor_text(a: &Anchor, text: &str) -> Result<()> {
     if a.range.slice(text)? != a.quote {
         return Err(Error::domain(
             "invalid_anchor",
@@ -3679,3 +3702,10 @@ mod observation_tests;
 #[cfg(test)]
 #[path = "command_allocation_tests.rs"]
 mod command_allocation_tests;
+
+#[path = "anchor_inputs.rs"]
+mod anchor_inputs;
+use anchor_inputs::AnchorInputs;
+#[cfg(test)]
+#[path = "anchor_tests.rs"]
+mod anchor_tests;

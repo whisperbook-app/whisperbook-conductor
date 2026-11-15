@@ -13,7 +13,10 @@
 //! view is a function of durable state, never of when it was last computed.
 //! The horizon is the end of the furthest line with heard evidence; it only
 //! grows, and seeking does not move it.
-use super::{arr, decode, field_str, Anchor, BookState, Utterance};
+use super::{
+    anchor_inputs::{AnchorInputs, IndexedJson},
+    arr, decode, field_str, Anchor, BookState, Utterance,
+};
 use crate::{
     artifact::{key, ArtifactRef, Store},
     identity::{
@@ -29,6 +32,7 @@ use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap},
     rc::Rc,
+    sync::Arc,
 };
 
 /// Speakers that are never characters.
@@ -244,101 +248,57 @@ pub(super) struct ProposalLine {
 
 // ---------------------------------------------------------------- reading
 
-/// One reading_book indexed for resolving mentions to source anchors.
-struct ReadingIndex {
-    reading: Rc<Value>,
-    blocks: HashMap<String, usize>,
-    /// Reading block -> (reading range, raw range, raw block index).
-    maps: HashMap<String, Vec<(TextRange, TextRange, usize)>>,
-    raw: Rc<Value>,
-    source: Rc<str>,
+/// Evidence already resolved from one mentions artifact, by mention id.
+struct ResolvedMentions {
+    /// The full reference the evidence was verified under: the same digest
+    /// under another schema, media type or length is never served from here.
+    mentions: ArtifactRef,
+    by_id: HashMap<String, Option<Rc<Resolved>>>,
 }
 
-/// (mentions sha256, mention id).
-type MentionKey = (String, String);
-
-/// Store reads for one pass, each artifact parsed and indexed once.
-pub(super) struct Docs<'a> {
-    store: &'a Store,
-    json: RefCell<HashMap<String, Rc<Value>>>,
-    readings: RefCell<HashMap<String, Rc<ReadingIndex>>>,
-    mentions: RefCell<HashMap<String, Rc<HashMap<String, usize>>>>,
+/// One pass over the store. Every artifact is read, verified, parsed and
+/// indexed once, by the command-local `AnchorInputs` this view borrows; what
+/// the pass derives from those inputs is kept here for the pass alone.
+pub(super) struct Docs<'i, 'a> {
+    inputs: RefCell<&'i mut AnchorInputs<'a>>,
+    /// The accepted reading held in state, indexed once: (digest, index).
+    accepted: RefCell<Option<(String, Arc<IndexedJson>)>>,
     candidates: RefCell<HashMap<String, Rc<HashMap<String, usize>>>>,
     binds: RefCell<HashMap<String, bool>>,
-    resolved: RefCell<HashMap<MentionKey, Option<Rc<Resolved>>>>,
+    resolved: RefCell<HashMap<String, ResolvedMentions>>,
 }
-impl<'a> Docs<'a> {
-    pub fn new(store: &'a Store) -> Self {
+impl<'i, 'a> Docs<'i, 'a> {
+    pub fn new(inputs: &'i mut AnchorInputs<'a>) -> Self {
         Self {
-            store,
-            json: RefCell::default(),
-            readings: RefCell::default(),
-            mentions: RefCell::default(),
+            inputs: RefCell::new(inputs),
+            accepted: RefCell::default(),
             candidates: RefCell::default(),
             binds: RefCell::default(),
             resolved: RefCell::default(),
         }
     }
-    pub fn store(&self) -> &'a Store {
-        self.store
+    pub fn json(&self, r: &ArtifactRef) -> Result<Arc<IndexedJson>> {
+        self.inputs.borrow_mut().json(r)
     }
-    pub fn json(&self, r: &ArtifactRef) -> Result<Rc<Value>> {
-        let cached = self.json.borrow().get(&r.sha256).cloned();
-        if let Some(v) = cached {
-            return Ok(v);
-        }
-        let v = Rc::new(self.store.json(r, std::slice::from_ref(r))?);
-        self.json.borrow_mut().insert(r.sha256.clone(), v.clone());
-        Ok(v)
+    /// A verified UTF-8 artifact; `code` and `message` name the failure when
+    /// its bytes are not UTF-8.
+    pub fn text(&self, r: &ArtifactRef, code: &str, message: &str) -> Result<Arc<String>> {
+        self.inputs.borrow_mut().text(r, code, message)
     }
-    fn reading(&self, sha: &str, reading: Rc<Value>) -> Result<Rc<ReadingIndex>> {
-        let cached = self.readings.borrow().get(sha).cloned();
-        if let Some(v) = cached {
-            return Ok(v);
+    /// The accepted reading the authority holds in state. Version-2 evidence
+    /// names a chapter slice of it and no reading_book artifact, so it is
+    /// copied and indexed once per pass, not once per mention, and never
+    /// stands in for an artifact that evidence names in the store.
+    fn accepted_reading(&self, reference: &ArtifactRef, current: &Value) -> Arc<IndexedJson> {
+        let mut accepted = self.accepted.borrow_mut();
+        match &*accepted {
+            Some((sha, reading)) if *sha == reference.sha256 => reading.clone(),
+            _ => {
+                let reading = Arc::new(IndexedJson::new(current.clone()));
+                *accepted = Some((reference.sha256.clone(), reading.clone()));
+                reading
+            }
         }
-        let raw = self.json(&decode(&reading["raw_book"])?)?;
-        let raw_blocks = arr(&raw, "blocks")?
-            .iter()
-            .enumerate()
-            .filter_map(|(i, b)| b["block_id"].as_str().map(|id| (id.to_owned(), i)))
-            .collect::<HashMap<_, _>>();
-        let mut maps: HashMap<String, Vec<(TextRange, TextRange, usize)>> = HashMap::new();
-        for map in arr(&reading, "source_map")? {
-            let raw_block = map["raw_block_id"]
-                .as_str()
-                .and_then(|id| raw_blocks.get(id))
-                .copied()
-                .ok_or_else(|| Error::domain("invalid_source_map", "unknown raw evidence block"))?;
-            maps.entry(field_str(map, "block_id")?.to_owned())
-                .or_default()
-                .push((
-                    decode(&map["reading_range"])?,
-                    decode(&map["raw_range"])?,
-                    raw_block,
-                ));
-        }
-        let source_ref: ArtifactRef = decode(&raw["source_text"])?;
-        let bytes = self
-            .store
-            .read(&source_ref, std::slice::from_ref(&source_ref))?;
-        let source: Rc<str> = std::str::from_utf8(&bytes)
-            .map_err(|_| Error::domain("invalid_cast", "source text is not UTF8"))?
-            .into();
-        let index = Rc::new(ReadingIndex {
-            blocks: arr(&reading, "blocks")?
-                .iter()
-                .enumerate()
-                .filter_map(|(i, b)| b["block_id"].as_str().map(|id| (id.to_owned(), i)))
-                .collect(),
-            maps,
-            raw,
-            source,
-            reading,
-        });
-        self.readings
-            .borrow_mut()
-            .insert(sha.to_owned(), index.clone());
-        Ok(index)
     }
     /// A candidate of a cast_candidates artifact, by id.
     fn candidate(&self, artifact: &ArtifactRef, id: &str) -> Option<Value> {
@@ -482,52 +442,48 @@ pub(super) fn resolve_mention(
     evidence: &Value,
 ) -> Result<Option<Rc<Resolved>>> {
     let mentions_ref: ArtifactRef = decode(&evidence["mentions"])?;
-    let mention_id = evidence["mention_id"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    let cache_key = (mentions_ref.sha256.clone(), mention_id.clone());
-    if let Some(done) = docs.resolved.borrow().get(&cache_key) {
+    // An id that is not a string keeps the first-match comparison of values
+    // and is resolved each time it is cited.
+    let Some(mention_id) = evidence["mention_id"].as_str() else {
+        return Ok(resolve_uncached(s, docs, &mentions_ref, &evidence["mention_id"])?.map(Rc::new));
+    };
+    if let Some(done) = docs
+        .resolved
+        .borrow()
+        .get(&mentions_ref.sha256)
+        .filter(|set| set.mentions == mentions_ref)
+        .and_then(|set| set.by_id.get(mention_id))
+    {
         return Ok(done.clone());
     }
-    let resolved = resolve_uncached(s, docs, &mentions_ref, &mention_id)?.map(Rc::new);
-    docs.resolved
-        .borrow_mut()
-        .insert(cache_key, resolved.clone());
+    let resolved = resolve_uncached(s, docs, &mentions_ref, &evidence["mention_id"])?.map(Rc::new);
+    let mut sets = docs.resolved.borrow_mut();
+    let set = sets
+        .entry(mentions_ref.sha256.clone())
+        .or_insert_with(|| ResolvedMentions {
+            mentions: mentions_ref.clone(),
+            by_id: HashMap::new(),
+        });
+    if set.mentions == mentions_ref {
+        set.by_id.insert(mention_id.to_owned(), resolved.clone());
+    }
     Ok(resolved)
 }
+/// The checks of one evidence item, in their original order: the first
+/// mention with that id, its block, the source-map rows of that block alone,
+/// unambiguous source endpoints, then the original source text.
 fn resolve_uncached(
     s: &BookState,
     docs: &Docs,
     mentions_ref: &ArtifactRef,
-    mention_id: &str,
+    mention_id: &Value,
 ) -> Result<Option<Resolved>> {
     crate::validation::reference(mentions_ref, "whisperbook.mentions", "application/json")?;
     let mentions = docs.json(mentions_ref)?;
-    let cached = docs.mentions.borrow().get(&mentions_ref.sha256).cloned();
-    let ids = match cached {
-        Some(ids) => ids,
-        None => {
-            let ids = Rc::new(
-                arr(&mentions, "mentions")?
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, m)| m["mention_id"].as_str().map(|id| (id.to_owned(), i)))
-                    .collect::<HashMap<_, _>>(),
-            );
-            docs.mentions
-                .borrow_mut()
-                .insert(mentions_ref.sha256.clone(), ids.clone());
-            ids
-        }
-    };
-    let mention = ids
-        .get(mention_id)
-        .map(|i| &mentions["mentions"][*i])
-        .ok_or_else(|| {
-            Error::domain("invalid_cast", "candidate evidence names an absent mention")
-        })?;
-    let index = if mentions_ref.schema_version == 2 {
+    let mention = mentions.mention(mention_id)?.ok_or_else(|| {
+        Error::domain("invalid_cast", "candidate evidence names an absent mention")
+    })?;
+    let reading = if mentions_ref.schema_version == 2 {
         // Version-2 mentions name a chapter slice, never a reading_book.
         let (Some(current), Some(reading_ref)) = (s.reading.as_ref(), s.reading_book.as_ref())
         else {
@@ -548,29 +504,16 @@ fn resolve_uncached(
         if !binds {
             return Ok(None);
         }
-        let cached = docs.json.borrow().get(&reading_ref.sha256).cloned();
-        let reading = match cached {
-            Some(reading) => reading,
-            None => {
-                // The accepted reading is copied once per pass, not once per mention.
-                let reading = Rc::new(current.clone());
-                docs.json
-                    .borrow_mut()
-                    .insert(reading_ref.sha256.clone(), reading.clone());
-                reading
-            }
-        };
-        docs.reading(&reading_ref.sha256, reading)?
+        docs.accepted_reading(reading_ref, current)
     } else {
         let reading_ref: ArtifactRef = decode(&mentions["reading_book"])?;
-        let reading = docs.json(&reading_ref)?;
-        docs.reading(&reading_ref.sha256, reading)?
+        docs.json(&reading_ref)?
     };
+    let raw_ref: ArtifactRef = decode(&reading["raw_book"])?;
+    let raw = docs.json(&raw_ref)?;
     let block_id = field_str(mention, "block_id")?;
-    let block = index
-        .blocks
-        .get(block_id)
-        .map(|i| &index.reading["blocks"][*i])
+    let block = reading
+        .block(&mention["block_id"])?
         .ok_or_else(|| Error::domain("invalid_cast", "mention block absent from reading"))?;
     let range: TextRange = decode(&mention["range"])?;
     let text = field_str(block, "text")?;
@@ -582,8 +525,12 @@ fn resolve_uncached(
     }
     let mut starts = BTreeSet::new();
     let mut ends = BTreeSet::new();
-    for (prepared, raw_range, raw_block) in index.maps.get(block_id).into_iter().flatten() {
-        let raw_block = &index.raw["blocks"][*raw_block];
+    for map in reading.maps(block_id)? {
+        let prepared: TextRange = decode(&map["reading_range"])?;
+        let raw_range: TextRange = decode(&map["raw_range"])?;
+        let raw_block = raw
+            .block(&map["raw_block_id"])?
+            .ok_or_else(|| Error::domain("invalid_source_map", "unknown raw evidence block"))?;
         if prepared.slice(text)? != raw_range.slice(field_str(raw_block, "text")?)? {
             return Err(Error::domain(
                 "invalid_source_map",
@@ -608,7 +555,9 @@ fn resolve_uncached(
         start: *starts.first().unwrap(),
         end: *ends.first().unwrap(),
     };
-    let source = &index.source;
+    let source_ref: ArtifactRef = decode(&raw["source_text"])?;
+    let source = docs.text(&source_ref, "invalid_cast", "source text is not UTF8")?;
+    let source = source.as_str();
     let quote = source_range.slice(source)?.to_owned();
     let prefix = source[..source_range.start]
         .chars()
@@ -627,7 +576,7 @@ fn resolve_uncached(
     };
     Ok(Some(Resolved {
         anchor: Anchor {
-            source_snapshot: decode(&index.raw["source_snapshot"])?,
+            source_snapshot: decode(&raw["source_snapshot"])?,
             range: source_range,
             quote,
             prefix,
@@ -973,7 +922,8 @@ fn migrate_bindings(s: &mut BookState, store: &Store) -> Result<()> {
                 });
         }
     }
-    let docs = Docs::new(store);
+    let mut inputs = AnchorInputs::new(store);
+    let docs = Docs::new(&mut inputs);
     for script in s.scripts.values() {
         let Some(artifact) = script_candidates(script, &docs) else {
             continue;
@@ -1011,7 +961,8 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
         s.identity.proposals.clear();
         return Ok(());
     };
-    let docs = Docs::new(store);
+    let mut inputs = AnchorInputs::new(store);
+    let docs = Docs::new(&mut inputs);
     let placer = Placer::new(&reading, &docs)?;
     let mut anchors_by_span: HashMap<Span, Anchor> = HashMap::new();
 
@@ -1771,7 +1722,8 @@ pub(super) fn promote(s: &mut BookState, id: &str, reason: &str, store: &Store) 
         .reading
         .clone()
         .ok_or_else(|| Error::domain("reading_required", "accept a reading first"))?;
-    let docs = Docs::new(store);
+    let mut inputs = AnchorInputs::new(store);
+    let docs = Docs::new(&mut inputs);
     let placer = Placer::new(&reading, &docs)?;
     let reached = horizon(s, &placer.order);
     let scope = derived
