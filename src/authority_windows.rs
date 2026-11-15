@@ -215,7 +215,12 @@ pub(super) fn accept_cast(
 /// this speaker (in a window book, of those with current coverage). A line of
 /// a version-2 Script keeps its own render language, which a window book
 /// never has.
-pub(super) fn set_voice(state: &mut BookState, p: Voice, store: Option<&Store>) -> Result<Value> {
+pub(super) fn set_voice(
+    state: &mut BookState,
+    p: Voice,
+    store: Option<&Store>,
+    voices: &mut VoiceInputs,
+) -> Result<Value> {
     if !["narrator", "unknown"].contains(&p.logical_character_id.as_str())
         && !state.characters.contains_key(&p.logical_character_id)
     {
@@ -244,7 +249,7 @@ pub(super) fn set_voice(state: &mut BookState, p: Voice, store: Option<&Store>) 
             let script = base(state, u)?;
             bindings.insert(
                 u.chapter_id.clone(),
-                voice_binding(script, &p.voice_id, store_required(store)?)?,
+                voice_binding(script, &p.voice_id, store_required(store)?, voices)?,
             );
         }
     }
@@ -269,7 +274,7 @@ pub(super) fn set_voice(state: &mut BookState, p: Voice, store: Option<&Store>) 
             affected.push(u.logical_utterance_id.clone());
         }
     }
-    rebuild_overlays(state, store_required(store)?)?;
+    rebuild_overlays(state, store_required(store)?, voices)?;
     refresh_script(state, store)?;
     Ok(
         json!({"affected_utterance_ids":affected,"finish_current_utterance":state.playback.active_take.is_some()}),
@@ -488,7 +493,12 @@ fn verified_inputs(
     Ok(out)
 }
 
-pub(super) fn adopt(s: &mut BookState, payload: &Value, store: &Store) -> Result<Value> {
+pub(super) fn adopt(
+    s: &mut BookState,
+    payload: &Value,
+    store: &Store,
+    voices: &mut VoiceInputs,
+) -> Result<Value> {
     let p: AdoptFragment = decode(payload)?;
     crate::validation::reference(
         &p.fragment,
@@ -673,7 +683,7 @@ pub(super) fn adopt(s: &mut BookState, payload: &Value, store: &Store) -> Result
             .get(&character)
             .and_then(|c| c.voice_id.clone())
             .unwrap_or(field_str(item, "voice_id")?.to_owned());
-        let binding = voice_binding(&script, &voice, store)?;
+        let binding = voice_binding(&script, &voice, store, voices)?;
         let id = format!(
             "lu-{}",
             &key(&json!({"book":s.book_id,"block":block,"range":range}))?[..24]
@@ -778,7 +788,7 @@ pub(super) fn adopt(s: &mut BookState, payload: &Value, store: &Store) -> Result
         }
     }
     sort(s)?;
-    rebuild_overlays(s, store)?;
+    rebuild_overlays(s, store, voices)?;
     refresh_script(s, Some(store))?;
     for u in &mut s.utterances {
         if let Some(old) = previous.iter().find(|old| {

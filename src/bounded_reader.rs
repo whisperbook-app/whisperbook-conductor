@@ -46,10 +46,21 @@ pub struct PageQuery {
     pub chapter_id: Option<String>,
     #[serde(default)]
     pub cursor: Option<PageCursor>,
+    #[serde(
+        default,
+        deserialize_with = "present_anchor",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub anchor_logical_utterance_id: Option<String>,
     #[serde(default = "default_items")]
     pub max_items: usize,
     #[serde(default = "default_bytes")]
     pub max_bytes: usize,
+}
+fn present_anchor<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
 }
 pub(super) fn budget(max: usize) -> Result<()> {
     if !(4096..=MAX_BYTES).contains(&max) {
@@ -351,11 +362,10 @@ impl Conductor {
             });
         let mut playback = serde_json::to_value(&s.playback)?;
         playback["can_play"] = json!(s.playback.intent == "playing" && available);
-        playback["finish_current_utterance"] = json!(s
-            .playback
-            .active_take
-            .as_ref()
-            .is_some_and(|t| current.is_some_and(|u| t.wanted_key != u.wanted_key)));
+        playback["finish_current_utterance"] =
+            json!(s.playback.active_take.as_ref().is_some_and(
+                |t| current.is_some_and(|u| !u.included || t.wanted_key != u.wanted_key)
+            ));
         let count = s
             .utterances
             .iter()
@@ -440,6 +450,14 @@ impl Conductor {
                 ));
             }
         }
+        if let Some(anchor) = &q.anchor_logical_utterance_id {
+            if anchor.is_empty() || q.collection != "utterances" || q.cursor.is_some() {
+                return Err(Error::domain(
+                    "invalid_page",
+                    "utterance anchor requires collection utterances and excludes cursor",
+                ));
+            }
+        }
         self.conn.execute_batch("BEGIN DEFERRED")?;
         let result = (|| {
             let s = self.load(&q.book_id)?;
@@ -448,12 +466,33 @@ impl Conductor {
             } else {
                 0
             };
-            let offset = q.cursor.as_ref().map(|c| c.offset).unwrap_or(initial);
+            let resolved = if s.revision == q.revision {
+                q.anchor_logical_utterance_id.as_ref().and_then(|anchor| {
+                    s.utterances
+                        .iter()
+                        .filter(|u| {
+                            windows::covered(&s, u)
+                                && q.chapter_id.as_deref().is_none_or(|id| id == u.chapter_id)
+                        })
+                        .position(|u| &u.logical_utterance_id == anchor)
+                        .map(|offset| offset as u64)
+                })
+            } else {
+                None
+            };
+            let offset = resolved
+                .or_else(|| q.cursor.as_ref().map(|c| c.offset))
+                .unwrap_or(initial);
             let envelope = |items: Vec<Value>, next: Option<u64>, reset: Option<&str>| {
                 let cursor=next.map(|offset|json!({"book_id":q.book_id,"revision":s.revision,"collection":q.collection,"chapter_id":q.chapter_id,"offset":offset}));
                 let mut v = json!({"schema_version":1,"view_type":"conductor.book_page","book_id":q.book_id,"revision":s.revision,"collection":q.collection,"chapter_id":q.chapter_id,"items":items,"next_cursor":cursor,"has_more":next.is_some(),"reset_required":reset.is_some(),"reset_reason":reset});
                 if q.collection == "work" {
                     v["runnable"] = json!(runnable(&s));
+                }
+                if reset.is_none() {
+                    if let Some(offset) = resolved {
+                        v["resolved_cursor"] = json!({"book_id":q.book_id,"revision":s.revision,"collection":q.collection,"chapter_id":q.chapter_id,"offset":offset});
+                    }
                 }
                 v
             };
@@ -462,6 +501,9 @@ impl Conductor {
                     envelope(vec![], None, Some("revision_changed")),
                     q.max_bytes,
                 );
+            }
+            if q.anchor_logical_utterance_id.is_some() && resolved.is_none() {
+                return enforce(envelope(vec![], None, Some("anchor_missing")), q.max_bytes);
             }
             if q.collection == "events" && offset < s.compacted_through {
                 return enforce(
@@ -508,7 +550,7 @@ impl Conductor {
                 return enforce(envelope(vec![], None, Some("cursor_ahead")), q.max_bytes);
             }
             let mut items = vec![];
-            let mut seen = 0u64;
+            let mut seen = if resolved.is_some() { offset } else { 0 };
             let mut last = offset;
             let mut has_more = false;
             // A candidate is fully preserved. Its exact metadata/cursor envelope
@@ -592,9 +634,18 @@ impl Conductor {
                     }
                 }
                 "utterances" | "readiness" => {
-                    for u in s.utterances.iter().filter(|u| {
-                        windows::covered(&s, u) && chapter.is_none_or(|id| id == u.chapter_id)
-                    }) {
+                    for u in s
+                        .utterances
+                        .iter()
+                        .filter(|u| {
+                            windows::covered(&s, u) && chapter.is_none_or(|id| id == u.chapter_id)
+                        })
+                        .skip(if resolved.is_some() {
+                            offset as usize
+                        } else {
+                            0
+                        })
+                    {
                         let v = if q.collection == "utterances" {
                             json!({"utterance":u,"script":windows::effective(&s,u)?,"ordinal":windows::ordinal(&s,u)})
                         } else {

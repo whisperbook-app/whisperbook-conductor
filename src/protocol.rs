@@ -15,6 +15,7 @@ pub const WINDOW_FEATURE: &str = "conductor.script_windows.v1";
 /// Capability-only token, advertised by `conductor.plan_window` alone and
 /// never accepted in a request's `required_features`.
 pub const DEREFERENCED_FEATURE: &str = crate::capabilities::GRANTS_DEREFERENCED_FEATURE;
+pub const UTTERANCE_ANCHOR_FEATURE: &str = "conductor.utterance_anchor.v1";
 pub const FEATURES: [&str; 9] = [
     "conductor.chapter_selection.v1",
     "conductor.undo_correction.v1",
@@ -116,6 +117,7 @@ pub fn describe() -> Value {
     let mut book_features = FEATURES.to_vec();
     book_features.retain(|feature| *feature != DEREFERENCED_FEATURE);
     book_features.push(WINDOW_FEATURE);
+    book_features.push(UTTERANCE_ANCHOR_FEATURE);
     let mut window_profile = profile.clone();
     window_profile["features"] = json!([WINDOW_FEATURE, DEREFERENCED_FEATURE]);
     json!({"wire_version":"1.2.0","adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"diagnostic":false,"operations":[

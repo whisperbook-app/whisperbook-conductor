@@ -1229,6 +1229,7 @@ fn page_rows(book: &Book, collection: &str, chapter: Option<&str>) -> Vec<Value>
                 collection: collection.into(),
                 chapter_id: chapter.map(str::to_owned),
                 cursor,
+                anchor_logical_utterance_id: None,
                 max_items: 2,
                 max_bytes: 131072,
             })
@@ -1494,6 +1495,7 @@ fn an_analysis_request_larger_than_the_budget_is_refused_whole() {
         collection: "analysis_requests".into(),
         chapter_id: None,
         cursor: None,
+        anchor_logical_utterance_id: None,
         max_items: 64,
         max_bytes,
     };

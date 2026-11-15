@@ -11,6 +11,10 @@ use std::{
 #[path = "artifact_verification.rs"]
 mod verification;
 pub(crate) use verification::VerificationSession;
+#[path = "decoded_json.rs"]
+mod decoded;
+#[cfg(test)]
+pub(crate) use decoded::TestScope as DecodeCacheScope;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
@@ -153,20 +157,37 @@ impl Store {
         Ok(bytes)
     }
     pub fn json(&self, artifact: &ArtifactRef, grants: &[ArtifactRef]) -> Result<Value> {
+        let shared = self.json_shared(artifact, grants)?;
+        Ok(std::sync::Arc::try_unwrap(shared).unwrap_or_else(|shared| (*shared).clone()))
+    }
+    pub(crate) fn json_shared(
+        &self,
+        artifact: &ArtifactRef,
+        grants: &[ArtifactRef],
+    ) -> Result<std::sync::Arc<Value>> {
         if artifact.media_type != "application/json" {
             return Err(Error::domain("invalid_artifact", "expected JSON"));
         }
         let bytes = self.read(artifact, grants)?;
+        let canonical_proven = match decoded::get(artifact) {
+            Some(decoded::Hit::Decoded(value)) => return Ok(value),
+            Some(decoded::Hit::Canonical) => true,
+            None => false,
+        };
+        #[cfg(test)]
+        DECODE_COUNTS.with(|counts| *counts.borrow_mut().entry(artifact.clone()).or_default() += 1);
         let value: Value = serde_json::from_slice(&bytes)?;
         if value["schema_id"] != artifact.schema_id
             || value["schema_version"] != artifact.schema_version
-            || canonical(&value)? != bytes
+            || (!canonical_proven && checked_canonical(&value, artifact)? != bytes)
         {
             return Err(Error::domain(
                 "artifact_integrity",
                 "JSON identity/canonicalization mismatch",
             ));
         }
+        let value = std::sync::Arc::new(value);
+        decoded::insert(artifact.clone(), value.clone());
         Ok(value)
     }
     pub fn write_json(&self, value: &Value) -> Result<ArtifactRef> {
@@ -432,6 +453,32 @@ fn collect_refs(value: &Value, out: &mut Vec<ArtifactRef>) -> Result<()> {
     Ok(())
 }
 
+fn checked_canonical(value: &Value, artifact: &ArtifactRef) -> Result<Vec<u8>> {
+    #[cfg(not(test))]
+    let _ = artifact;
+    #[cfg(test)]
+    CANONICAL_COUNTS.with(|counts| *counts.borrow_mut().entry(artifact.clone()).or_default() += 1);
+    canonical(value)
+}
+
+pub(crate) fn owned_value_bytes(value: &Value) -> usize {
+    let inline = std::mem::size_of::<Value>();
+    inline.saturating_add(match value {
+        Value::String(text) => text.capacity(),
+        Value::Array(values) => values
+            .iter()
+            .fold(values.capacity().saturating_mul(inline), |size, value| {
+                size.saturating_add(owned_value_bytes(value))
+            }),
+        Value::Object(map) => map.iter().fold(1024usize, |size, (key, value)| {
+            size.saturating_add(256)
+                .saturating_add(key.capacity())
+                .saturating_add(owned_value_bytes(value))
+        }),
+        _ => 0,
+    })
+}
+
 #[cfg(not(target_os = "android"))]
 fn publish_no_clobber(temp: &Path, path: &Path) -> std::io::Result<()> {
     fs::hard_link(temp, path)
@@ -643,6 +690,16 @@ mod granted_closure_tests {
 #[cfg(test)]
 thread_local! {
     static READ_COUNTS: std::cell::RefCell<std::collections::BTreeMap<ArtifactRef, usize>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    static DECODE_COUNTS: std::cell::RefCell<std::collections::BTreeMap<ArtifactRef, usize>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    static CANONICAL_COUNTS: std::cell::RefCell<std::collections::BTreeMap<ArtifactRef, usize>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+#[cfg(test)]
+pub(crate) fn take_canonical_counts() -> std::collections::BTreeMap<ArtifactRef, usize> {
+    CANONICAL_COUNTS.with(|counts| std::mem::take(&mut *counts.borrow_mut()))
+}
+#[cfg(test)]
+pub(crate) fn take_decode_counts() -> std::collections::BTreeMap<ArtifactRef, usize> {
+    DECODE_COUNTS.with(|counts| std::mem::take(&mut *counts.borrow_mut()))
 }
 #[cfg(test)]
 pub(crate) fn take_read_counts() -> std::collections::BTreeMap<ArtifactRef, usize> {

@@ -18,7 +18,7 @@
 //! grows, and seeking does not move it.
 use super::{
     anchor_inputs::{AnchorInputs, IndexedJson},
-    arr, decode, field_str, Anchor, BookState, Utterance,
+    arr, decode, field_str, Anchor, BookState, Utterance, VoiceInputs,
 };
 use crate::{
     artifact::{key, ArtifactRef, Store},
@@ -2011,8 +2011,9 @@ pub(super) fn record_heard(
     s: &mut BookState,
     logical_utterance_id: &str,
     store: Option<&Store>,
+    voices: &mut VoiceInputs,
 ) -> Result<bool> {
-    let changed = commit_heard_speaker(s, logical_utterance_id, store)?;
+    let changed = commit_heard_speaker(s, logical_utterance_id, store, voices)?;
     publish_heard(s, logical_utterance_id, store)?;
     Ok(changed)
 }
@@ -2020,6 +2021,7 @@ fn commit_heard_speaker(
     s: &mut BookState,
     logical_utterance_id: &str,
     store: Option<&Store>,
+    voices: &mut VoiceInputs,
 ) -> Result<bool> {
     let Some(id) = s
         .utterances
@@ -2030,7 +2032,12 @@ fn commit_heard_speaker(
         return Ok(false);
     };
     if in_narrator_voice(s, &id) {
-        return Ok(commit_heard_narrator(s, logical_utterance_id, store));
+        return Ok(commit_heard_narrator(
+            s,
+            logical_utterance_id,
+            store,
+            voices,
+        ));
     }
     if NOT_CHARACTERS.contains(&id.as_str()) {
         return Ok(false);
@@ -2052,7 +2059,7 @@ fn commit_heard_speaker(
     // A passage voice correction is not the character's voice.
     let voice = if covered(s, u, "voice") {
         store
-            .and_then(|store| super::speaker_voice(s, &u.chapter_id, &id, store).ok())
+            .and_then(|store| super::speaker_voice(s, &u.chapter_id, &id, store, voices).ok())
             .unwrap_or_else(|| u.voice_id.clone())
     } else {
         u.voice_id.clone()
@@ -2086,6 +2093,7 @@ fn commit_heard_narrator(
     s: &mut BookState,
     logical_utterance_id: &str,
     store: Option<&Store>,
+    voices: &mut VoiceInputs,
 ) -> bool {
     if s.identity.heard_narrator_voice_id.is_some() || voice_chosen(s, "narrator") {
         return false;
@@ -2098,7 +2106,9 @@ fn commit_heard_narrator(
     // A passage voice correction is not the narrator's voice.
     let voice = if covered(s, u, "voice") {
         store
-            .and_then(|store| super::speaker_voice(s, &u.chapter_id, "narrator", store).ok())
+            .and_then(|store| {
+                super::speaker_voice(s, &u.chapter_id, "narrator", store, voices).ok()
+            })
             .unwrap_or_else(|| u.voice_id.clone())
     } else {
         u.voice_id.clone()

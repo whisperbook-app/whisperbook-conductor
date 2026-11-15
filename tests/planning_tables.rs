@@ -1201,6 +1201,7 @@ fn page_work_follows_work_while_waiting_for_a_chapter() {
                     collection: "work".into(),
                     chapter_id: None,
                     cursor,
+                    anchor_logical_utterance_id: None,
                     max_items: 2,
                     max_bytes: 131072,
                 })

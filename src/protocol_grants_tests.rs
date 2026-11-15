@@ -212,3 +212,19 @@ fn dereferenced_window_still_validates_the_unselected_input_semantics() {
     inv.request.input_artifacts[2] = attribution;
     failure(&execute(&inv, &store), "invalid_input");
 }
+
+#[test]
+fn warm_decoded_inputs_do_not_bypass_cancellation() {
+    let _cache = crate::artifact::DecodeCacheScope::new(128 * 1024 * 1024);
+    let (_dir, store, full) = fixture("en");
+    success(&execute(&full, &store));
+    crate::artifact::take_read_counts();
+    let context = ExecutionContext::new(&store, Default::default());
+    context
+        .cancelled
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let events = execute_with_context(&full, &context);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["type"], "cancelled");
+    assert!(crate::artifact::take_read_counts().is_empty());
+}

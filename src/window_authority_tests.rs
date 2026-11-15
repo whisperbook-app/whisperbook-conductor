@@ -158,6 +158,7 @@ impl Fixture {
                 collection: collection.into(),
                 chapter_id: None,
                 cursor: None,
+                anchor_logical_utterance_id: None,
                 max_items,
                 max_bytes: 131072,
             })
@@ -394,6 +395,7 @@ fn bounded_pages_reset_cursors_budget_real_final_unicode_row_and_publish_exact_c
         collection: "utterances".into(),
         chapter_id: None,
         cursor: Some(cursor),
+        anchor_logical_utterance_id: None,
         max_items: 64,
         max_bytes: 4096,
     };
@@ -448,6 +450,7 @@ fn bounded_pages_reset_cursors_budget_real_final_unicode_row_and_publish_exact_c
         collection: "characters".into(),
         chapter_id: None,
         cursor: None,
+        anchor_logical_utterance_id: None,
         max_items: 64,
         max_bytes: exact,
     };
@@ -596,6 +599,7 @@ fn event_pages_are_bounded_expiry_scope_and_oversized_indivisible_rows_are_expli
         collection: "events".into(),
         chapter_id: None,
         cursor: None,
+        anchor_logical_utterance_id: None,
         max_items: 1,
         max_bytes: 4096,
     };
@@ -637,6 +641,7 @@ fn event_pages_are_bounded_expiry_scope_and_oversized_indivisible_rows_are_expli
         collection: "characters".into(),
         chapter_id: None,
         cursor: None,
+        anchor_logical_utterance_id: None,
         max_items: 64,
         max_bytes: 131072,
     };
@@ -1019,4 +1024,424 @@ fn accept_artifacts_late_semantic_failure_preserves_exact_state_receipt_and_repl
     assert!(!rejected.accepted);
     assert_eq!(rejected.error.unwrap()["code"], "integrity_failure");
     assert_eq!(serde_json::to_string(&f.state()).unwrap(), before);
+}
+
+#[test]
+fn nonanchored_page_bytes_match_frozen_core_1_1_2() {
+    let mut f = Fixture::new(3);
+    let fragment = f.fragment(0, 3);
+    f.adopt(fragment);
+    let first = f.page("utterances", 1);
+    let full = f.page("utterances", 64);
+    let stale = f
+        .conductor
+        .page(PageQuery {
+            book_id: "book".into(),
+            revision: f.state().revision - 1,
+            collection: "utterances".into(),
+            chapter_id: None,
+            cursor: None,
+            anchor_logical_utterance_id: None,
+            max_items: 64,
+            max_bytes: 131072,
+        })
+        .unwrap();
+    for (value, expected) in [first, full, stale].into_iter().zip([
+        "dd4725d2209115f4bbf596cafab6df7576c3f09abf846c6b87c271b3cf3e2241",
+        "b944710f002a202ebbab3187dcfedded1bcfa8a9250716aa028c6aefaa8c9c80",
+        "62eb02d562c29da740d8973966f35acd8cbc754d55919edde16a8fc4ec3f7b48",
+    ]) {
+        assert_eq!(
+            crate::artifact::digest(
+                &crate::artifact::canonical(&json!({"ok":true,"result":value})).unwrap()
+            ),
+            expected
+        );
+    }
+}
+
+fn anchor_query(f: &Fixture, id: &str) -> PageQuery {
+    PageQuery {
+        book_id: "book".into(),
+        revision: f.state().revision,
+        collection: "utterances".into(),
+        chapter_id: None,
+        cursor: None,
+        anchor_logical_utterance_id: Some(id.into()),
+        max_items: 64,
+        max_bytes: 131072,
+    }
+}
+
+#[test]
+fn anchored_page_returns_exact_current_row_across_gaps_and_resumes_with_normal_cursor() {
+    let mut f = Fixture::new(8);
+    let prefix = f.fragment(0, 2);
+    let far = f.fragment(5, 2);
+    f.adopt(prefix);
+    f.adopt(far);
+    let id = f.state().utterances[2].logical_utterance_id.clone();
+    let mut q = anchor_query(&f, &id);
+    q.max_items = 1;
+    let first = f.conductor.page(q.clone()).unwrap();
+    assert_eq!(first["items"][0]["utterance"]["logical_utterance_id"], id);
+    assert_eq!(first["items"][0]["ordinal"], 5);
+    assert_eq!(
+        first["resolved_cursor"],
+        json!({"book_id":"book","revision":q.revision,"collection":"utterances","chapter_id":null,"offset":2})
+    );
+    assert_eq!(first["next_cursor"]["offset"], 3);
+    q.anchor_logical_utterance_id = None;
+    q.cursor = Some(decode(&first["next_cursor"]).unwrap());
+    let next = f.conductor.page(q).unwrap();
+    assert_eq!(next["items"][0]["ordinal"], 6);
+    assert!(next.get("resolved_cursor").is_none());
+    assert_eq!(next["has_more"], false);
+    f.ok("set_chapter_selection", json!({"chapter_ids":[]}));
+    let page = f.conductor.page(anchor_query(&f, &id)).unwrap();
+    assert_eq!(page["items"][0]["utterance"]["included"], false);
+    assert_eq!(page["resolved_cursor"]["offset"], 2);
+}
+
+#[test]
+fn anchored_page_cursor_uses_requested_chapter_filter_instead_of_global_or_canonical_offset() {
+    let mut f = Fixture::new(5);
+    let mut reading = f
+        .store
+        .json(&f.payload.reading_book, &f.inventory())
+        .unwrap();
+    let last = "Élodie 4 😀.";
+    let start = reading["blocks"][0]["text"]
+        .as_str()
+        .unwrap()
+        .rfind(last)
+        .unwrap();
+    reading["chapters"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"chapter_id":"c2","title":"Later","block_ids":["b2"]}));
+    reading["blocks"].as_array_mut().unwrap().push(json!({"block_id":"b2","text":last,"role":"narration","source_ranges":[{"start":start,"end":start+last.len()}]}));
+    reading["source_map"].as_array_mut().unwrap().push(json!({"block_id":"b2","reading_range":{"start":0,"end":last.len()},"raw_block_id":"b","raw_range":{"start":start,"end":start+last.len()}}));
+    let reading = f.put(reading);
+    let mut segmentation = f
+        .store
+        .json(&f.payload.segmentation, &f.inventory())
+        .unwrap();
+    segmentation["reading_book"] = json!(reading);
+    let segmentation = f.put(segmentation);
+    let mut attribution = f
+        .store
+        .json(&f.payload.attribution, &f.inventory())
+        .unwrap();
+    attribution["reading_book"] = json!(reading);
+    attribution["segmentation"] = json!(segmentation);
+    let cast = attribution["cast_candidates"].clone();
+    let attribution = f.put(attribution);
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[reading,segmentation,attribution],"input_artifacts":f.inventory()}),
+    );
+    f.payload.reading_book = reading.clone();
+    f.payload.segmentation = segmentation;
+    f.payload.attribution = attribution;
+    let first = f.fragment(0, 2);
+    f.adopt(first);
+    let segmentation=f.put(json!({"schema_id":"whisperbook.segmentation","schema_version":1,"reading_book":reading,"chapter_id":"c2","spans":[{"span_id":"later","block_id":"b2","range":{"start":0,"end":last.len()},"kind":"narration"}]}));
+    let attribution=f.put(json!({"schema_id":"whisperbook.attribution","schema_version":1,"reading_book":reading,"segmentation":segmentation,"cast_candidates":cast,"decisions":[{"span_id":"later","speaker_kind":"narrator","confidence":1,"alternatives":[]}]}));
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[segmentation,attribution],"input_artifacts":f.inventory()}),
+    );
+    f.payload.segmentation = segmentation;
+    f.payload.attribution = attribution;
+    let second = f.fragment(0, 1);
+    f.adopt(second);
+    let id = f.state().utterances[2].logical_utterance_id.clone();
+    let q = anchor_query(&f, &id);
+    assert_eq!(
+        f.conductor.page(q.clone()).unwrap()["resolved_cursor"]["offset"],
+        2
+    );
+    let mut filtered = q.clone();
+    filtered.chapter_id = Some("c2".into());
+    let result = f.conductor.page(filtered).unwrap();
+    assert_eq!(result["resolved_cursor"]["offset"], 0);
+    assert_eq!(result["resolved_cursor"]["chapter_id"], "c2");
+    assert_eq!(result["items"][0]["ordinal"], 0);
+    let mut outside = q;
+    outside.chapter_id = Some("c".into());
+    let reset = f.conductor.page(outside).unwrap();
+    assert_eq!(reset["reset_reason"], "anchor_missing");
+    assert!(reset.get("resolved_cursor").is_none());
+}
+
+#[test]
+fn anchored_page_missing_obsolete_crossbook_and_stale_revision_are_explicit_resets() {
+    let mut f = Fixture::new(3);
+    let fragment = f.fragment(0, 2);
+    f.adopt(fragment);
+    let id = f.state().utterances[0].logical_utterance_id.clone();
+    let mut missing = anchor_query(&f, "not-present");
+    let reset = f.conductor.page(missing.clone()).unwrap();
+    assert_eq!(reset["reset_reason"], "anchor_missing");
+    assert_eq!(reset["items"], json!([]));
+    assert_eq!(reset["has_more"], false);
+    assert!(reset["next_cursor"].is_null());
+    assert!(reset.get("resolved_cursor").is_none());
+    missing.revision -= 1;
+    let reset = f.conductor.page(missing).unwrap();
+    assert_eq!(reset["reset_reason"], "revision_changed");
+    assert!(reset.get("resolved_cursor").is_none());
+    let profile = f.state().profile;
+    let receipt=f.conductor.command(BookCommand{command_id:"other-book-open".into(),book_id:"other".into(),expected_revision:0,command_type:"open_book".into(),payload:json!({"source_snapshot":f.source,"profile":profile,"input_artifacts":f.inventory()})}).unwrap();
+    assert!(receipt.accepted);
+    let mut other = anchor_query(&f, &id);
+    other.book_id = "other".into();
+    other.revision = receipt.revision;
+    assert_eq!(
+        f.conductor.page(other).unwrap()["reset_reason"],
+        "anchor_missing"
+    );
+    let mut reading = f
+        .store
+        .json(&f.payload.reading_book, &f.inventory())
+        .unwrap();
+    reading["chapters"][0]["title"] = json!("Explicit new basis");
+    let reading = f.put(reading);
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[reading],"input_artifacts":f.inventory()}),
+    );
+    assert_eq!(
+        f.conductor.page(anchor_query(&f, &id)).unwrap()["reset_reason"],
+        "anchor_missing"
+    );
+}
+
+#[test]
+fn anchored_page_rejects_wrong_collection_cursor_empty_null_and_unknown_scope() {
+    let mut f = Fixture::new(3);
+    let fragment = f.fragment(0, 1);
+    f.adopt(fragment);
+    let id = f.state().utterances[0].logical_utterance_id.clone();
+    let q = anchor_query(&f, &id);
+    let mut wrong = q.clone();
+    wrong.collection = "readiness".into();
+    assert_eq!(f.conductor.page(wrong).unwrap_err().code(), "invalid_page");
+    let mut both = q.clone();
+    both.cursor = Some(PageCursor {
+        book_id: "book".into(),
+        revision: q.revision,
+        collection: "utterances".into(),
+        chapter_id: None,
+        offset: 0,
+    });
+    assert_eq!(f.conductor.page(both).unwrap_err().code(), "invalid_page");
+    let mut empty = q.clone();
+    empty.anchor_logical_utterance_id = Some(String::new());
+    assert_eq!(f.conductor.page(empty).unwrap_err().code(), "invalid_page");
+    let mut unknown = q;
+    unknown.book_id = "missing-book".into();
+    assert_eq!(
+        f.conductor.page(unknown).unwrap_err().code(),
+        "book_not_found"
+    );
+    let request = json!({"schema_version":1,"action":"page","book_id":"book","revision":f.state().revision,"collection":"utterances","anchor_logical_utterance_id":null});
+    assert_eq!(
+        crate::ffi::dispatch(f.dir.path().join("book.db").to_str().unwrap(), request)
+            .unwrap_err()
+            .code(),
+        "invalid_json"
+    );
+}
+
+#[test]
+fn anchored_page_full_utf8_budget_includes_resolved_cursor_and_keeps_indivisible_row() {
+    let mut f = Fixture::new(3);
+    let fragment = f.fragment(0, 3);
+    f.adopt(fragment);
+    let take = f.prepare_take(0);
+    let id = f.state().utterances[0].logical_utterance_id.clone();
+    f.ok("set_alternatives",json!({"logical_utterance_id":id,"alternatives":[{"take":take,"derivation_key":"1".repeat(64),"quality":{"accepted":true,"diagnostic":false,"reason":"é".repeat(2200)}}]}));
+    let normal = f.page("utterances", 1);
+    let normal_bytes = crate::artifact::canonical(&json!({"ok":true,"result":normal}))
+        .unwrap()
+        .len();
+    assert!((4096..131072).contains(&normal_bytes));
+    let mut q = anchor_query(&f, &id);
+    q.max_items = 1;
+    let anchored = f.conductor.page(q.clone()).unwrap();
+    let anchored_bytes = crate::artifact::canonical(&json!({"ok":true,"result":anchored}))
+        .unwrap()
+        .len();
+    assert!(anchored_bytes > normal_bytes);
+    q.max_bytes = normal_bytes;
+    assert_eq!(
+        f.conductor.page(q.clone()).unwrap_err().code(),
+        "resource_exhausted"
+    );
+    q.max_bytes = anchored_bytes;
+    let exact = f.conductor.page(q).unwrap();
+    assert_eq!(exact["items"].as_array().unwrap().len(), 1);
+    assert_eq!(exact["items"][0], normal["items"][0]);
+    assert!(exact.get("resolved_cursor").is_some());
+}
+
+#[test]
+fn deselecting_a_pinned_window_take_reports_finish_current_without_changing_render_identity() {
+    let mut f = Fixture::new(3);
+    let fragment = f.fragment(0, 3);
+    f.adopt(fragment);
+    let take = f.prepare_take(0);
+    let id = f.state().utterances[0].logical_utterance_id.clone();
+    f.ok("set_playback", json!({"intent":"playing"}));
+    let before = f.state();
+    let sounding = serde_json::to_value(&before.playback.active_take).unwrap();
+    assert!(!sounding.is_null());
+    assert_eq!(
+        f.conductor.head("book", &[3], 4096).unwrap()["playback"]["finish_current_utterance"],
+        false
+    );
+    f.ok("set_chapter_selection", json!({"chapter_ids":["c"]}));
+    assert_eq!(
+        f.conductor.head("book", &[3], 4096).unwrap()["playback"]["finish_current_utterance"],
+        false
+    );
+    let receipt = f.ok("set_chapter_selection", json!({"chapter_ids":[]}));
+    let after = f.state();
+    assert_eq!(receipt.result["finish_current_utterance"], true);
+    assert!(!after.utterances[0].included);
+    assert_eq!(
+        after.utterances[0].wanted_key,
+        before.utterances[0].wanted_key
+    );
+    assert_eq!(
+        after.utterances[0].render_request,
+        before.utterances[0].render_request
+    );
+    assert_eq!(
+        serde_json::to_value(&after.playback.active_take).unwrap(),
+        sounding
+    );
+    let playback = f.conductor.head("book", &[3], 4096).unwrap()["playback"].clone();
+    assert_eq!(playback["finish_current_utterance"],true,"Pinned excluded current take must be allowed to finish even when its wanted key is unchanged");
+    assert_eq!(playback["can_play"], true);
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":id,"take":take,"start_frame":0,"end_frame":100}),
+    );
+    assert_eq!(
+        f.conductor.head("book", &[3], 4096).unwrap()["playback"]["finish_current_utterance"],
+        false
+    );
+}
+
+fn fixture_timing(f: &mut Fixture, take: &ArtifactRef) -> ArtifactRef {
+    let doc = f.store.json(take, &f.inventory()).unwrap();
+    let render: ArtifactRef = decode(&doc["render_request"]).unwrap();
+    let request = f.store.json(&render, &f.inventory()).unwrap();
+    f.put(json!({"schema_id":"whisperbook.timing","schema_version":1,"take":take,"audio":doc["audio"],"render_request":render,"sample_rate":16000,"method":"authored-fixture","confidence":1,"granularity":"sentence","intervals":[{"text_range":{"start":0,"end":request["engine_text"].as_str().unwrap().len()},"start_frame":0,"end_frame":100}]}))
+}
+
+#[test]
+fn sixty_four_utterance_adoption_and_rebuild_reuse_verified_voice_metadata() {
+    let mut f = Fixture::new(64);
+    let fragment = f.fragment(0, 64);
+    let assignment = f.payload.voice_assignment.clone();
+    let library: ArtifactRef =
+        decode(&f.store.json(&assignment, &f.inventory()).unwrap()["voice_library"]).unwrap();
+    let _cache = crate::artifact::DecodeCacheScope::new(128 * 1024 * 1024);
+    crate::artifact::take_read_counts();
+    crate::artifact::take_decode_counts();
+    f.adopt(fragment);
+    let reads = crate::artifact::take_read_counts();
+    let decodes = crate::artifact::take_decode_counts();
+    assert_eq!(f.state().utterances.len(), 64);
+    assert_eq!(reads.get(&assignment), Some(&2));
+    assert_eq!(reads.get(&library), Some(&2));
+    assert_eq!(decodes.get(&assignment), Some(&1));
+    assert_eq!(decodes.get(&library), Some(&1));
+}
+
+#[test]
+fn take_and_timing_share_dependency_proof_without_eager_timing_validation() {
+    let mut f = Fixture::new(3);
+    let fragment = f.fragment(0, 3);
+    f.adopt(fragment);
+    let take = f.prepare_take(0);
+    let timing = fixture_timing(&mut f, &take);
+    let s = f.state();
+    let u = &s.utterances[0];
+    let source = s.source_text.clone().unwrap();
+    let _cache = crate::artifact::DecodeCacheScope::new(128 * 1024 * 1024);
+    crate::artifact::take_read_counts();
+    f.ok("adopt_take",json!({"logical_utterance_id":u.logical_utterance_id,"take":take,"derivation_key":u.wanted_key,"timing":timing,"quality":{"accepted":true,"diagnostic":false,"reason":"Authored timing fixture"},"input_artifacts":f.inventory()}));
+    assert_eq!(crate::artifact::take_read_counts().get(&source), Some(&1));
+    assert_eq!(
+        f.state().utterances[0]
+            .adopted_take
+            .as_ref()
+            .unwrap()
+            .timing
+            .as_ref(),
+        Some(&timing)
+    );
+    std::fs::remove_file(f.store.root().join("objects").join(&timing.sha256)).unwrap();
+    let mut invalid = f.store.json(&take, &f.inventory()).unwrap();
+    invalid["encoding"] = json!("invalid-encoding");
+    let invalid = f.put(invalid);
+    let state = f.state();
+    let id = state.utterances[0].logical_utterance_id.clone();
+    let key = state.utterances[0].wanted_key.clone();
+    let before = serde_json::to_string(&state).unwrap();
+    for (candidate, wanted, expected, detail) in [
+        (invalid, key.clone(), "invalid_input", "unknown variant"),
+        (take.clone(), "0".repeat(64), "conflict", "stale_wanted_key"),
+        (take, key, "unavailable", "No such file"),
+    ] {
+        let r=f.send("adopt_take",json!({"logical_utterance_id":id,"take":candidate,"derivation_key":wanted,"timing":timing,"quality":{"accepted":true,"diagnostic":false,"reason":"Authored dual-failure order"},"input_artifacts":f.inventory()}));
+        assert!(!r.accepted);
+        let error = r.error.unwrap();
+        assert_eq!(error["code"], expected);
+        assert!(
+            error["message"].as_str().unwrap().contains(detail),
+            "{error}"
+        );
+        assert_eq!(serde_json::to_string(&f.state()).unwrap(), before);
+    }
+}
+
+#[test]
+fn no_text_projection_avoids_reading_clone_but_preserves_validation_and_effective_refs() {
+    let mut f = Fixture::new(3);
+    let fragment = f.fragment(0, 3);
+    f.adopt(fragment);
+    let reading = f.state().reading.clone().unwrap();
+    take_reading_projection_clones();
+    f.prepare_take(0);
+    f.ok(
+        "set_voice",
+        json!({"logical_character_id":"narrator","voice_id":"v2"}),
+    );
+    assert_eq!(take_reading_projection_clones(), 0);
+    assert_eq!(f.state().reading.as_ref(), Some(&reading));
+    let s = f.state();
+    let script = windows::effective(&s, &s.utterances[0]).unwrap();
+    assert_eq!(
+        f.store.json(script, std::slice::from_ref(script)).unwrap()["reading_book"],
+        json!(f.payload.reading_book)
+    );
+    let u = &s.utterances[0];
+    f.ok("correct",json!({"correction":{"correction_id":"text-projection","logical_target_id":u.logical_utterance_id,"kind":"text","value":"Changé.","anchor":{"source_snapshot":f.source,"range":u.range,"quote":u.original_text,"prefix":"","suffix":""},"made_at":"2026-01-01T00:00:00Z"}}));
+    assert_eq!(take_reading_projection_clones(), 1);
+    assert_eq!(f.state().reading.as_ref(), Some(&reading));
+    let mut broken = f.state();
+    broken.corrections.clear();
+    broken.reading.as_mut().unwrap()["blocks"][0]["block_id"] = Value::Null;
+    assert_eq!(
+        refresh_script(&mut broken, Some(&f.store))
+            .unwrap_err()
+            .code(),
+        "invalid_artifact"
+    );
 }

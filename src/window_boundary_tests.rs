@@ -484,6 +484,7 @@ fn compact_stored_receipts_and_bounded_acknowledgements_hold_together() {
                 collection: "events".into(),
                 chapter_id: None,
                 cursor: None,
+                anchor_logical_utterance_id: None,
                 max_items: 64,
                 max_bytes: 131072,
             })

@@ -380,6 +380,7 @@ impl Book {
                     collection: collection.into(),
                     chapter_id: None,
                     cursor,
+                    anchor_logical_utterance_id: None,
                     max_items: 1,
                     max_bytes: 131072,
                 })
@@ -1067,4 +1068,77 @@ fn the_reader_shows_the_proposals_and_bindings_of_a_switched_book() {
         head["counts"]["work"],
         work["work"].as_array().unwrap().len()
     );
+}
+
+// ------------------------------------ main's 1.1.3 and 1.1.4 in every book
+
+/// The utterance anchor (1.1.3) and the finish-current signal of a pinned
+/// take whose chapter is deselected (1.1.4) are pinned by main's tests for a
+/// window book and for a book that is not switched. They do not depend on
+/// the switch: a switched book answers the same.
+#[test]
+fn the_utterance_anchor_and_the_pinned_take_signal_do_not_depend_on_the_switch() {
+    for switched in [false, true] {
+        let mut book = cast_book(switched, &[]);
+        assert_eq!(book.switched(), switched);
+        let rows = book.page_all("utterances");
+        assert_eq!(rows.len(), 3);
+        // An anchored page starts at the exact row and names its offset.
+        let id = rows[2]["utterance"]["logical_utterance_id"].clone();
+        let anchored = book
+            .conductor
+            .page(PageQuery {
+                book_id: "book".into(),
+                revision: book.revision(),
+                collection: "utterances".into(),
+                chapter_id: None,
+                cursor: None,
+                anchor_logical_utterance_id: Some(id.as_str().unwrap().into()),
+                max_items: 1,
+                max_bytes: 131072,
+            })
+            .unwrap();
+        assert_eq!(anchored["reset_required"], false, "switched {switched}");
+        assert_eq!(anchored["items"], json!([rows[2]]));
+        assert_eq!(
+            anchored["resolved_cursor"],
+            json!({"book_id":"book","revision":book.revision(),"collection":"utterances","chapter_id":null,"offset":2})
+        );
+        assert_eq!(anchored["has_more"], false);
+        // The heard line sounds; deselecting its chapter keeps its take and
+        // render identity and asks the player to finish it.
+        let heard = book.utterance(1, 1);
+        book.ok(
+            "set_listening_position",
+            json!({"logical_utterance_id":heard["logical_utterance_id"],"sample_frame":0}),
+        );
+        book.ok("set_playback", json!({"intent":"playing"}));
+        let before = book.snap();
+        assert!(before["playback"]["active_take"].is_object());
+        assert_eq!(before["playback"]["finish_current_utterance"], false);
+        assert_eq!(book.head()["playback"]["finish_current_utterance"], false);
+        let receipt = book.ok(
+            "set_chapter_selection",
+            json!({"chapter_ids":[chapter_id(0)]}),
+        );
+        assert_eq!(receipt.result["finish_current_utterance"], true);
+        let after = book.snap();
+        let line = book.utterance(1, 1);
+        assert_eq!(line["included"], false);
+        assert_eq!(line["wanted_key"], heard["wanted_key"]);
+        assert_eq!(line["render_request"], heard["render_request"]);
+        assert_eq!(
+            after["playback"]["active_take"],
+            before["playback"]["active_take"]
+        );
+        assert_eq!(
+            after["playback"]["finish_current_utterance"], true,
+            "switched {switched}"
+        );
+        assert_eq!(
+            book.head()["playback"]["finish_current_utterance"],
+            true,
+            "switched {switched}"
+        );
+    }
 }
