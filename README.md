@@ -1,6 +1,6 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner, version 1.2.0.
+Independent Rust book authority and pure semantic script planner, version 1.3.0.
 It has no processor implementation dependencies, shared runtime, inference model
 or worker database access. Portable interfaces retain Whisperbook wire v1.1.0
 and add opt-in v1.2.0 Script windows.
@@ -24,11 +24,43 @@ explicitly. The library execution context provides cancellation and byte/time
 limits; hosts own process isolation and hard memory enforcement.
 
 `conductor.plan_window` version 1 is opt-in through
-`conductor.script_windows.v1`. It emits an ordinary Script v1 with at most 64
+`conductor.script_windows.v1`. It emits an ordinary Script with at most 64
 utterances and 131072 canonical UTF-8 bytes, plus a `script_fragment` manifest
 binding the complete original input references and canonical chapter ordinals.
 The execution profile remains version 1.0.0; the package version does not alter
-legacy pinned planner derivations. Window planning accepts version-1 inputs only.
+legacy pinned planner derivations.
+
+Window planning takes the inputs `conductor.plan` takes, under the same two
+required features, which the operation advertises on itself and on its
+profile entry beside the window token:
+
+- `cast.chapter_slice.v1`: version-2 segmentation and attribution. Each is
+  bound by recomputing the slice of its chapter from the request's
+  `reading_book`; a slice that does not recompute is `invalid_input`. The
+  slice is not read and needs no grant.
+- `reading.block_language.v1`: a version-2 `reading_book`. The Script is then
+  version 2, and so is the manifest that binds it.
+
+The sequence a window cuts is exactly the one `conductor.plan` produces from
+the same four inputs under the same features, including the split of a span
+at a language boundary: one row per language run, each with its own id,
+language and pause. A window may end between two parts of a split span;
+parts are never merged or split further to fit a limit. The plan key keeps
+its formula and its `semantics` string, and no version-1 plan key, manifest
+or Script changes. Window planning never emits `read_as`.
+
+The version of the Script and of the manifest is the version of the
+`reading_book`: a version-1 reading yields version 1 of both, also with
+version-2 analysis. Because the plan key holds the four references and not
+the required features, the request must say what the references say, and a
+request that does not is `invalid_input` before any feature is negotiated: a
+version-2 segmentation or attribution without `cast.chapter_slice.v1`, a
+version-2 reading without `reading.block_language.v1`, and a version-1
+reading with `reading.block_language.v1`. The last rule is this operation's
+alone; `conductor.plan` emits a Script version 2 under the token whatever the
+reading. `cast.chapter_slice.v1` with version-1 analysis is valid and changes
+no byte. Any other required feature, and an input version the operation does
+not advertise, is `unsupported`.
 
 After accepting the four planning inputs and required Cast mappings, use
 `adopt_script_fragment {fragment,input_artifacts}` to merge disjoint windows.
@@ -64,8 +96,13 @@ of the work view's `analysis.requests` and `analysis.ready`; with a chapter
 filter, the rows of that chapter. `page(candidate_bindings)` returns the rows
 of `cast_snapshot.bindings`, which in a switched book is one row per candidate
 and analysis. The `head` counts of these collections are the numbers of their
-rows. In a window book these collections stay as they were: no policy, no
-proposals, no analysis rows. Known fragment-inner Scripts and whole replacements of window chapters
+rows. A window book follows the same rules for the policy and for voice
+work: `head` carries `voice_language_policy` (over a version-1 reading, only
+once voice capabilities are recorded), `page(work)` is empty while that
+policy withholds voice work, and a `voice.prepare` row on a version-2 Script
+names `required_features`. Its proposals and analysis rows stay empty, since
+a window book has neither character identity nor Conductor-planned cast
+analysis. Known fragment-inner Scripts and whole replacements of window chapters
 must use manifest adoption. An unmarked Script with no known manifest retains
 legacy acceptance rules.
 
@@ -240,6 +277,74 @@ its voice binding language becomes the render language, and
 when nothing matching is recorded. Text corrections keep block languages:
 replacement text takes the language of the last byte it replaces. Voice
 `voice.prepare` work items for a Script v2 carry `required_features`.
+
+### Window books: version-2 inputs and the voice language policy
+
+A window book (a book that has adopted a Script fragment) plans from the
+same inputs as window planning. `adopt_script_fragment` accepts a
+`script_fragment` version 2, and a manifest of either version whose inputs
+name version-2 segmentation or attribution, because `conductor.plan_window`
+advertises `reading.block_language.v1` and `cast.chapter_slice.v1`; the same
+tokens among the `conductor.plan` features are about whole Scripts. The
+adoption rules are otherwise those of version 1:
+
+- version-2 segmentation and attribution are bound to the accepted reading by
+  recomputing the chapter slice, as in planning. The command needs no grant
+  for the slice; one that is granted is verified like any other dependency;
+- a manifest whose version is not the version of the Script it binds, or
+  whose Script version is not the version of its `reading_book`, is
+  malformed: `invalid_input`, whatever book it is sent to;
+- a version-2 manifest sent to a book whose accepted reading is another one
+  (a version-1 reading, for instance) is `conflict`, by the stale-basis rule;
+- a chapter's coverage has one plan key, so it never mixes manifest versions.
+
+The version-2 analysis reaches a window book through `accept_artifacts`, from
+a host that runs Cast itself. Once a book is a window book, `accept_artifacts`
+takes version 2 of what window planning reads and emits: `reading_book`,
+`segmentation`, `attribution`, `script` and `script_fragment`. It refuses
+every other version-2 artifact, a mention set for one, with `unsupported`. A
+new reading or analysis invalidates the coverage it replaces, as for version
+1; with slice-bound analysis a reading revision that leaves a chapter
+unchanged keeps that chapter's segmentation and attribution valid for the
+new plan. A bare Script follows the legacy rules whatever its version: it is
+accepted as the whole Script of a chapter that has no windows, in a window
+book as in any other, while the whole replacement of a window chapter and
+the inner Script of a known manifest stay `unsupported`. Cast analysis
+planned by the Conductor (`set_cast_processor`, `adopt_analysis`) and
+character identity stay refused in a window book, and a book that holds a
+pinned Cast processor, adopted analyses, derived speakers or merged
+characters cannot adopt a fragment.
+
+`set_voice_capabilities` is valid in a window book, and before its first
+fragment. A window book has the voice language policy by the rules above,
+fragment by fragment:
+
+- `head.voice_language_policy` reports it: `unverified` while no matching
+  capabilities are recorded, as in a whole-Script book, and again after
+  `set_profile` to a profile the recorded capabilities do not advertise. One
+  exception keeps what version-1 window books publish: over a version-1
+  reading, a window book in which no voice capabilities were recorded
+  reports no policy, as before this release;
+- under `supported`, each utterance of a version-2 window Script in a language
+  the voice does not advertise gets `read_as` the book language in the
+  effective Script of its fragment, the Script `page(utterances)` names and
+  `voice.prepare` is planned on, and its voice binding takes that render
+  language. The manifest and the Script the planner emitted keep their bytes.
+  An effective Script may exceed `max_script_bytes`, and the 131072-byte cap,
+  by its `read_as` members: the limit is on the planner's output. A whole
+  Script version 2 of a chapter without windows gets `read_as` in its
+  effective Script as in a whole-Script book;
+- `read_as_by_chapter` counts covered utterances only, in chapters with an
+  accepted Script or current fragments; such a chapter has an entry, possibly
+  0. For a chapter that is not completely covered the count is that of the
+  utterances planned so far, and grows with a later adoption;
+- under `unsupported` no voice work is planned and `page(work)` is empty.
+
+A text correction in a version-2 window book keeps the block languages of
+the projected reading, as in a whole-Script book. `request_work` in a window
+book accepts `cast.chapter_slice.v1`, `reading.block_language.v1` and
+`conductor.voice_languages.v1` beside the features of 1.1.0, and no other
+later feature.
 
 ## Character identity
 
@@ -468,4 +573,6 @@ Implementation release 1.0.2 avoids cloning the loaded book state before applyin
 
 Implementation release 1.0.3 reuses verified immutable anchor inputs only within one `accept_cast` command. Full ArtifactRef keys retain schema/media/length distinctions; first-match ID and source-map indexes preserve original evidence order, duplicate behavior and errors. All source-map, UTF-8, quote, context and original-source checks remain in place for every anchor. A 128 MiB serialized-input and index budget evicts oldest entries or bypasses oversized entries without rejecting otherwise valid inputs; caller-owned immutable data stays valid after eviction. Cached data is discarded when the command returns, and subsequent commands verify bytes again. No anchors or evidence are dropped, and the published planner execution identity remains 1.0.0.
 
-Implementation release 1.2.0 adds cast analysis by chapter slice, per-utterance language, character identity and the listening horizon (proposed wire 1.2.0, see above) on top of 1.1.6: the Script windows release 1.1.0, the bounded window reads and planning locator of 1.1.1, the shared verified graph of 1.1.2, the utterance anchor of 1.1.3, the finish-current signal for a pinned excluded take of 1.1.4, and the reused decoding and command-local voice inputs of 1.1.5. Character identity applies to a book only after `enable_character_identity` switched it; a book that is not switched accepts its cast by candidate id as release 1.1.x does and stores nothing of identity. These features apply to whole-Script books and are not available in window books yet. A window book keeps the rules of 1.1.0: it refuses the commands and version-2 artifacts of these features and the switch to character identity, plans no cast analysis and derives no identities, and a book that already uses them, or is switched, cannot adopt a Script fragment. The pure planner keeps its published execution identity `1.0.0`; the new behaviour is selected by required features, not by that version. The check that accepted artefacts only grow keeps a copy of the earlier reference list alone, so a command still applies without cloning the loaded reading. Cast acceptance and the identity passes resolve evidence through the verified inputs of 1.0.3, one cache per pass, so an input that many evidence entries cite is read and verified once per pass. The verified graph of `accept_artifacts` (1.1.2) is separate from those inputs: it checks the command's grants and keeps no dependency bytes, so an identity pass that follows in the same command reads its inputs again, as it did before. The releases 1.1.3 to 1.1.5 apply to every book, switched or not, with or without windows: `page(utterances)` takes the utterance anchor, the snapshot and `head` report `finish_current_utterance` for a pinned excluded take, decoded JSON is reused process-wide after the fresh byte checks, and voice metadata and bindings are resolved once per command through the voice inputs of 1.1.5, which replace the per-pass binding cache this release had; the render language of a version-2 Script line is still derived from that binding for each line. `conductor.plan` keeps the full-closure checks of 1.1.2 for every reference a request grants, and still accepts a request that grants its payload references alone.
+Implementation release 1.2.0 adds cast analysis by chapter slice, per-utterance language, character identity and the listening horizon (proposed wire 1.2.0, see above) on top of 1.1.6: the Script windows release 1.1.0, the bounded window reads and planning locator of 1.1.1, the shared verified graph of 1.1.2, the utterance anchor of 1.1.3, the finish-current signal for a pinned excluded take of 1.1.4, and the reused decoding and command-local voice inputs of 1.1.5. Character identity applies to a book only after `enable_character_identity` switched it; a book that is not switched accepts its cast by candidate id as release 1.1.x does and stores nothing of identity. In release 1.2.0 these features applied to whole-Script books only: a window book kept the rules of 1.1.0, refused the commands and version-2 artifacts of these features and the switch to character identity, planned no cast analysis and derived no identities, and a book that already used them, or was switched, could not adopt a Script fragment. Release 1.3.0 (below) brings the version-2 planning inputs and the voice language policy to window books; the rest stands. The pure planner keeps its published execution identity `1.0.0`; the new behaviour is selected by required features, not by that version. The check that accepted artefacts only grow keeps a copy of the earlier reference list alone, so a command still applies without cloning the loaded reading. Cast acceptance and the identity passes resolve evidence through the verified inputs of 1.0.3, one cache per pass, so an input that many evidence entries cite is read and verified once per pass. The verified graph of `accept_artifacts` (1.1.2) is separate from those inputs: it checks the command's grants and keeps no dependency bytes, so an identity pass that follows in the same command reads its inputs again, as it did before. The releases 1.1.3 to 1.1.5 apply to every book, switched or not, with or without windows: `page(utterances)` takes the utterance anchor, the snapshot and `head` report `finish_current_utterance` for a pinned excluded take, decoded JSON is reused process-wide after the fresh byte checks, and voice metadata and bindings are resolved once per command through the voice inputs of 1.1.5, which replace the per-pass binding cache this release had; the render language of a version-2 Script line is still derived from that binding for each line. `conductor.plan` keeps the full-closure checks of 1.1.2 for every reference a request grants, and still accepts a request that grants its payload references alone.
+
+Implementation release 1.3.0 lets window planning take the inputs of `conductor.plan` and gives window books the voice language policy (contract 0b9c5a9, proposed wire 1.2.0; see "Window books: version-2 inputs and the voice language policy"). `conductor.plan_window`, still operation version 1, accepts version-2 segmentation and attribution under `cast.chapter_slice.v1` and a version-2 reading_book under `reading.block_language.v1`, cuts its windows from the `conductor.plan` sequence of those inputs, and emits a Script and a `script_fragment` in the version of the reading; it advertises both tokens, version 2 of those inputs and versions 1 and 2 of its two outputs. A request whose required features disagree with its references is `invalid_input`: until this release a version-2 input was answered `unsupported`. `adopt_script_fragment` accepts the resulting manifests; `accept_artifacts` in a window book takes version 2 of the three planning inputs, of a bare Script for a chapter without windows and of a manifest; `set_voice_capabilities` is valid in a window book, and neither recorded voice capabilities nor a whole Script version 2 prevents a book from adopting its first fragment any longer; `read_as` is set in the effective Script of each fragment; `head` reports the policy; and `page(work)` is empty under an `unsupported` policy. Nothing changes for version-1 windows or for books without windows: plan keys, manifests, Scripts, `head` and `page` bytes are those of 1.2.0, and a window book over a version-1 reading without recorded voice capabilities reports no policy. Conductor-planned cast analysis and character identity remain unavailable in window books. The pure planner keeps its published execution identity `1.0.0`.
