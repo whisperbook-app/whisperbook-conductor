@@ -1,6 +1,6 @@
 //! Stable C ownership boundary. All host values cross as v1 JSON, never Rust layouts.
-use crate::{artifact::Store, protocol, BookCommand, Conductor, Error, Result};
-use serde_json::{json, Value};
+use crate::{artifact::Store, protocol, BookCommand, Conductor, Error, Observation, Result};
+use serde_json::{json, Map, Value};
 use std::{
     ffi::{c_char, CStr, CString},
     panic::{catch_unwind, AssertUnwindSafe},
@@ -40,14 +40,14 @@ pub fn dispatch(db_path: &str, request: Value) -> Result<Value> {
             let cmd: BookCommand = serde_json::from_value(request["command"].clone())?;
             Ok(serde_json::to_value(authority.command(cmd)?)?)
         }
-        "observe" => Ok(serde_json::to_value(
+        "observe" => Ok(observation_value(
             authority.observe(
                 request["book_id"]
                     .as_str()
                     .ok_or_else(|| Error::domain("invalid_request", "book_id is required"))?,
                 request["cursor"].as_u64().unwrap_or(0),
             )?,
-        )?),
+        )),
         "work" => authority.work(
             request["book_id"]
                 .as_str()
@@ -55,6 +55,36 @@ pub fn dispatch(db_path: &str, request: Value) -> Result<Value> {
         ),
         _ => Err(Error::domain("unsupported_action", action)),
     }
+}
+
+/// Preserve the complete observation while transferring its existing DOMs.
+/// Serializing an owned Value would still allocate another deep copy.
+fn observation_value(observation: Observation) -> Value {
+    let Observation {
+        schema_version,
+        snapshot,
+        events,
+        cursor,
+        reset_required,
+    } = observation;
+    let events = events
+        .into_iter()
+        .map(|event| {
+            Value::Object(Map::from_iter([
+                ("cursor".into(), json!(event.cursor)),
+                ("revision".into(), json!(event.revision)),
+                ("type".into(), Value::String(event.event_type)),
+                ("payload".into(), event.payload),
+            ]))
+        })
+        .collect();
+    Value::Object(Map::from_iter([
+        ("schema_version".into(), json!(schema_version)),
+        ("snapshot".into(), snapshot),
+        ("events".into(), Value::Array(events)),
+        ("cursor".into(), json!(cursor)),
+        ("reset_required".into(), Value::Bool(reset_required)),
+    ]))
 }
 /// # Safety
 /// Inputs must be non-null, NUL terminated UTF-8 valid for this call. The caller
@@ -77,7 +107,10 @@ pub unsafe extern "C" fn wb_conductor_call(
         dispatch(db, serde_json::from_str(req)?)
     }));
     let response = match outcome {
-        Ok(Ok(result)) => json!({"ok":true,"result":result}),
+        Ok(Ok(result)) => Value::Object(Map::from_iter([
+            ("ok".into(), Value::Bool(true)),
+            ("result".into(), result),
+        ])),
         Ok(Err(error)) => json!({"ok":false,"error":error.json()}),
         Err(_) => {
             json!({"ok":false,"error":{"code":"unavailable","message":"panic caught at C boundary","retryable":false}})

@@ -1,6 +1,6 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner, version 1.0.0.
+Independent Rust book authority and pure semantic script planner, version 1.0.1.
 It has no processor implementation dependencies, shared runtime, inference model
 or worker database access. Portable interfaces follow Whisperbook wire v1.1.0.
 
@@ -198,3 +198,7 @@ integration validation. There is no claim of byte-deterministic model output.
 Published contract fixtures are copied under `tests/fixtures`; they are data,
 not a shared runtime or build dependency. No source checkout of another
 Whisperbook implementation is needed to build or run this repository.
+
+### Implementation release and planner identity
+
+Implementation release 1.0.1 reduces temporary allocations for complete observations. Reading and script DOMs move from the owned loaded state into the snapshot after derived readiness and playback calculations; observation and C response envelopes likewise move their existing values. The full snapshot, events, cursor/reset behavior and public JSON schemas remain unchanged. This patch adds no reader-specific API and changes no command rollback behavior. The pure planner retains its published `adapter_version: "1.0.0"` execution profile, capability metadata and implementation provenance so pinned requests and script artifacts stay compatible.
