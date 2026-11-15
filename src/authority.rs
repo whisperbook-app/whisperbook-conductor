@@ -1,4 +1,5 @@
 //! Durable book decisions. Execution attempts, leases and worker ownership live in hosts.
+pub mod plan;
 mod register;
 use crate::{
     artifact::{key, ArtifactRef, Store},
@@ -3068,46 +3069,32 @@ fn validate_audio(
 fn desired_work(s: &BookState) -> Result<Value> {
     let policy = voice_policy(s)?;
     let current = s.playback.logical_utterance_id.as_ref();
-    let current_index = current
-        .and_then(|id| {
-            s.utterances
-                .iter()
-                .position(|u| &u.logical_utterance_id == id)
-        })
-        .unwrap_or(0);
+    let current_index = current.and_then(|id| {
+        s.utterances
+            .iter()
+            .position(|u| &u.logical_utterance_id == id)
+    });
     let scope: Scope = decode(&s.requested_scope)?;
-    let mut work = vec![];
-    for (index, u) in s.utterances.iter().enumerate() {
-        if !u.included
-            || !placement_current(s, u)
-            || u.adopted_take
+    let facts = s
+        .utterances
+        .iter()
+        .map(|u| plan::LineFacts {
+            included: u.included,
+            placement_current: placement_current(s, u),
+            prepared: u
+                .adopted_take
                 .as_ref()
-                .is_some_and(|t| t.wanted_key == u.wanted_key)
-        {
-            continue;
-        }
-        if !scope.utterance_ids.is_empty() && !scope.utterance_ids.contains(&u.logical_utterance_id)
-        {
-            continue;
-        }
-        if !scope.chapter_ids.is_empty() && !scope.chapter_ids.contains(&u.chapter_id) {
-            continue;
-        }
-        // Preserve the sounding take through its boundary; prioritize the next unheard work.
-        let finish_current =
-            current == Some(&u.logical_utterance_id) && s.playback.active_take.is_some();
-        if finish_current {
-            continue;
-        }
-        let priority = if u.heard_complete {
-            2 * s.utterances.len() as u64 + index as u64
-        } else if index == current_index {
-            0
-        } else if index > current_index {
-            1 + (index - current_index) as u64
-        } else {
-            s.utterances.len() as u64 + index as u64
-        };
+                .is_some_and(|t| t.wanted_key == u.wanted_key),
+            in_scope: (scope.utterance_ids.is_empty()
+                || scope.utterance_ids.contains(&u.logical_utterance_id))
+                && (scope.chapter_ids.is_empty() || scope.chapter_ids.contains(&u.chapter_id)),
+            heard: u.heard_complete,
+            sounding: current == Some(&u.logical_utterance_id) && s.playback.active_take.is_some(),
+        })
+        .collect::<Vec<_>>();
+    let mut work = vec![];
+    for plan::Wanted { index, priority } in plan::voice_order(&facts, current_index) {
+        let u = &s.utterances[index];
         let script = s
             .script_refs
             .get(&u.chapter_id)
@@ -3130,7 +3117,6 @@ fn desired_work(s: &BookState) -> Result<Value> {
         }
         work.push(item);
     }
-    work.sort_by_key(|v| v["priority"].as_u64().unwrap());
     // A book voice that cannot speak the book language is not voiced in a
     // substitute language; the listener must choose another voice.
     if policy.as_ref().is_some_and(|p| p.blocks_voice_work()) {
