@@ -8,6 +8,9 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+#[path = "artifact_verification.rs"]
+mod verification;
+pub(crate) use verification::VerificationSession;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
@@ -320,6 +323,50 @@ impl Store {
         }
         Ok(())
     }
+    /// `verify_refs`, and every reference nested below those that `grants` also
+    /// names, to any depth and each once. A nested reference without a grant is
+    /// not opened. With the full closure granted this is `verify_closure`, in
+    /// the same order; with the payload references alone it is `verify_refs`.
+    pub fn verify_granted_closure(&self, value: &Value, grants: &[ArtifactRef]) -> Result<()> {
+        let mut seen = std::collections::BTreeSet::new();
+        self.verify_granted(value, grants, &mut seen, false)
+    }
+    fn verify_granted(
+        &self,
+        value: &Value,
+        grants: &[ArtifactRef],
+        seen: &mut std::collections::BTreeSet<ArtifactRef>,
+        nested: bool,
+    ) -> Result<()> {
+        match value {
+            Value::Object(map) if map.contains_key("sha256") && map.contains_key("schema_id") => {
+                let r: ArtifactRef = serde_json::from_value(value.clone())?;
+                if nested && !grants.contains(&r) {
+                    return Ok(());
+                }
+                if seen.insert(r.clone()) {
+                    if r.media_type == "application/json" {
+                        let doc = self.json(&r, grants)?;
+                        self.verify_granted(&doc, grants, seen, true)?;
+                    } else {
+                        self.read(&r, grants)?;
+                    }
+                }
+            }
+            Value::Object(map) => {
+                for v in map.values() {
+                    self.verify_granted(v, grants, seen, nested)?;
+                }
+            }
+            Value::Array(list) => {
+                for v in list {
+                    self.verify_granted(v, grants, seen, nested)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
     /// The transitive reference closure of `roots`, roots first, each once. This
     /// is the explicit grant list a processor request needs for those inputs.
     pub fn closure(&self, roots: &[ArtifactRef]) -> Result<Vec<ArtifactRef>> {
@@ -497,6 +544,99 @@ mod closure_tests {
                 .code(),
             "artifact_integrity"
         );
+    }
+}
+
+#[cfg(test)]
+mod granted_closure_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// conductor.plan: the full-closure checks for what a request grants, and
+    /// no grant needed for a reference nested below the payload.
+    #[test]
+    fn granted_nested_references_are_verified_and_ungranted_ones_are_not_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        let bytes = b"authored source";
+        let source = ArtifactRef {
+            schema_id: "whisperbook.source_bytes".into(),
+            schema_version: 1,
+            sha256: digest(bytes),
+            media_type: "text/plain".into(),
+            byte_length: bytes.len() as u64,
+        };
+        store.write(&source, bytes).unwrap();
+        let raw = store
+            .write_json(
+                &json!({"schema_id":"whisperbook.raw_book","schema_version":1,"source_text":source}),
+            )
+            .unwrap();
+        let reading = store
+            .write_json(
+                &json!({"schema_id":"whisperbook.reading_book","schema_version":1,"raw_book":raw}),
+            )
+            .unwrap();
+        let payload = json!({"reading_book":reading});
+        let full = [reading.clone(), raw.clone(), source.clone()];
+        let without_source = [reading.clone(), raw.clone()];
+        let payload_only = [reading.clone()];
+
+        take_read_counts();
+        store.verify_closure(&payload, &full).unwrap();
+        let closure = take_read_counts();
+        store.verify_granted_closure(&payload, &full).unwrap();
+        assert_eq!(take_read_counts(), closure);
+        assert_eq!(closure.len(), 3);
+        store
+            .verify_granted_closure(&payload, &without_source)
+            .unwrap();
+        assert_eq!(take_read_counts().len(), 2);
+        store
+            .verify_granted_closure(&payload, &payload_only)
+            .unwrap();
+        assert_eq!(
+            take_read_counts().into_keys().collect::<Vec<_>>(),
+            payload_only
+        );
+        // A payload reference always needs its grant.
+        assert_eq!(
+            store
+                .verify_granted_closure(&payload, &[raw.clone(), source.clone()])
+                .unwrap_err()
+                .code(),
+            "artifact_not_granted"
+        );
+
+        // A granted nested object is checked as the full closure checks it;
+        // the same object without a grant is not opened.
+        let object = |r: &ArtifactRef| store.root().join("objects").join(&r.sha256);
+        std::fs::write(object(&source), b"corrupt source!").unwrap();
+        assert_eq!(
+            store.verify_closure(&payload, &full).unwrap_err().code(),
+            "artifact_integrity"
+        );
+        assert_eq!(
+            store
+                .verify_granted_closure(&payload, &full)
+                .unwrap_err()
+                .code(),
+            "artifact_integrity"
+        );
+        store
+            .verify_granted_closure(&payload, &without_source)
+            .unwrap();
+        std::fs::remove_file(object(&raw)).unwrap();
+        assert_eq!(
+            store
+                .verify_granted_closure(&payload, &without_source)
+                .unwrap_err()
+                .code(),
+            store.verify_closure(&payload, &full).unwrap_err().code()
+        );
+        store
+            .verify_granted_closure(&payload, &payload_only)
+            .unwrap();
     }
 }
 

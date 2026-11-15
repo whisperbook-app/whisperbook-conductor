@@ -767,11 +767,17 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             grants.extend(p.artifacts.clone());
             let s = store_required(store)?;
             let mut documents = vec![];
+            let mut verification =
+                crate::artifact::VerificationSession::new(s, &grants, &p.artifacts);
             for r in &p.artifacts {
-                let doc = s.json(r, &grants)?;
-                s.verify_closure(&doc, &grants)?;
+                let doc = if let Some((_, doc)) = documents.iter().find(|(known, _)| *known == r) {
+                    Value::clone(doc)
+                } else {
+                    verification.root(r)?
+                };
                 documents.push((r, doc));
             }
+            drop(verification);
             for r in grants
                 .iter()
                 .filter(|r| r.schema_id == "whisperbook.script_fragment")

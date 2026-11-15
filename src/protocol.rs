@@ -12,14 +12,18 @@ use std::sync::{
     Arc,
 };
 pub const WINDOW_FEATURE: &str = "conductor.script_windows.v1";
+/// Capability-only token, advertised by `conductor.plan_window` alone and
+/// never accepted in a request's `required_features`.
+pub const DEREFERENCED_FEATURE: &str = crate::capabilities::GRANTS_DEREFERENCED_FEATURE;
 pub const FEATURES: [&str; 9] = [
     "conductor.chapter_selection.v1",
     "conductor.undo_correction.v1",
     "conductor.snapshot.v2",
     crate::analysis::CHAPTER_SLICE_FEATURE,
     crate::language::BLOCK_LANGUAGE_FEATURE,
-    // conductor.plan reads only its payload references.
-    crate::capabilities::GRANTS_DEREFERENCED_FEATURE,
+    // conductor.plan needs grants for its payload references only. The token
+    // is neither advertised for it nor accepted in its required_features.
+    DEREFERENCED_FEATURE,
     // set_cast_processor, adopt_analysis and work `analysis`.
     "conductor.cast_analysis.v1",
     // set_voice_capabilities, voice_language_policy and read_as in effective Scripts.
@@ -105,13 +109,15 @@ pub fn describe() -> Value {
     let window_schema =
         |name: &str| json!({"schema_id":format!("whisperbook.{name}"),"versions":[1]});
     let profile = json!({"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"model_assets":[],"settings":{}});
+    // Only conductor.plan_window advertises the grant capability.
     let mut book_features = FEATURES.to_vec();
+    book_features.retain(|feature| *feature != DEREFERENCED_FEATURE);
     book_features.push(WINDOW_FEATURE);
     let mut window_profile = profile.clone();
-    window_profile["features"] = json!([WINDOW_FEATURE]);
+    window_profile["features"] = json!([WINDOW_FEATURE, DEREFERENCED_FEATURE]);
     json!({"wire_version":"1.2.0","adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"diagnostic":false,"operations":[
         {"operation_id":"conductor.plan","operation_versions":[1],"input_schema_versions":[schema("reading_book"),schema("segmentation"),schema("attribution"),schema("voice_assignment")],"output_schema_versions":[schema("script")],"features":book_features,"languages":["en","fr"],"media_types":["application/json"],"profiles":[profile]},
-        {"operation_id":"conductor.plan_window","operation_versions":[1],"input_schema_versions":[window_schema("reading_book"),window_schema("segmentation"),window_schema("attribution"),window_schema("voice_assignment")],"output_schema_versions":[window_schema("script_fragment"),window_schema("script")],"features":[WINDOW_FEATURE],"languages":["en","fr"],"media_types":["application/json"],"profiles":[window_profile]}
+        {"operation_id":"conductor.plan_window","operation_versions":[1],"input_schema_versions":[window_schema("reading_book"),window_schema("segmentation"),window_schema("attribution"),window_schema("voice_assignment")],"output_schema_versions":[window_schema("script_fragment"),window_schema("script")],"features":[WINDOW_FEATURE,DEREFERENCED_FEATURE],"languages":["en","fr"],"media_types":["application/json"],"profiles":[window_profile]}
     ]})
 }
 pub fn execute(invocation: &Invocation, store: &Store) -> Vec<Value> {
@@ -148,7 +154,7 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
                 if is_window {
                     feature != WINDOW_FEATURE
                 } else {
-                    !FEATURES.contains(&feature.as_str())
+                    feature == DEREFERENCED_FEATURE || !FEATURES.contains(&feature.as_str())
                 }
             })
         {
@@ -208,8 +214,11 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
                 }
             }
             p.validate()?;
-            ctx.store
-                .verify_closure(&req.payload, &req.input_artifacts)?;
+            // This operation advertises dereferenced grants as a capability,
+            // never a required-feature selector. The pure window planner
+            // reads exactly these four JSON artifacts. Store::json verifies
+            // each complete grant/ref, digest, byte length, envelope and JCS
+            // once; nested references are semantic inputs, not extra reads.
             ctx.check(started)?;
             let planned = window_plan::plan_window(
                 &p,
@@ -239,9 +248,12 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
             return Ok((vec![fragment_ref, script_ref], complete));
         }
         let p: PlanPayload = serde_json::from_value(req.payload.clone())?;
-        // conductor.plan dereferences its payload references only; a version-2
-        // input's chapter_slice is verified by recomputation, never read.
-        ctx.store.verify_refs(&req.payload, &req.input_artifacts)?;
+        // conductor.plan needs grants for its payload references only; a
+        // version-2 input's chapter_slice is verified by recomputation. A
+        // nested reference the request does grant is verified as before, so
+        // a full-closure grant list keeps its full-closure checks.
+        ctx.store
+            .verify_granted_closure(&req.payload, &req.input_artifacts)?;
         ctx.check(started)?;
         let script = planner::plan_with(
             &p,
@@ -302,3 +314,7 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
         }
     }
 }
+
+#[cfg(test)]
+#[path = "protocol_grants_tests.rs"]
+mod grants_tests;

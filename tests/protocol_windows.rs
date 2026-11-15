@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 use whisperbook_conductor::{
     artifact::{canonical, ArtifactRef, Store},
-    protocol::{self, ExecutionContext, Invocation, WINDOW_FEATURE},
+    protocol::{self, ExecutionContext, Invocation, DEREFERENCED_FEATURE, WINDOW_FEATURE},
 };
 
 fn fixture(language: &str) -> (tempfile::TempDir, Store, Invocation, u64) {
@@ -119,9 +119,16 @@ fn advertised_window_operation_preserves_legacy_profile_and_execution_identity()
         .unwrap()
         .contains(&json!(WINDOW_FEATURE)));
     let mut new_profile = profile;
-    new_profile["features"] = json!([WINDOW_FEATURE]);
+    new_profile["features"] = json!([WINDOW_FEATURE, DEREFERENCED_FEATURE]);
     assert_eq!(new["profiles"], json!([new_profile]));
-    assert_eq!(new["features"], json!([WINDOW_FEATURE]));
+    assert_eq!(
+        new["features"],
+        json!([WINDOW_FEATURE, DEREFERENCED_FEATURE])
+    );
+    assert!(!old["features"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(DEREFERENCED_FEATURE)));
     assert_eq!(
         new["output_schema_versions"],
         json!([
@@ -246,7 +253,7 @@ fn window_grants_cursor_limits_and_cancellation_return_one_terminal_failure() {
     let mut bad = inv.clone();
     bad.request
         .input_artifacts
-        .retain(|r| r.schema_id != "whisperbook.source_bytes");
+        .retain(|r| r.schema_id != "whisperbook.attribution");
     cases.push((bad, "invalid_input"));
     let mut bad = inv.clone();
     bad.request.payload["start_ordinal"] = json!(total + 1);

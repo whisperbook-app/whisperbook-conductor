@@ -52,6 +52,28 @@ bytes. Known fragment-inner Scripts and whole replacements of window chapters
 must use manifest adoption. An unmarked Script with no known manifest retains
 legacy acceptance rules.
 
+The head's nullable `planning_locator {chapter_id,ordinal}` preserves the exact
+pending planning gap after restart, separately from covered `playback_locator`.
+It names an uncovered ordinal in a current selected window basis, or ordinal
+zero of a selected pending chapter. Invalidated bases fall back to pending
+chapter zero; covered resume and explicit covered seeks clear the planning wait.
+
+Only `conductor.plan_window` advertises `grants.dereferenced.v1`. The capability
+accepts and verifies the four direct planning artifacts once, without
+traversing their transitive source/Cast graph. Full references, hashes, byte
+lengths, JSON envelopes, canonical encoding and complete planner semantics are
+still checked. The pinned pure profile has no model assets. Full-closure grant
+supersets are accepted without reading unused objects. The capability token is
+never placed in `required_features`; `conductor.plan` retains its existing
+full-closure path.
+
+`accept_artifacts` verifies all supplied roots with one command-local graph
+keyed by complete artifact references. Shared dependencies are checked once;
+future supplied-root JSON may be reused under a 128 MiB conservative ownership
+budget. Cache bypass or eviction rechecks root bytes, and every new command
+starts fresh. Existing root documents, native book state and transitive inputs
+remain book-sized; this is not a process-memory limit or an authority cache.
+
 These bounds apply to delivered JSON and selected planner output. Native book
 state and required verified input artifacts may still grow with the book;
 full command results remain available in receipt artifacts. Voice v1.1
@@ -151,7 +173,10 @@ no longer matches gives no anchor.
 
 `conductor.plan` with `reading.block_language.v1` accepts reading_book v2 and
 emits Script v2, splitting spans at language boundaries; without it Script v1
-is unchanged. It reads only its payload references. `set_voice_capabilities
+is unchanged. A request needs grants for its payload references only. A nested
+reference that is granted as well is verified, so a full-closure grant list is
+checked as before; one that is not granted is not opened. The operation does
+not advertise `grants.dereferenced.v1`. `set_voice_capabilities
 {capabilities}` records the pinned Voice adapter's `describe` output (rejected
 unless it advertises the pinned profile on voice.prepare and voice.synthesize).
 The voice languages are the pinned entry's `languages`, else its operation's.
@@ -334,4 +359,4 @@ Implementation release 1.0.2 avoids cloning the loaded book state before applyin
 
 Implementation release 1.0.3 reuses verified immutable anchor inputs only within one `accept_cast` command. Full ArtifactRef keys retain schema/media/length distinctions; first-match ID and source-map indexes preserve original evidence order, duplicate behavior and errors. All source-map, UTF-8, quote, context and original-source checks remain in place for every anchor. A 128 MiB serialized-input and index budget evicts oldest entries or bypasses oversized entries without rejecting otherwise valid inputs; caller-owned immutable data stays valid after eviction. Cached data is discarded when the command returns, and subsequent commands verify bytes again. No anchors or evidence are dropped, and the published planner execution identity remains 1.0.0.
 
-Implementation release 1.2.0 adds cast analysis by chapter slice, per-utterance language, character identity and the listening horizon (proposed wire 1.2.0, see above) on top of 1.1.0, the Script windows release. These features apply to whole-Script books and are not available in window books yet. A window book keeps the rules of 1.1.0: it refuses the commands and version-2 artifacts of these features, plans no cast analysis and derives no identities, and a book that already uses them cannot adopt a Script fragment. The pure planner keeps its published execution identity `1.0.0`; the new behaviour is selected by required features, not by that version. The check that accepted artefacts only grow keeps a copy of the earlier reference list alone, so a command still applies without cloning the loaded reading. Cast acceptance and the identity passes resolve evidence through the verified inputs of 1.0.3, one cache per pass, so an input that many evidence entries cite is read and verified once per pass.
+Implementation release 1.2.0 adds cast analysis by chapter slice, per-utterance language, character identity and the listening horizon (proposed wire 1.2.0, see above) on top of 1.1.2: the Script windows release 1.1.0, the bounded window reads and planning locator of 1.1.1, and the shared verified graph of 1.1.2. These features apply to whole-Script books and are not available in window books yet. A window book keeps the rules of 1.1.0: it refuses the commands and version-2 artifacts of these features, plans no cast analysis and derives no identities, and a book that already uses them cannot adopt a Script fragment. The pure planner keeps its published execution identity `1.0.0`; the new behaviour is selected by required features, not by that version. The check that accepted artefacts only grow keeps a copy of the earlier reference list alone, so a command still applies without cloning the loaded reading. Cast acceptance and the identity passes resolve evidence through the verified inputs of 1.0.3, one cache per pass, so an input that many evidence entries cite is read and verified once per pass. The verified graph of `accept_artifacts` (1.1.2) is separate from those inputs: it checks the command's grants and keeps no dependency bytes, so an identity pass that follows in the same command reads its inputs again, as it did before. `conductor.plan` keeps the full-closure checks of 1.1.2 for every reference a request grants, and still accepts a request that grants its payload references alone.

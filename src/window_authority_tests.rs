@@ -781,3 +781,242 @@ fn bounded_work_keeps_requested_scope_and_rejects_unknown_required_features() {
     assert_eq!(r.error.unwrap()["code"], "unsupported");
     assert_eq!(serde_json::to_value(f.state()).unwrap(), before);
 }
+
+#[test]
+fn head_planning_locator_keeps_exact_gap_after_restart_and_clears_on_seek_or_resume() {
+    let mut f = Fixture::new(3);
+    let prefix = f.fragment(0, 1);
+    let tail = f.fragment(2, 1);
+    f.adopt(prefix);
+    f.adopt(tail);
+    let first = f.prepare_take(0);
+    let last = f.prepare_take(1);
+    let first_id = f.state().utterances[0].logical_utterance_id.clone();
+    let last_id = f.state().utterances[1].logical_utterance_id.clone();
+    f.ok("set_playback", json!({"intent":"playing"}));
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":first_id,"take":first,"start_frame":0,"end_frame":100}),
+    );
+    f.restart();
+    let head = f.conductor.head("book", &[3], 4096).unwrap();
+    assert!(head["playback_locator"].is_null());
+    assert_eq!(
+        head["planning_locator"],
+        json!({"chapter_id":"c","ordinal":1})
+    );
+    assert_eq!(head["contiguous_ready_utterances"], 0);
+    f.ok(
+        "set_listening_position",
+        json!({"logical_utterance_id":last_id,"sample_frame":0}),
+    );
+    let head = f.conductor.head("book", &[3], 4096).unwrap();
+    assert!(head["planning_locator"].is_null());
+    assert_eq!(head["playback_locator"]["ordinal"], 2);
+    assert!(!f.state().utterances[1].heard_complete);
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":last_id,"take":last,"start_frame":0,"end_frame":100}),
+    );
+    f.restart();
+    assert_eq!(
+        f.conductor.head("book", &[3], 4096).unwrap()["planning_locator"],
+        json!({"chapter_id":"c","ordinal":1})
+    );
+    let gap = f.fragment(1, 1);
+    f.adopt(gap);
+    let head = f.conductor.head("book", &[3], 4096).unwrap();
+    assert!(head["planning_locator"].is_null());
+    assert_eq!(head["playback_locator"]["ordinal"], 1);
+    assert!(!f.state().utterances[1].heard_complete);
+}
+
+#[test]
+fn head_planning_locator_reports_selected_pending_legacy_chapter_and_filters_removed_intent() {
+    let mut f = Fixture::new(3);
+    f.restart();
+    let head = f.conductor.head("book", &[3], 4096).unwrap();
+    assert_eq!(head["script_mode"], "whole");
+    assert_eq!(
+        head["planning_locator"],
+        json!({"chapter_id":"c","ordinal":0})
+    );
+    f.ok("set_chapter_selection", json!({"chapter_ids":[]}));
+    assert!(f.conductor.head("book", &[3], 4096).unwrap()["planning_locator"].is_null());
+    f.ok("set_chapter_selection", json!({"chapter_ids":["c"]}));
+    let mut s = f.state();
+    s.pending_chapter_id = Some("removed".into());
+    f.conductor
+        .conn
+        .execute(
+            "UPDATE books SET state=?1 WHERE book_id='book'",
+            [serde_json::to_string(&s).unwrap()],
+        )
+        .unwrap();
+    assert!(f.conductor.head("book", &[3], 4096).unwrap()["planning_locator"].is_null());
+}
+
+#[test]
+fn head_planning_locator_drops_invalidated_basis_ordinal_and_uses_pending_zero() {
+    let mut f = Fixture::new(3);
+    let prefix = f.fragment(0, 1);
+    let tail = f.fragment(2, 1);
+    f.adopt(prefix);
+    f.adopt(tail);
+    let take = f.prepare_take(0);
+    let id = f.state().utterances[0].logical_utterance_id.clone();
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":id,"take":take,"start_frame":0,"end_frame":100}),
+    );
+    let mut s = f.state();
+    assert_eq!(s.windows.as_ref().unwrap().waiting.as_ref().unwrap().1, 1);
+    s.windows
+        .as_mut()
+        .unwrap()
+        .chapters
+        .get_mut("c")
+        .unwrap()
+        .active = false;
+    f.conductor
+        .conn
+        .execute(
+            "UPDATE books SET state=?1 WHERE book_id='book'",
+            [serde_json::to_string(&s).unwrap()],
+        )
+        .unwrap();
+    f.restart();
+    assert_eq!(
+        f.conductor.head("book", &[3], 4096).unwrap()["planning_locator"],
+        json!({"chapter_id":"c","ordinal":0})
+    );
+    let mut s = f.state();
+    s.pending_chapter_id = None;
+    f.conductor
+        .conn
+        .execute(
+            "UPDATE books SET state=?1 WHERE book_id='book'",
+            [serde_json::to_string(&s).unwrap()],
+        )
+        .unwrap();
+    assert!(f.conductor.head("book", &[3], 4096).unwrap()["planning_locator"].is_null());
+}
+
+#[test]
+fn head_planning_locator_keeps_gap_after_far_seek_instead_of_prefix_frontier() {
+    let mut f = Fixture::new(8);
+    let prefix = f.fragment(0, 1);
+    let far = f.fragment(4, 1);
+    f.adopt(prefix);
+    f.adopt(far);
+    let take = f.prepare_take(1);
+    let id = f.state().utterances[1].logical_utterance_id.clone();
+    f.ok(
+        "set_listening_position",
+        json!({"logical_utterance_id":id,"sample_frame":0}),
+    );
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":id,"take":take,"start_frame":0,"end_frame":100}),
+    );
+    f.restart();
+    assert_eq!(
+        f.state().windows.as_ref().unwrap().chapters["c"].frontier(),
+        1
+    );
+    let head = f.conductor.head("book", &[3], 4096).unwrap();
+    assert!(head["playback_locator"].is_null());
+    assert_eq!(
+        head["planning_locator"],
+        json!({"chapter_id":"c","ordinal":5})
+    );
+    assert!(!f.state().utterances[0].heard_complete);
+}
+
+#[test]
+fn accept_artifacts_verifies_shared_planning_graph_once_and_reuses_duplicate_roots() {
+    let mut f = Fixture::new(5);
+    crate::artifact::take_read_counts();
+    let roots = vec![
+        f.payload.attribution.clone(),
+        f.payload.voice_assignment.clone(),
+        f.payload.segmentation.clone(),
+        f.payload.attribution.clone(),
+    ];
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":roots,"input_artifacts":f.inventory()}),
+    );
+    let reads = crate::artifact::take_read_counts();
+    assert!(!reads.is_empty());
+    for (r, count) in reads {
+        assert_eq!(count, 1, "{}", r.schema_id);
+    }
+}
+
+#[test]
+fn accept_artifacts_late_semantic_failure_preserves_exact_state_receipt_and_replay() {
+    let mut f = Fixture::new(5);
+    let p:crate::planner::PlanPayload=decode(&json!({"reading_book":f.payload.reading_book,"segmentation":f.payload.segmentation,"attribution":f.payload.attribution,"voice_assignment":f.payload.voice_assignment})).unwrap();
+    let docs = [
+        &p.reading_book,
+        &p.segmentation,
+        &p.attribution,
+        &p.voice_assignment,
+    ]
+    .map(|r| f.store.json(r, &f.inventory()).unwrap());
+    let script = crate::planner::plan(&p, &docs[0], &docs[1], &docs[2], &docs[3]).unwrap();
+    let good = f.put(script.clone());
+    let mut bad = script;
+    bad["utterances"][0]["voice_id"] = json!("missing");
+    let bad = f.put(bad);
+    let before = f.state();
+    let raw_before = serde_json::to_string(&before).unwrap();
+    let cmd = f.command(
+        "accept_artifacts",
+        json!({"artifacts":[good,bad],"input_artifacts":f.inventory()}),
+    );
+    let receipt = f.conductor.command(cmd.clone()).unwrap();
+    assert!(!receipt.accepted);
+    assert_eq!(serde_json::to_string(&f.state()).unwrap(), raw_before);
+    let expected = CommandReceipt {
+        schema_version: 1,
+        command_id: cmd.command_id.clone(),
+        book_id: cmd.book_id.clone(),
+        accepted: false,
+        revision: before.revision,
+        event_cursor: before.event_cursor,
+        result: Value::Null,
+        error: Some(
+            Error::domain(
+                "unknown_voice",
+                "voice ID must select one immutable library entry",
+            )
+            .json(),
+        ),
+    };
+    assert_eq!(
+        serde_json::to_string(&receipt).unwrap(),
+        serde_json::to_string(&expected).unwrap()
+    );
+    crate::artifact::take_read_counts();
+    assert_eq!(
+        serde_json::to_string(&f.conductor.command(cmd).unwrap()).unwrap(),
+        serde_json::to_string(&receipt).unwrap()
+    );
+    assert!(crate::artifact::take_read_counts().is_empty());
+    let source = f.state().source_text.unwrap();
+    std::fs::write(
+        f.store.root().join("objects").join(&source.sha256),
+        b"mutated shared dependency",
+    )
+    .unwrap();
+    let before = serde_json::to_string(&f.state()).unwrap();
+    let rejected = f.send(
+        "accept_artifacts",
+        json!({"artifacts":[f.payload.segmentation],"input_artifacts":f.inventory()}),
+    );
+    assert!(!rejected.accepted);
+    assert_eq!(rejected.error.unwrap()["code"], "integrity_failure");
+    assert_eq!(serde_json::to_string(&f.state()).unwrap(), before);
+}
