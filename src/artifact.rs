@@ -119,6 +119,83 @@ impl Store {
         self.write(&artifact, &canonical(value)?)?;
         Ok(artifact)
     }
+    /// Internal canonical JSON producer for large accepted projections. The
+    /// producer streams already canonical object members; no complete DOM or
+    /// byte vector is required solely to publish its content address.
+    pub(crate) fn write_json_stream(
+        &self,
+        schema_id: &str,
+        produce: impl FnOnce(&mut dyn Write) -> Result<()>,
+    ) -> Result<ArtifactRef> {
+        use sha2::Digest;
+        struct HashWriter<'a> {
+            file: &'a mut fs::File,
+            hash: sha2::Sha256,
+            length: u64,
+        }
+        impl Write for HashWriter<'_> {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                let count = self.file.write(bytes)?;
+                self.hash.update(&bytes[..count]);
+                self.length += count as u64;
+                Ok(count)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                self.file.flush()
+            }
+        }
+        let objects = self.root.join("objects");
+        fs::create_dir_all(&objects)?;
+        let temp = objects.join(format!(
+            ".stream-{}-{}.tmp",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let outcome = (|| {
+            let mut file = fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&temp)?;
+            let mut writer = HashWriter {
+                file: &mut file,
+                hash: sha2::Sha256::new(),
+                length: 0,
+            };
+            produce(&mut writer)?;
+            let reference = ArtifactRef {
+                schema_id: schema_id.into(),
+                schema_version: 1,
+                sha256: format!("{:x}", writer.hash.finalize()),
+                media_type: "application/json".into(),
+                byte_length: writer.length,
+            };
+            reference.validate()?;
+            file.sync_all()?;
+            let path = objects.join(&reference.sha256);
+            match publish_no_clobber(&temp, &path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let existing = fs::read(&path)?;
+                    if existing.len() as u64 != reference.byte_length
+                        || digest(&existing) != reference.sha256
+                    {
+                        return Err(Error::domain(
+                            "digest_collision",
+                            "existing projection bytes differ",
+                        ));
+                    }
+                }
+                Err(e) => return Err(e.into()),
+            }
+            fs::File::open(&objects)?.sync_all()?;
+            Ok(reference)
+        })();
+        let _ = fs::remove_file(temp);
+        outcome
+    }
     pub fn write(&self, artifact: &ArtifactRef, bytes: &[u8]) -> Result<()> {
         artifact.validate()?;
         if digest(bytes) != artifact.sha256 || bytes.len() as u64 != artifact.byte_length {

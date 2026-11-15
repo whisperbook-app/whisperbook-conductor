@@ -19,6 +19,21 @@ pub fn dispatch(db_path: &str, request: Value) -> Result<Value> {
     if action == "describe" {
         return Ok(protocol::describe());
     }
+    if matches!(action, "head" | "page" | "command_bounded") {
+        if request
+            .get("store_path")
+            .is_some_and(|path| path.as_str().is_none_or(str::is_empty))
+            || (action == "command_bounded" && request.get("store_path").is_none())
+        {
+            return Err(Error::domain("invalid_request", "a nonempty store_path is required for command_bounded and must be a string when supplied"));
+        }
+        if action == "page" && request.get("cursor").is_some_and(Value::is_null) {
+            return Err(Error::domain(
+                "invalid_request",
+                "page cursor must be an object when supplied",
+            ));
+        }
+    }
     let store = request["store_path"].as_str().map(Store::new);
     if action == "execute" {
         let inv: protocol::Invocation = serde_json::from_value(request["invocation"].clone())?;
@@ -36,6 +51,47 @@ pub fn dispatch(db_path: &str, request: Value) -> Result<Value> {
         Conductor::open(db_path)?
     };
     match action {
+        "head" => {
+            closed(
+                &request,
+                &[
+                    "schema_version",
+                    "action",
+                    "store_path",
+                    "book_id",
+                    "snapshot_versions",
+                    "max_bytes",
+                ],
+            )?;
+            let versions: Vec<u32> = serde_json::from_value(request["snapshot_versions"].clone())?;
+            authority.head(book(&request)?, &versions, bytes(&request)?)
+        }
+        "page" => {
+            let mut query = request.clone();
+            let object = query
+                .as_object_mut()
+                .ok_or_else(|| Error::domain("invalid_request", "expected object"))?;
+            object.remove("schema_version");
+            object.remove("action");
+            object.remove("store_path");
+            authority.page(serde_json::from_value(query)?)
+        }
+        "command_bounded" => {
+            closed(
+                &request,
+                &[
+                    "schema_version",
+                    "action",
+                    "store_path",
+                    "command",
+                    "max_bytes",
+                ],
+            )?;
+            authority.command_bounded(
+                serde_json::from_value(request["command"].clone())?,
+                bytes(&request)?,
+            )
+        }
         "command" => {
             let cmd: BookCommand = serde_json::from_value(request["command"].clone())?;
             Ok(serde_json::to_value(authority.command(cmd)?)?)
@@ -54,6 +110,30 @@ pub fn dispatch(db_path: &str, request: Value) -> Result<Value> {
                 .ok_or_else(|| Error::domain("invalid_request", "book_id is required"))?,
         ),
         _ => Err(Error::domain("unsupported_action", action)),
+    }
+}
+fn book(request: &Value) -> Result<&str> {
+    request["book_id"]
+        .as_str()
+        .ok_or_else(|| Error::domain("invalid_request", "book_id is required"))
+}
+fn bytes(request: &Value) -> Result<usize> {
+    match request.get("max_bytes") {
+        None => Ok(131072),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| Error::domain("invalid_request", "max_bytes must be an integer")),
+    }
+}
+fn closed(request: &Value, fields: &[&str]) -> Result<()> {
+    if request
+        .as_object()
+        .is_none_or(|o| o.keys().any(|k| !fields.contains(&k.as_str())))
+    {
+        Err(Error::domain("invalid_request", "unknown request field"))
+    } else {
+        Ok(())
     }
 }
 
@@ -94,6 +174,7 @@ pub unsafe extern "C" fn wb_conductor_call(
     db_path: *const c_char,
     request_json: *const c_char,
 ) -> *mut c_char {
+    let mut bounded_response = false;
     let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<Value> {
         if db_path.is_null() || request_json.is_null() {
             return Err(Error::domain("invalid_request", "null C input"));
@@ -104,7 +185,12 @@ pub unsafe extern "C" fn wb_conductor_call(
         let req = CStr::from_ptr(request_json)
             .to_str()
             .map_err(|_| Error::domain("invalid_request", "request must be UTF-8"))?;
-        dispatch(db, serde_json::from_str(req)?)
+        let request: Value = serde_json::from_str(req)?;
+        bounded_response = matches!(
+            request["action"].as_str(),
+            Some("head" | "page" | "command_bounded")
+        );
+        dispatch(db, request)
     }));
     let response = match outcome {
         Ok(Ok(result)) => Value::Object(Map::from_iter([
@@ -116,7 +202,12 @@ pub unsafe extern "C" fn wb_conductor_call(
             json!({"ok":false,"error":{"code":"unavailable","message":"panic caught at C boundary","retryable":false}})
         }
     };
-    CString::new(response.to_string()).unwrap().into_raw()
+    let encoded = if bounded_response {
+        crate::artifact::canonical(&response).unwrap_or_else(|_| response.to_string().into_bytes())
+    } else {
+        response.to_string().into_bytes()
+    };
+    CString::new(encoded).unwrap().into_raw()
 }
 /// # Safety
 /// `pointer` must be null or a still-owned return value of wb_conductor_call.
