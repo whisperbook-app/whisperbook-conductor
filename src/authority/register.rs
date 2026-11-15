@@ -76,6 +76,12 @@ pub(super) struct IdentityState {
     /// Derived: merge proposals, including those not yet reached.
     #[serde(default)]
     pub proposals: Vec<StoredProposal>,
+    /// Derived: per accepted character, its lines not yet published (its
+    /// retained anchors and the lines of candidates bound to it) and when
+    /// `published` would next add one. A heard line publishes without a
+    /// recomputation.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unpublished: BTreeMap<String, Pending>,
     /// The derived view must be recomputed: one of its inputs changed.
     #[serde(default)]
     pub stale: bool,
@@ -110,8 +116,32 @@ pub(super) struct RegisterEntry {
     pub distinct_from: BTreeSet<String>,
     /// Anchors it is recognised by but that are not published: the lines it
     /// was committed with that the listener had not reached yet (R5, shown).
+    /// Each is published, and leaves this list, once the listener reaches it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub match_anchors: Vec<Anchor>,
+    /// The labels of the candidates bound to it, as far as seen: each is
+    /// published once a published anchor names it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+    /// Source ranges of published anchors that are only shown, never used to
+    /// recognise it: lines of candidates bound to it, published as the
+    /// listener reached them. Recognition stays what it was committed with,
+    /// so no identity depends on when the horizon passed a line (I6).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown_only: Vec<(usize, usize)>,
+    /// Its published labels that the Conductor derived: those named by its
+    /// published anchors. Recomputed from them; any other label (the host's,
+    /// in accept_cast) is never touched.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named_labels: Vec<String>,
+    /// Its published labels that only stand in for a name: the texts of its
+    /// published anchors while none names a label. Replaced by the first name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub placeholders: Vec<String>,
+    /// The line published only as a placeholder: withdrawn when a name is
+    /// published, unless the listener has left its chapter by then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder_line: Option<Unpublished>,
 }
 impl RegisterEntry {
     pub fn committed(by: &str) -> Self {
@@ -138,6 +168,10 @@ pub(super) struct Binding {
 pub(super) struct DerivedIdentity {
     pub instances: Vec<Instance>,
     pub labels: Vec<String>,
+    /// Label -> the end of the earliest-ending counted line naming it: a
+    /// proposal shows the label only once that is reached (I8).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub named: BTreeMap<String, Position>,
     #[serde(default)]
     pub description_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,6 +188,33 @@ pub(super) struct Instance {
     pub chapters: Vec<String>,
 }
 
+/// An accepted character's lines not yet published.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(super) struct Pending {
+    /// By end, then source range.
+    pub lines: Vec<Unpublished>,
+    /// The earliest horizon, within the horizon's chapter, at which
+    /// `published` adds a line (a first naming line or a placeholder); a
+    /// line of an earlier chapter is added whenever the horizon leaves it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<Position>,
+}
+
+/// One line of an accepted character not yet published.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Unpublished {
+    /// Where it ends in the reading.
+    pub end: Position,
+    /// Its source range.
+    pub range: (usize, usize),
+    /// Its text, normalised as a label: the label it names, if any.
+    pub text: String,
+    /// The anchor of a line of a bound candidate; None for a retained anchor
+    /// (`RegisterEntry::match_anchors`, which holds it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Anchor>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct StoredProposal {
     pub parties: [String; 2],
@@ -168,6 +229,11 @@ pub(super) struct StoredProposal {
 pub(super) struct ProposalLine {
     pub anchor: Anchor,
     pub at: Option<Position>,
+    /// Where it ends: it is shown only once that is reached (I8). Absent in
+    /// a view stored before this field: such a line is not shown until the
+    /// view is recomputed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<Position>,
 }
 
 // ---------------------------------------------------------------- reading
@@ -596,6 +662,7 @@ impl Placer {
         Line {
             span: span(&r.anchor.range),
             at: self.index.position(&self.order, r.anchor.range.start),
+            end: self.end(&r.anchor.range),
             kind: r.kind,
             text: r.text.clone(),
         }
@@ -604,16 +671,22 @@ impl Placer {
         Line {
             span: span(&a.range),
             at: self.index.position(&self.order, a.range.start),
+            end: self.end(&a.range),
             kind: None,
             text: a.quote.clone(),
         }
     }
-    /// Where a line ends, when it is placed within one block.
-    fn end(&self, line: &Line) -> Option<Position> {
-        line.at.map(|p| Position {
-            offset: p.offset + (line.span.end - line.span.start),
-            ..p
-        })
+    /// The reading position of a source range's end: just after its last byte.
+    fn end(&self, range: &TextRange) -> Option<Position> {
+        if range.end <= range.start {
+            return self.index.position(&self.order, range.start);
+        }
+        self.index
+            .position(&self.order, range.end - 1)
+            .map(|p| Position {
+                offset: p.offset + 1,
+                ..p
+            })
     }
 }
 
@@ -984,12 +1057,10 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
         .filter(|c| !NOT_CHARACTERS.contains(&c.logical_character_id.as_str()))
     {
         let entry = s.identity.register.get(&c.logical_character_id);
-        let mut anchors = c.anchors.clone();
-        anchors.extend(
-            entry
-                .into_iter()
-                .flat_map(|e| e.match_anchors.iter().cloned()),
-        );
+        let mut anchors = recognition_anchors(s, &c.logical_character_id)
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>();
         if anchors.is_empty() {
             anchors = legacy_anchors(s, &docs, &c.logical_character_id);
         }
@@ -1014,10 +1085,11 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
         .filter_map(|c| c.scope.map(|s| (c.id.clone(), s)))
         .collect::<BTreeMap<_, _>>();
 
+    let reached = horizon(s, &placer.order);
     let decisions = identity::decide(&Situation {
         characters: &characters,
         candidates: &candidates,
-        horizon: horizon(s, &placer.order),
+        horizon: reached,
     });
 
     // Apply: the identity each candidate speaks as, per chapter.
@@ -1063,6 +1135,21 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
         let scope = scope_of
             .get(&target[i])
             .map(|index| placer.order.chapters[*index].clone());
+        // Where each of its labels is first named by one of its counted lines.
+        let counted = identity::counted_lines(&candidates[i]);
+        let named = meta
+            .labels
+            .iter()
+            .filter_map(|label| {
+                let wanted = identity::normalise_label(label);
+                counted
+                    .iter()
+                    .filter(|l| identity::normalise_label(&l.text) == wanted)
+                    .filter_map(Line::end_position)
+                    .min()
+                    .map(|end| (label.clone(), end))
+            })
+            .collect::<Vec<_>>();
         for chapter in &meta.chapters {
             let id = match (&outside[i], &scope) {
                 (Some(other), Some(scope)) if scope != chapter => other.clone(),
@@ -1088,6 +1175,10 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
                 if !entry.labels.contains(label) {
                     entry.labels.push(label.clone());
                 }
+            }
+            for (label, end) in &named {
+                let first = entry.named.entry(label.clone()).or_insert(*end);
+                *first = (*first).min(*end);
             }
             entry.description_only = meta.description;
             if meta.description {
@@ -1150,6 +1241,7 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
                     anchors_by_span.get(&l.span).map(|anchor| ProposalLine {
                         anchor: anchor.clone(),
                         at: l.at,
+                        end: l.end_position(),
                     })
                 })
                 .collect(),
@@ -1166,17 +1258,460 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
             None => proposals.push(stored),
         }
     }
+    // What each accepted character may publish as the listener reaches it:
+    // its retained anchors, and the counted lines of the candidates bound to
+    // it (a book-wide candidate bound to a scoped character: in that chapter).
+    let mut pool: BTreeMap<String, BTreeMap<(usize, usize), Unpublished>> = BTreeMap::new();
+    let mut bound_labels: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (id, entry) in &s.identity.register {
+        if !s.characters.contains_key(id) {
+            continue;
+        }
+        for a in &entry.match_anchors {
+            if let Some(end) = placer.anchor(a).end_position() {
+                pool.entry(id.clone()).or_default().insert(
+                    (a.range.start, a.range.end),
+                    Unpublished {
+                        end,
+                        range: (a.range.start, a.range.end),
+                        text: identity::normalise_label(&a.quote),
+                        anchor: None,
+                    },
+                );
+            }
+        }
+    }
+    for d in &decisions {
+        let Decision::Bound {
+            candidate,
+            character,
+            ..
+        } = d
+        else {
+            continue;
+        };
+        if !s.characters.contains_key(character) {
+            continue;
+        }
+        let i = index_of[candidate];
+        let labels = bound_labels.entry(character.clone()).or_default();
+        for label in &metas[i].labels {
+            if !labels.contains(label) {
+                labels.push(label.clone());
+            }
+        }
+        let scope = scope_of
+            .get(character)
+            .filter(|_| candidate.chapter.is_none());
+        let lines = pool.entry(character.clone()).or_default();
+        for l in identity::counted_lines(&candidates[i]) {
+            if scope.is_some_and(|chapter| l.at.is_some_and(|p| p.chapter != *chapter)) {
+                continue;
+            }
+            let (Some(end), Some(anchor)) = (l.end_position(), anchors_by_span.get(&l.span)) else {
+                continue;
+            };
+            let range = (anchor.range.start, anchor.range.end);
+            lines.entry(range).or_insert_with(|| Unpublished {
+                end,
+                range,
+                text: identity::normalise_label(&anchor.quote),
+                anchor: Some(anchor.clone()),
+            });
+        }
+    }
     s.identity.speakers = speakers;
     s.identity.derived = derived;
     s.identity.proposals = proposals;
+    s.identity.unpublished.clear();
+    for (id, lines) in pool {
+        let published = s.characters[&id]
+            .anchors
+            .iter()
+            .map(|a| (a.range.start, a.range.end))
+            .collect::<BTreeSet<_>>();
+        let mut lines = lines
+            .into_values()
+            .filter(|u| !published.contains(&u.range) || u.anchor.is_none())
+            .collect::<Vec<_>>();
+        lines.sort_by_key(|u| (u.end, u.range));
+        if !lines.is_empty() {
+            s.identity
+                .unpublished
+                .insert(id, Pending { lines, next: None });
+        }
+    }
+    let mut changed = false;
+    for (id, labels) in bound_labels {
+        let entry = s
+            .identity
+            .register
+            .entry(id)
+            .or_insert_with(|| RegisterEntry::committed("accepted"));
+        for label in labels {
+            if !entry.labels.contains(&label) {
+                entry.labels.push(label);
+                changed = true;
+            }
+        }
+    }
+    let mut published = false;
+    let ids = s.identity.unpublished.keys().cloned().collect::<Vec<_>>();
+    for id in ids {
+        published |= publish_to(s, &id, reached);
+    }
+    if changed {
+        let ids = s.characters.keys().cloned().collect::<Vec<_>>();
+        for id in ids {
+            published |= publish_labels(s, &id);
+        }
+    }
+    if published {
+        s.cast_revision += 1;
+        store.write_json(&super::cast_snapshot(s))?;
+    }
     Ok(())
+}
+
+/// The anchors an accepted character is recognised by: its published
+/// anchors that are not only shown, and its retained ones.
+pub(super) fn recognition_anchors<'a>(s: &'a BookState, id: &str) -> Vec<&'a Anchor> {
+    let entry = s.identity.register.get(id);
+    let shown_only = entry
+        .map(|e| e.shown_only.iter().copied().collect::<BTreeSet<_>>())
+        .unwrap_or_default();
+    s.characters
+        .get(id)
+        .into_iter()
+        .flat_map(|c| c.anchors.iter())
+        .filter(|a| !shown_only.contains(&(a.range.start, a.range.end)))
+        .chain(entry.into_iter().flat_map(|e| e.match_anchors.iter()))
+        .collect()
+}
+
+/// A line's source range, (start, end).
+type SourceRange = (usize, usize);
+
+/// The labels a character is known by, normalised: the host's, then those
+/// of its bound candidates. And whether the host gave any.
+fn known_labels(s: &BookState, id: &str) -> (Vec<String>, bool) {
+    let (Some(character), Some(entry)) = (s.characters.get(id), s.identity.register.get(id)) else {
+        return (vec![], false);
+    };
+    let host = character
+        .aliases
+        .iter()
+        .filter(|a| !entry.named_labels.contains(a) && !entry.placeholders.contains(a))
+        .collect::<Vec<_>>();
+    let mut labels: Vec<String> = vec![];
+    for l in host.iter().copied().chain(&entry.labels) {
+        let l = identity::normalise_label(l);
+        if !l.is_empty() && !labels.contains(&l) {
+            labels.push(l);
+        }
+    }
+    (labels, !host.is_empty())
+}
+
+/// What a character publishes at horizon `h` beyond what it has published
+/// (I8, I11): P = its lines that end at or before `h` in a chapter before
+/// `h`'s; for each of its labels, the earliest line naming it that ends at
+/// or before `h`; and, while no label is named and the host gave none, its
+/// earliest reached line as a placeholder. A function of its lines, labels
+/// and the horizon only; the source ranges of the lines to add.
+fn published(s: &BookState, id: &str, h: Position) -> (BTreeSet<SourceRange>, Option<SourceRange>) {
+    let mut chosen = BTreeSet::new();
+    let (Some(pending), Some(character)) = (s.identity.unpublished.get(id), s.characters.get(id))
+    else {
+        return (chosen, None);
+    };
+    let (labels, host) = known_labels(s, id);
+    let mut first: BTreeMap<String, usize> = BTreeMap::new();
+    for a in &character.anchors {
+        first
+            .entry(identity::normalise_label(&a.quote))
+            .or_insert(a.range.start);
+    }
+    let reached = || pending.lines.iter().filter(|u| u.end <= h);
+    chosen.extend(
+        reached()
+            .filter(|u| u.end.chapter < h.chapter)
+            .map(|u| u.range),
+    );
+    let mut named = false;
+    for label in &labels {
+        let line = reached()
+            .filter(|u| u.text == *label)
+            .min_by_key(|u| u.range);
+        if let Some(line) = line.filter(|u| first.get(label).is_none_or(|start| u.range.0 < *start))
+        {
+            chosen.insert(line.range);
+        }
+        named |= first.contains_key(label) || line.is_some();
+    }
+    let mut placeholder = None;
+    if !named && !host {
+        if let Some(line) = reached().min_by_key(|u| u.range).filter(|u| {
+            character
+                .anchors
+                .first()
+                .is_none_or(|a| u.range.0 < a.range.start)
+        }) {
+            chosen.insert(line.range);
+            placeholder = Some(line.range);
+        }
+    }
+    (chosen, placeholder)
+}
+
+/// The earliest horizon within a chapter at which `published` adds a line
+/// of `id`: the end of a first naming line, or of a placeholder line.
+fn next_named(s: &BookState, id: &str) -> Option<Position> {
+    let (pending, character) = (s.identity.unpublished.get(id)?, s.characters.get(id)?);
+    let (labels, host) = known_labels(s, id);
+    let mut first: BTreeMap<String, usize> = BTreeMap::new();
+    for a in &character.anchors {
+        first
+            .entry(identity::normalise_label(&a.quote))
+            .or_insert(a.range.start);
+    }
+    let named = labels.iter().any(|l| first.contains_key(l));
+    pending
+        .lines
+        .iter()
+        .filter(|u| {
+            labels
+                .iter()
+                .any(|l| u.text == *l && first.get(l).is_none_or(|start| u.range.0 < *start))
+                || (!named
+                    && !host
+                    && character
+                        .anchors
+                        .first()
+                        .is_none_or(|a| u.range.0 < a.range.start))
+        })
+        .map(|u| u.end)
+        .min()
+}
+
+/// Publish what `published` adds for `id` at the horizon (nothing before
+/// any heard line), then its labels; recompute when it next adds a line.
+/// Lines of bound candidates are only shown; retained lines stay
+/// recognition lines. Publication only grows. True when anything changed.
+fn publish_to(s: &mut BookState, id: &str, horizon: Option<Position>) -> bool {
+    let (chosen, placeholder) = horizon.map(|h| published(s, id, h)).unwrap_or_default();
+    let mut changed = false;
+    if !chosen.is_empty() {
+        let pending = s.identity.unpublished.get_mut(id).expect("pending");
+        let (out, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut pending.lines)
+            .into_iter()
+            .partition(|u| chosen.contains(&u.range));
+        pending.lines = keep;
+        let entry = s
+            .identity
+            .register
+            .entry(id.to_owned())
+            .or_insert_with(|| RegisterEntry::committed("accepted"));
+        let character = s.characters.get_mut(id).expect("accepted character");
+        for u in out {
+            if placeholder == Some(u.range) {
+                entry.placeholder_line = Some(u.clone());
+            }
+            let anchor = match u.anchor {
+                Some(anchor) => {
+                    if !entry.shown_only.contains(&u.range) {
+                        entry.shown_only.push(u.range);
+                    }
+                    anchor
+                }
+                None => {
+                    let Some(k) = entry
+                        .match_anchors
+                        .iter()
+                        .position(|a| (a.range.start, a.range.end) == u.range)
+                    else {
+                        continue;
+                    };
+                    entry.match_anchors.remove(k)
+                }
+            };
+            if !character.anchors.iter().any(|a| a.range == anchor.range) {
+                character.anchors.push(anchor);
+                changed = true;
+            }
+        }
+        character
+            .anchors
+            .sort_by_key(|a| (a.range.start, a.range.end));
+        entry.shown_only.sort_unstable();
+    }
+    if let Some(h) = horizon {
+        changed |= settle_placeholder(s, id, h);
+    }
+    changed |= publish_labels(s, id);
+    let next = next_named(s, id);
+    match s.identity.unpublished.get_mut(id) {
+        Some(p) if p.lines.is_empty() => {
+            s.identity.unpublished.remove(id);
+        }
+        Some(p) => p.next = next,
+        None => {}
+    }
+    changed
+}
+
+/// Once a label is named (or the host gave one), a line published only as a
+/// placeholder is no longer in `published`: withdrawn back to the pending
+/// lines, unless the horizon has left its chapter or it is the first line
+/// naming a label, which keep it. True when one was withdrawn.
+fn settle_placeholder(s: &mut BookState, id: &str, h: Position) -> bool {
+    let Some(line) = s
+        .identity
+        .register
+        .get(id)
+        .and_then(|e| e.placeholder_line.clone())
+    else {
+        return false;
+    };
+    let (labels, host) = known_labels(s, id);
+    let character = &s.characters[id];
+    let mut first: BTreeMap<String, usize> = BTreeMap::new();
+    for a in &character.anchors {
+        first
+            .entry(identity::normalise_label(&a.quote))
+            .or_insert(a.range.start);
+    }
+    if !host && !labels.iter().any(|l| first.contains_key(l)) {
+        return false; // still the placeholder
+    }
+    let entry = s.identity.register.get_mut(id).expect("accepted");
+    entry.placeholder_line = None;
+    let first_naming = labels.contains(&line.text) && first.get(&line.text) == Some(&line.range.0);
+    if line.end.chapter < h.chapter || first_naming {
+        return false; // published in its own right
+    }
+    let character = s.characters.get_mut(id).expect("accepted");
+    let Some(k) = character
+        .anchors
+        .iter()
+        .position(|a| (a.range.start, a.range.end) == line.range)
+    else {
+        return false;
+    };
+    let anchor = character.anchors.remove(k);
+    if line.anchor.is_none() {
+        entry.match_anchors.push(anchor);
+    }
+    entry.shown_only.retain(|r| *r != line.range);
+    let pending = s.identity.unpublished.entry(id.to_owned()).or_default();
+    pending.lines.push(line);
+    pending.lines.sort_by_key(|u| (u.end, u.range));
+    true
+}
+
+/// A heard line at `h`: only characters for which `published` adds a line
+/// are touched, found with one comparison each (the horizon left the
+/// chapter of their earliest pending line, or reached their next naming or
+/// placeholder line). True when something was published.
+fn publish_batched(s: &mut BookState, h: Position) -> bool {
+    let due = s
+        .identity
+        .unpublished
+        .iter()
+        .filter(|(_, p)| {
+            p.lines.first().is_some_and(|u| u.end.chapter < h.chapter)
+                || p.next.is_some_and(|n| n <= h)
+        })
+        .map(|(id, _)| id.clone())
+        .collect::<Vec<_>>();
+    let mut changed = false;
+    for id in due {
+        changed |= publish_to(s, &id, Some(h));
+    }
+    changed
+}
+
+/// A character's published labels (I8), a function of its published anchors
+/// and the labels of its bound candidates: the host's labels as given, then
+/// the labels its published anchors name, in the order first named; only
+/// when there are none, the texts of its published anchors as placeholders.
+/// Nothing but a placeholder is ever withdrawn (anchors and known labels only
+/// grow). True when the labels changed.
+pub(super) fn publish_labels(s: &mut BookState, id: &str) -> bool {
+    let (Some(character), Some(entry)) =
+        (s.characters.get_mut(id), s.identity.register.get_mut(id))
+    else {
+        return false;
+    };
+    let fixed = character
+        .aliases
+        .iter()
+        .filter(|a| !entry.named_labels.contains(a) && !entry.placeholders.contains(a))
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut first: BTreeMap<String, usize> = BTreeMap::new();
+    for a in &character.anchors {
+        first
+            .entry(identity::normalise_label(&a.quote))
+            .or_insert(a.range.start);
+    }
+    let mut named = entry
+        .labels
+        .iter()
+        .filter(|l| !fixed.contains(l))
+        .filter_map(|l| {
+            first
+                .get(&identity::normalise_label(l))
+                .map(|start| (*start, l.clone()))
+        })
+        .collect::<Vec<_>>();
+    named.sort();
+    named.dedup_by(|a, b| a.1 == b.1);
+    let named = named.into_iter().map(|(_, l)| l).collect::<Vec<_>>();
+    let (aliases, placeholders) = if fixed.is_empty() && named.is_empty() {
+        let mut texts: Vec<String> = vec![];
+        for a in &character.anchors {
+            if !texts.contains(&a.quote) {
+                texts.push(a.quote.clone());
+            }
+        }
+        (texts.clone(), texts)
+    } else {
+        ([fixed, named.clone()].concat(), vec![])
+    };
+    let changed = aliases != character.aliases;
+    character.aliases = aliases;
+    entry.named_labels = named;
+    entry.placeholders = placeholders;
+    changed
+}
+
+/// Where a heard line ends in the reading: found through its own chapter,
+/// so the cost is that chapter's blocks, not the book's.
+fn utterance_end(s: &BookState, u: &Utterance) -> Option<Position> {
+    let reading = s.reading.as_ref()?;
+    let chapters = reading["chapters"].as_array()?;
+    let chapter = chapters
+        .iter()
+        .position(|c| c["chapter_id"].as_str() == Some(u.chapter_id.as_str()))?;
+    let block = chapters[chapter]["block_ids"]
+        .as_array()?
+        .iter()
+        .position(|b| b.as_str() == Some(u.block_id.as_str()))?;
+    Some(Position {
+        chapter,
+        block,
+        offset: u.range.end,
+    })
 }
 
 /// Make a derived identity an accepted character (R2): its first heard line,
 /// or a listener act on it. It keeps its id. What is published (labels and
 /// anchors in the cast snapshot) is only what lies entirely before the
 /// horizon (R5); it is recognised by all the lines it was committed with, up
-/// to the end of the chapters whose lines it speaks, kept unpublished.
+/// to the end of the chapters whose lines it speaks, kept unpublished until
+/// the listener reaches them (`publish`), as are the lines of candidates
+/// bound to it later.
 pub(super) fn promote(s: &mut BookState, id: &str, reason: &str, store: &Store) -> Result<()> {
     let derived = s
         .identity
@@ -1195,8 +1730,10 @@ pub(super) fn promote(s: &mut BookState, id: &str, reason: &str, store: &Store) 
         .scope_chapter
         .as_deref()
         .and_then(|c| placer.order.chapter(c));
-    let mut published: Vec<(Anchor, String)> = vec![];
+    // Every counted line is retained for recognition; what is published of
+    // them is `published` at the horizon, as for every accepted character.
     let mut kept: Vec<Anchor> = vec![];
+    let mut lines: Vec<Unpublished> = vec![];
     for instance in &derived.instances {
         let Some(found) = docs.candidate(&instance.cast_candidates, &instance.candidate_id) else {
             continue;
@@ -1215,43 +1752,28 @@ pub(super) fn promote(s: &mut BookState, id: &str, reason: &str, store: &Store) 
             if Some(at.chapter) > limit || derived.description_only && Some(at.chapter) != scope {
                 continue;
             }
-            if placer
-                .end(&line)
-                .is_some_and(|end| reached.is_some_and(|h| end <= h))
-            {
-                if !published.iter().any(|(a, _)| a.range == r.anchor.range) {
-                    published.push((r.anchor.clone(), r.text.clone()));
-                }
-            } else if !kept.iter().any(|a| a.range == r.anchor.range) {
-                kept.push(r.anchor.clone());
+            if kept.iter().any(|a| a.range == r.anchor.range) {
+                continue;
             }
+            if let Some(end) = line.end_position() {
+                lines.push(Unpublished {
+                    end,
+                    range: (r.anchor.range.start, r.anchor.range.end),
+                    text: identity::normalise_label(&r.anchor.quote),
+                    anchor: None,
+                });
+            }
+            kept.push(r.anchor.clone());
         }
     }
-    // Labels the listener has met: those named by a published line.
-    let met = published
-        .iter()
-        .map(|(_, text)| identity::normalise_label(text))
-        .collect::<BTreeSet<_>>();
-    let mut labels = derived
-        .labels
-        .iter()
-        .filter(|l| met.contains(&identity::normalise_label(l)))
-        .cloned()
-        .collect::<Vec<_>>();
-    if labels.is_empty() {
-        for (_, text) in &published {
-            if !labels.contains(text) {
-                labels.push(text.clone());
-            }
-        }
-    }
+    lines.sort_by_key(|u| (u.end, u.range));
     s.characters.insert(
         id.to_owned(),
         super::Character {
             logical_character_id: id.to_owned(),
-            aliases: labels,
+            aliases: vec![],
             voice_id: None,
-            anchors: published.into_iter().map(|(a, _)| a).collect(),
+            anchors: vec![],
         },
     );
     s.identity.register.insert(
@@ -1259,9 +1781,14 @@ pub(super) fn promote(s: &mut BookState, id: &str, reason: &str, store: &Store) 
         RegisterEntry {
             scope_chapter: derived.scope_chapter.clone(),
             match_anchors: kept,
+            labels: derived.labels.clone(),
             ..RegisterEntry::committed(reason)
         },
     );
+    s.identity
+        .unpublished
+        .insert(id.to_owned(), Pending { lines, next: None });
+    publish_to(s, id, reached);
     // An explicit binding of exactly these candidates of these analyses, so
     // the identity holds even for a candidate without resolvable evidence.
     for instance in &derived.instances {
@@ -1295,9 +1822,10 @@ pub(super) fn accept_for_listener(
     Ok(id)
 }
 
-/// The proposals the listener may see now: reached (R5), not answered,
-/// ranked (shared lines first, then those involving heard characters, then
-/// the earliest) and capped (review A5). Evidence is what the listener heard.
+/// The proposals the listener may see now: reached (I8), not answered,
+/// ranked and capped (`surface`). Parties are ordered by id; an accepted
+/// party shows its published labels, a derived one only the labels its
+/// reached lines name; evidence is only reached lines.
 pub(super) fn visible_proposals(s: &BookState) -> Vec<Value> {
     let Some(reading) = &s.reading else {
         return vec![];
@@ -1305,40 +1833,33 @@ pub(super) fn visible_proposals(s: &BookState) -> Vec<Value> {
     let order = ReadingOrder::new(reading);
     let reached = horizon(s, &order);
     let heard_character = |id: &str| s.identity.register.get(id).is_some_and(|e| e.heard);
-    let mut visible = s
-        .identity
-        .proposals
-        .iter()
-        .filter(|p| identity::visible(p.known_at, reached))
-        .collect::<Vec<_>>();
-    visible.sort_by_key(|p| {
-        (
-            p.basis != "shared_lines",
-            std::cmp::Reverse(p.parties.iter().filter(|id| heard_character(id)).count()),
-            p.known_at,
-        )
-    });
-    // One question per pair: its best reached basis.
-    let mut pairs = BTreeSet::new();
-    visible.retain(|p| {
-        let mut pair = p.parties.clone();
-        pair.sort();
-        pairs.insert(pair)
-    });
-    visible
+    surface(&s.identity.proposals, reached, heard_character)
         .into_iter()
-        .take(identity::MAX_SURFACED_PROPOSALS)
         .map(|p| {
             let party = |id: &String| {
                 let labels = s
                     .characters
                     .get(id)
                     .map(|c| c.aliases.clone())
-                    .or_else(|| s.identity.derived.get(id).map(|d| d.labels.clone()))
+                    .or_else(|| {
+                        s.identity.derived.get(id).map(|d| {
+                            d.labels
+                                .iter()
+                                .filter(|l| {
+                                    d.named
+                                        .get(*l)
+                                        .is_some_and(|end| identity::visible(*end, reached))
+                                })
+                                .cloned()
+                                .collect()
+                        })
+                    })
                     .unwrap_or_default();
                 json!({"logical_character_id":id,"accepted":s.characters.contains_key(id),"heard":heard_character(id),"labels":labels})
             };
-            let mut v = json!({"parties":[party(&p.parties[0]),party(&p.parties[1])],"basis":p.basis,"evidence":p.evidence.iter().filter(|l| l.at.is_some_and(|at| identity::visible(at, reached))).map(|l| &l.anchor).collect::<Vec<_>>()});
+            let mut parties = [&p.parties[0], &p.parties[1]];
+            parties.sort();
+            let mut v = json!({"parties":[party(parties[0]),party(parties[1])],"basis":p.basis,"evidence":shown_evidence(&p.evidence, reached)});
             if let Some(label) = &p.label {
                 v["label"] = json!(label);
             }
@@ -1347,11 +1868,62 @@ pub(super) fn visible_proposals(s: &BookState) -> Vec<Value> {
         .collect()
 }
 
+/// The proposals to show at the horizon `reached` (I8): reached ones only,
+/// ranked by basis (shared lines first), then heard parties (more first),
+/// then known-at; one per pair, its best; at most five.
+pub(super) fn surface(
+    proposals: &[StoredProposal],
+    reached: Option<Position>,
+    heard: impl Fn(&str) -> bool,
+) -> Vec<&StoredProposal> {
+    let mut visible = proposals
+        .iter()
+        .filter(|p| identity::visible(p.known_at, reached))
+        .collect::<Vec<_>>();
+    let pair = |p: &StoredProposal| {
+        let mut pair = p.parties.clone();
+        pair.sort();
+        pair
+    };
+    visible.sort_by_cached_key(|p| {
+        (
+            p.basis != "shared_lines",
+            std::cmp::Reverse(p.parties.iter().filter(|id| heard(id)).count()),
+            p.known_at,
+            pair(p),
+        )
+    });
+    // One question per pair: its best reached basis.
+    let mut pairs = BTreeSet::new();
+    visible.retain(|p| pairs.insert(pair(p)));
+    visible.truncate(identity::MAX_SURFACED_PROPOSALS);
+    visible
+}
+
+/// A proposal's evidence the listener may see: the lines it rests on that are reached.
+fn shown_evidence(lines: &[ProposalLine], reached: Option<Position>) -> Vec<&Anchor> {
+    lines
+        .iter()
+        .filter(|l| l.end.is_some_and(|end| identity::visible(end, reached)))
+        .map(|l| &l.anchor)
+        .collect()
+}
+
 /// A line was heard. A derived speaker becomes an accepted character (R2);
 /// the line keeps the speaker it was heard as (R7); and a character's first
 /// heard line freezes the voice it was heard in, unless the listener chose
 /// one (R7). True when an identity changed and lines must be re-resolved.
+/// Whoever speaks it, what the line reaches is published.
 pub(super) fn record_heard(
+    s: &mut BookState,
+    logical_utterance_id: &str,
+    store: Option<&Store>,
+) -> Result<bool> {
+    let changed = commit_heard_speaker(s, logical_utterance_id, store)?;
+    publish_heard(s, logical_utterance_id, store)?;
+    Ok(changed)
+}
+fn commit_heard_speaker(
     s: &mut BookState,
     logical_utterance_id: &str,
     store: Option<&Store>,
@@ -1409,11 +1981,49 @@ pub(super) fn record_heard(
     Ok(changed)
 }
 
+/// A heard line moves the horizon to its end at most: publish what of every
+/// accepted character's lines it reaches (I8). Without a recomputation: the
+/// cost is a lookup in the line's chapter and one comparison per character
+/// with unpublished lines, plus the lines it publishes. A stale view is left
+/// to the recomputation that follows, which publishes from fresh bindings.
+fn publish_heard(
+    s: &mut BookState,
+    logical_utterance_id: &str,
+    store: Option<&Store>,
+) -> Result<()> {
+    if s.identity.stale || s.identity.unpublished.is_empty() {
+        return Ok(());
+    }
+    let Some(end) = s
+        .utterances
+        .iter()
+        .find(|u| u.logical_utterance_id == logical_utterance_id)
+        .filter(|u| heard(u))
+        .and_then(|u| utterance_end(s, u))
+    else {
+        return Ok(());
+    };
+    if publish_batched(s, end) {
+        s.cast_revision += 1;
+        if let Some(store) = store {
+            store.write_json(&super::cast_snapshot(s))?;
+        }
+    }
+    Ok(())
+}
+
 /// A listener-confirmed merge (R3): `from` becomes a redirect to `into`,
 /// which takes its labels, anchors, bindings and heard lines. The survivor
 /// keeps its voice; it takes the merged character's heard voice only when it
 /// has none of its own.
 pub(super) fn merge(s: &mut BookState, from: &str, into: &str) {
+    // A line either recognises one of them stays a recognition line.
+    let recognised = [from, into]
+        .iter()
+        .flat_map(|id| recognition_anchors(s, id))
+        .map(|a| (a.range.start, a.range.end))
+        .collect::<BTreeSet<_>>();
+    s.identity.unpublished.remove(from);
     let gone = s.characters.remove(from).expect("accepted character");
     let target = s.characters.get_mut(into).expect("accepted character");
     for alias in gone.aliases {
@@ -1430,6 +2040,7 @@ pub(super) fn merge(s: &mut BookState, from: &str, into: &str) {
             target.anchors.push(anchor);
         }
     }
+    target.anchors.sort_by_key(|a| (a.range.start, a.range.end));
     let target_voice = target.voice_id.is_some();
     for id in s.candidate_bindings.values_mut() {
         if id == from {
@@ -1478,11 +2089,38 @@ pub(super) fn merge(s: &mut BookState, from: &str, into: &str) {
             entry.match_anchors.push(anchor);
         }
     }
+    for label in old.labels {
+        if !entry.labels.contains(&label) {
+            entry.labels.push(label);
+        }
+    }
+    // Its derived labels and placeholders stay derived in the survivor.
+    for (mine, theirs) in [
+        (&mut entry.named_labels, old.named_labels),
+        (&mut entry.placeholders, old.placeholders),
+    ] {
+        for label in theirs {
+            if !mine.contains(&label) {
+                mine.push(label);
+            }
+        }
+    }
+    let mut shown_only = entry
+        .shown_only
+        .iter()
+        .chain(&old.shown_only)
+        .copied()
+        .filter(|r| !recognised.contains(r))
+        .collect::<Vec<_>>();
+    shown_only.sort_unstable();
+    shown_only.dedup();
+    entry.shown_only = shown_only;
     for v in s.identity.heard_speakers.values_mut() {
         if v == from {
             *v = into.to_owned();
         }
     }
+    publish_labels(s, into);
     s.identity.stale = true;
 }
 
@@ -1497,4 +2135,136 @@ pub(super) fn separate(s: &mut BookState, a: &str, b: &str) {
             .insert(other.to_owned());
     }
     s.identity.stale = true;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(chapter: usize, offset: usize) -> Position {
+        Position {
+            chapter,
+            block: 0,
+            offset,
+        }
+    }
+    fn proposal(a: &str, b: &str, basis: &str, known_at: Position) -> StoredProposal {
+        StoredProposal {
+            parties: [a.into(), b.into()],
+            basis: basis.into(),
+            label: None,
+            evidence: vec![],
+            known_at,
+        }
+    }
+    fn pairs(shown: &[&StoredProposal]) -> Vec<[String; 2]> {
+        shown
+            .iter()
+            .map(|p| {
+                let mut pair = p.parties.clone();
+                pair.sort();
+                pair
+            })
+            .collect()
+    }
+
+    /// The contract's surfacing case (conformance/character-identity.json,
+    /// copied under tests/fixtures).
+    #[test]
+    fn contract_surfacing_cases() {
+        let vectors: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/character-identity.json"))
+                .unwrap();
+        let position = |v: &Value| {
+            at(
+                v["chapter"].as_u64().unwrap() as usize,
+                v["offset"].as_u64().unwrap() as usize,
+            )
+        };
+        let cases = vectors["surfacing_cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let heard = case["heard"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|h| h.as_str().unwrap().to_owned())
+                .collect::<BTreeSet<_>>();
+            let proposals = case["proposals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    proposal(
+                        p["parties"][0].as_str().unwrap(),
+                        p["parties"][1].as_str().unwrap(),
+                        p["basis"].as_str().unwrap(),
+                        position(&p["known_at"]),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let shown = surface(&proposals, Some(position(&case["horizon"])), |id| {
+                heard.contains(id)
+            });
+            let expected: Vec<[String; 2]> =
+                serde_json::from_value(case["expected"].clone()).unwrap();
+            assert_eq!(pairs(&shown), expected, "{}", case["id"]);
+        }
+    }
+
+    /// Item 5: equal in basis, heard parties and known-at, proposals are
+    /// ranked by their pair of ids, whatever order they were stored in.
+    #[test]
+    fn equal_proposals_are_ranked_by_their_pair_of_ids() {
+        let known = at(2, 0);
+        let proposals = [
+            proposal("y", "c", "same_label", known),
+            proposal("y", "a", "same_label", known),
+        ];
+        let shown = surface(&proposals, Some(at(3, 0)), |_| false);
+        assert_eq!(
+            pairs(&shown),
+            [["a".to_owned(), "y".into()], ["c".into(), "y".into()]]
+        );
+    }
+
+    /// Item 7: a line is shown once its END is reached, not its start.
+    #[test]
+    fn proposal_evidence_is_shown_once_its_end_is_reached() {
+        let anchor = |start: usize, quote: &str| Anchor {
+            source_snapshot: ArtifactRef {
+                schema_id: "whisperbook.source_snapshot".into(),
+                schema_version: 1,
+                sha256: "0".repeat(64),
+                media_type: "application/json".into(),
+                byte_length: 1,
+            },
+            range: TextRange {
+                start,
+                end: start + quote.len(),
+            },
+            quote: quote.into(),
+            prefix: String::new(),
+            suffix: String::new(),
+        };
+        let lines = [
+            ProposalLine {
+                anchor: anchor(1000, "Marie"),
+                at: Some(at(1, 0)),
+                end: Some(at(1, 5)),
+            },
+            ProposalLine {
+                anchor: anchor(1010, "Mme Arnoux"),
+                at: Some(at(1, 10)),
+                end: Some(at(1, 20)),
+            },
+        ];
+        let shown = shown_evidence(&lines, Some(at(1, 15)));
+        assert_eq!(
+            shown.iter().map(|a| a.quote.as_str()).collect::<Vec<_>>(),
+            ["Marie"],
+            "a line the listener is still inside is shown"
+        );
+        assert_eq!(shown_evidence(&lines, Some(at(1, 20))).len(), 2);
+    }
 }

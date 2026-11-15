@@ -458,3 +458,114 @@ fn the_derived_view_depends_on_when_it_was_last_refreshed() {
         "stored identity differs from what a recomputation gives"
     );
 }
+
+/// Source offset where a chapter's block starts.
+fn chapter_start(chapter: &str) -> usize {
+    let mut offset = 0;
+    for (id, text, _) in BLOCKS {
+        if id == chapter {
+            return offset;
+        }
+        offset += text.len() + 1;
+    }
+    unreachable!()
+}
+
+/// I8 with publication following the horizon (item 10). Prefix analyses
+/// whose chapters 1..2 analysis also names her "back" in chapter 2's
+/// narration. Heard line by line, narration included: after every line, no
+/// accepted character has an anchor ending beyond the horizon or a label no
+/// published anchor names, and no proposal shows evidence beyond it; and
+/// what was published before is still published.
+#[test]
+fn nothing_beyond_the_horizon_is_ever_published_as_it_grows() {
+    let mut book = Book::open();
+    let m1 = book.mentions(
+        "c1",
+        &[
+            ("Marie", 0, "name"),
+            ("Marie", 1, "name"),
+            ("Marie", 2, "name"),
+        ],
+    );
+    let m2 = book.mentions(
+        "c2",
+        &[
+            ("Marie", 0, "name"),
+            ("back", 0, "name"),
+            ("Marie", 1, "name"),
+        ],
+    );
+    let late1 = [(&m1, "c1-Marie-2")];
+    let all2 = [(&m2, "c2-Marie-0"), (&m2, "c2-back-0"), (&m2, "c2-Marie-1")];
+    let cast1 = book.candidates(&[&m1], &[("marie-1", &["Marie"], ids(&late1))], Value::Null);
+    let cast2 = book.candidates(
+        &[&m1, &m2],
+        &[(
+            "marie-12",
+            &["Marie", "back"],
+            ids(&[&[(&m1, "c1-Marie-0"), (&m1, "c1-Marie-2")][..], &all2[..]].concat()),
+        )],
+        Value::Null,
+    );
+    book.script("c1", &cast1, "marie-1", "v2");
+    book.script("c2", &cast2, "marie-12", "v3");
+    let mut before: Vec<Value> = vec![];
+    for (chapter, index) in [("c1", 0), ("c1", 1), ("c1", 2), ("c2", 0), ("c2", 1)] {
+        book.hear(chapter, index);
+        let horizon = chapter_start(chapter)
+            + book.utterance(chapter, index)["range"]["end"]
+                .as_u64()
+                .unwrap() as usize;
+        let snap = book.snap();
+        let characters = snap["cast_snapshot"]["characters"]
+            .as_array()
+            .unwrap()
+            .clone();
+        for c in &characters {
+            let quotes = c["anchors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| {
+                    assert!(
+                        a["range"]["end"].as_u64().unwrap() as usize <= horizon,
+                        "{chapter}#{index}: anchor beyond the horizon {horizon}: {a}"
+                    );
+                    a["quote"].as_str().unwrap().to_lowercase()
+                })
+                .collect::<std::collections::BTreeSet<_>>();
+            for label in c["labels"].as_array().unwrap() {
+                assert!(
+                    quotes.contains(&label.as_str().unwrap().to_lowercase()),
+                    "{chapter}#{index}: label {label} named by no published line"
+                );
+            }
+        }
+        for p in snap["identity_proposals"].as_array().unwrap() {
+            for a in p["evidence"].as_array().unwrap() {
+                assert!(a["range"]["end"].as_u64().unwrap() as usize <= horizon);
+            }
+        }
+        // Publication only grows.
+        for old in &before {
+            let now = characters
+                .iter()
+                .find(|c| c["logical_character_id"] == old["logical_character_id"])
+                .expect("an accepted character vanished");
+            for a in old["anchors"].as_array().unwrap() {
+                assert!(now["anchors"].as_array().unwrap().contains(a));
+            }
+            for l in old["labels"].as_array().unwrap() {
+                assert!(now["labels"].as_array().unwrap().contains(l));
+            }
+        }
+        before = characters;
+    }
+    // At the end she is published with both names: chapter 1's lines, and
+    // chapter 2's first line naming "back"; its Maries wait for chapter 3.
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0]["anchors"].as_array().unwrap().len(), 3);
+    let labels = before[0]["labels"].as_array().unwrap();
+    assert!(labels.contains(&json!("Marie")) && labels.contains(&json!("back")));
+}

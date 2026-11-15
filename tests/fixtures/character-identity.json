@@ -1,0 +1,3745 @@
+{
+  "wire_version": "1.2.0",
+  "feature": "conductor.character_identity.v1",
+  "rules": "docs/conductor-api.md#character-identity (I1-I12)",
+  "conventions": {
+    "line": "{chapter, offset, text, kind?}: chapter is the index in reading order; the line's source range is [1000*chapter+offset, 1000*chapter+offset+len(utf8 text)); its position is (chapter, block 0, offset) and its end (chapter, 0, offset+len). kind is the mention kind; an anchor has none.",
+    "horizon": "{chapter, offset} in block 0, or null before anything is heard.",
+    "candidate": "analysis is the cast_candidates artifact; used_by lists the chapters whose accepted Script names the candidate (an empty list: not yet used, as in accept_cast).",
+    "identity_decisions": "bound | explicit (to character), derived (its own derived identity), split (from character; its own derived identity), merged (into the derived identity of ~analysis/candidate), description_scoped (its own identity in that chapter). chapter is the using chapter, or null for a candidate of a book-wide analysis used by several chapters.",
+    "proposal_parties": "an accepted logical_character_id, or ~analysis/candidate for the derived identity whose root is that candidate; sorted. reached says whether it may be shown at the horizon."
+  },
+  "thresholds": {
+    "holds": {
+      "min_shared_lines": 1,
+      "min_share": [
+        1,
+        2
+      ]
+    },
+    "strong": {
+      "min_shared_lines": 2,
+      "min_share": [
+        2,
+        3
+      ]
+    },
+    "max_surfaced_proposals": 5
+  },
+  "overlap_cases": [
+    {
+      "id": "region-is-shared-chapters",
+      "first": [
+        {
+          "chapter": 1,
+          "offset": 0,
+          "text": "Marie",
+          "kind": "name"
+        },
+        {
+          "chapter": 1,
+          "offset": 40,
+          "text": "Marie",
+          "kind": "name"
+        },
+        {
+          "chapter": 2,
+          "offset": 0,
+          "text": "Marie",
+          "kind": "name"
+        }
+      ],
+      "second": [
+        {
+          "chapter": 1,
+          "offset": 0,
+          "text": "Marie"
+        },
+        {
+          "chapter": 1,
+          "offset": 40,
+          "text": "Marie"
+        }
+      ],
+      "expected": {
+        "first": 2,
+        "shared_first": 2,
+        "second": 2,
+        "shared_second": 2,
+        "holds": true,
+        "strong": true
+      }
+    },
+    {
+      "id": "touching-ranges-do-not-intersect",
+      "first": [
+        {
+          "chapter": 1,
+          "offset": 0,
+          "text": "Marie",
+          "kind": "name"
+        }
+      ],
+      "second": [
+        {
+          "chapter": 1,
+          "offset": 5,
+          "text": "x"
+        }
+      ],
+      "expected": {
+        "first": 1,
+        "shared_first": 0,
+        "second": 1,
+        "shared_second": 0,
+        "holds": false,
+        "strong": false
+      }
+    },
+    {
+      "id": "partial-intersection-shares",
+      "first": [
+        {
+          "chapter": 1,
+          "offset": 0,
+          "text": "Marie",
+          "kind": "name"
+        }
+      ],
+      "second": [
+        {
+          "chapter": 1,
+          "offset": 2,
+          "text": "ri"
+        }
+      ],
+      "expected": {
+        "first": 1,
+        "shared_first": 1,
+        "second": 1,
+        "shared_second": 1,
+        "holds": true,
+        "strong": true
+      }
+    },
+    {
+      "id": "same-name-elsewhere-is-no-overlap",
+      "first": [
+        {
+          "chapter": 1,
+          "offset": 0,
+          "text": "Marie",
+          "kind": "name"
+        },
+        {
+          "chapter": 1,
+          "offset": 40,
+          "text": "Marie",
+          "kind": "name"
+        },
+        {
+          "chapter": 2,
+          "offset": 0,
+          "text": "Marie",
+          "kind": "name"
+        }
+      ],
+      "second": [
+        {
+          "chapter": 7,
+          "offset": 0,
+          "text": "Marie"
+        }
+      ],
+      "expected": {
+        "first": 0,
+        "shared_first": 0,
+        "second": 0,
+        "shared_second": 0,
+        "holds": false,
+        "strong": false
+      }
+    },
+    {
+      "id": "half-holds-one-shared-is-not-strong",
+      "first": [
+        {
+          "chapter": 1,
+          "offset": 0,
+          "text": "Marie",
+          "kind": "name"
+        },
+        {
+          "chapter": 1,
+          "offset": 40,
+          "text": "Marie",
+          "kind": "name"
+        },
+        {
+          "chapter": 2,
+          "offset": 0,
+          "text": "Marie",
+          "kind": "name"
+        }
+      ],
+      "second": [
+        {
+          "chapter": 1,
+          "offset": 0,
+          "text": "Marie"
+        },
+        {
+          "chapter": 1,
+          "offset": 90,
+          "text": "Marie"
+        }
+      ],
+      "expected": {
+        "first": 2,
+        "shared_first": 1,
+        "second": 2,
+        "shared_second": 1,
+        "holds": true,
+        "strong": false
+      }
+    },
+    {
+      "id": "one-in-three-does-not-hold",
+      "first": [
+        {
+          "chapter": 1,
+          "offset": 0,
+          "text": "Marie",
+          "kind": "name"
+        },
+        {
+          "chapter": 1,
+          "offset": 40,
+          "text": "Marie",
+          "kind": "name"
+        },
+        {
+          "chapter": 2,
+          "offset": 0,
+          "text": "Marie",
+          "kind": "name"
+        }
+      ],
+      "second": [
+        {
+          "chapter": 1,
+          "offset": 0,
+          "text": "Marie"
+        },
+        {
+          "chapter": 1,
+          "offset": 90,
+          "text": "M"
+        },
+        {
+          "chapter": 1,
+          "offset": 95,
+          "text": "M"
+        }
+      ],
+      "expected": {
+        "first": 2,
+        "shared_first": 1,
+        "second": 3,
+        "shared_second": 1,
+        "holds": false,
+        "strong": false
+      }
+    }
+  ],
+  "identity_cases": [
+    {
+      "id": "two-same-named-characters-reached",
+      "rules": [
+        "I1",
+        "I8"
+      ],
+      "description": "Two Catherines: the same name in a later chapter is a question, never a binding.",
+      "characters": [
+        {
+          "logical_character_id": "catherine",
+          "labels": [
+            "Catherine"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Catherine"
+            },
+            {
+              "chapter": 1,
+              "offset": 50,
+              "text": "Catherine"
+            },
+            {
+              "chapter": 2,
+              "offset": 5,
+              "text": "Cathy"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p16",
+          "candidate_id": "cathy-16",
+          "used_by": [
+            16
+          ],
+          "labels": [
+            "Catherine"
+          ],
+          "evidence": [
+            {
+              "chapter": 16,
+              "offset": 10,
+              "text": "Catherine",
+              "kind": "name"
+            },
+            {
+              "chapter": 16,
+              "offset": 70,
+              "text": "Catherine",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 16,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p16",
+            "candidate_id": "cathy-16",
+            "chapter": 16,
+            "decision": "derived"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "catherine",
+              "~p16/cathy-16"
+            ],
+            "basis": "same_label",
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "two-same-named-characters-not-reached",
+      "rules": [
+        "I8"
+      ],
+      "description": "Before the daughter is reached nothing is asked; her identity is the same.",
+      "characters": [
+        {
+          "logical_character_id": "catherine",
+          "labels": [
+            "Catherine"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Catherine"
+            },
+            {
+              "chapter": 1,
+              "offset": 50,
+              "text": "Catherine"
+            },
+            {
+              "chapter": 2,
+              "offset": 5,
+              "text": "Cathy"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p16",
+          "candidate_id": "cathy-16",
+          "used_by": [
+            16
+          ],
+          "labels": [
+            "Catherine"
+          ],
+          "evidence": [
+            {
+              "chapter": 16,
+              "offset": 10,
+              "text": "Catherine",
+              "kind": "name"
+            },
+            {
+              "chapter": 16,
+              "offset": 70,
+              "text": "Catherine",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 2,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p16",
+            "candidate_id": "cathy-16",
+            "chapter": 16,
+            "decision": "derived"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "catherine",
+              "~p16/cathy-16"
+            ],
+            "basis": "same_label",
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "shared-title-does-not-bind",
+      "rules": [
+        "I1"
+      ],
+      "description": "Two Miss Bennets: lines decide, the shared title does not.",
+      "characters": [
+        {
+          "logical_character_id": "jane",
+          "labels": [
+            "Miss Bennet",
+            "Jane"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Miss Bennet"
+            },
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "Jane"
+            }
+          ],
+          "heard": true
+        },
+        {
+          "logical_character_id": "lizzy",
+          "labels": [
+            "Miss Bennet",
+            "Lizzy"
+          ],
+          "anchors": [
+            {
+              "chapter": 3,
+              "offset": 10,
+              "text": "Miss Bennet"
+            },
+            {
+              "chapter": 3,
+              "offset": 30,
+              "text": "Lizzy"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p3",
+          "candidate_id": "bennet-1",
+          "used_by": [
+            3
+          ],
+          "labels": [
+            "Miss Bennet"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Miss Bennet",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "Jane",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "p3",
+          "candidate_id": "bennet-3",
+          "used_by": [
+            3
+          ],
+          "labels": [
+            "Miss Bennet"
+          ],
+          "evidence": [
+            {
+              "chapter": 3,
+              "offset": 10,
+              "text": "Miss Bennet",
+              "kind": "name"
+            },
+            {
+              "chapter": 3,
+              "offset": 30,
+              "text": "Lizzy",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 3,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p3",
+            "candidate_id": "bennet-1",
+            "chapter": 3,
+            "decision": "bound",
+            "character": "jane"
+          },
+          {
+            "analysis": "p3",
+            "candidate_id": "bennet-3",
+            "chapter": 3,
+            "decision": "bound",
+            "character": "lizzy"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "jane",
+              "lizzy"
+            ],
+            "basis": "same_label",
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "one-character-under-two-names",
+      "rules": [
+        "I1",
+        "I2",
+        "I4"
+      ],
+      "description": "A candidate holding two accepted characters' lines is the stronger one; the two are proposed, never merged.",
+      "characters": [
+        {
+          "logical_character_id": "edmond",
+          "labels": [
+            "Edmond"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Edmond"
+            },
+            {
+              "chapter": 1,
+              "offset": 40,
+              "text": "Edmond"
+            },
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Dantès"
+            }
+          ],
+          "heard": true
+        },
+        {
+          "logical_character_id": "count",
+          "labels": [
+            "the Count"
+          ],
+          "anchors": [
+            {
+              "chapter": 30,
+              "offset": 10,
+              "text": "the Count"
+            },
+            {
+              "chapter": 30,
+              "offset": 50,
+              "text": "Monte-Cristo"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p31",
+          "candidate_id": "monte-cristo",
+          "used_by": [
+            31
+          ],
+          "labels": [
+            "Edmond",
+            "the Count"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Edmond",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 40,
+              "text": "Edmond",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Dantès",
+              "kind": "name"
+            },
+            {
+              "chapter": 30,
+              "offset": 10,
+              "text": "the Count",
+              "kind": "name"
+            },
+            {
+              "chapter": 30,
+              "offset": 50,
+              "text": "Monte-Cristo",
+              "kind": "name"
+            },
+            {
+              "chapter": 31,
+              "offset": 10,
+              "text": "Edmond",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 31,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p31",
+            "candidate_id": "monte-cristo",
+            "chapter": 31,
+            "decision": "bound",
+            "character": "edmond"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "count",
+              "edmond"
+            ],
+            "basis": "shared_lines",
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "one-character-under-two-names-not-reached",
+      "rules": [
+        "I8"
+      ],
+      "description": "The same link while chapter 31 is not reached: withheld, the binding unchanged.",
+      "characters": [
+        {
+          "logical_character_id": "edmond",
+          "labels": [
+            "Edmond"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Edmond"
+            },
+            {
+              "chapter": 1,
+              "offset": 40,
+              "text": "Edmond"
+            },
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Dantès"
+            }
+          ],
+          "heard": true
+        },
+        {
+          "logical_character_id": "count",
+          "labels": [
+            "the Count"
+          ],
+          "anchors": [
+            {
+              "chapter": 30,
+              "offset": 10,
+              "text": "the Count"
+            },
+            {
+              "chapter": 30,
+              "offset": 50,
+              "text": "Monte-Cristo"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p31",
+          "candidate_id": "monte-cristo",
+          "used_by": [
+            31
+          ],
+          "labels": [
+            "Edmond",
+            "the Count"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Edmond",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 40,
+              "text": "Edmond",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Dantès",
+              "kind": "name"
+            },
+            {
+              "chapter": 30,
+              "offset": 10,
+              "text": "the Count",
+              "kind": "name"
+            },
+            {
+              "chapter": 30,
+              "offset": 50,
+              "text": "Monte-Cristo",
+              "kind": "name"
+            },
+            {
+              "chapter": 31,
+              "offset": 10,
+              "text": "Edmond",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 30,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p31",
+            "candidate_id": "monte-cristo",
+            "chapter": 31,
+            "decision": "bound",
+            "character": "edmond"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "count",
+              "edmond"
+            ],
+            "basis": "shared_lines",
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "label-changed-lines-did-not",
+      "rules": [
+        "I1"
+      ],
+      "description": "A new label over the same lines still binds.",
+      "characters": [
+        {
+          "logical_character_id": "edmond",
+          "labels": [
+            "Edmond"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Edmond"
+            },
+            {
+              "chapter": 1,
+              "offset": 40,
+              "text": "Edmond"
+            },
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Dantès"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p2",
+          "candidate_id": "dantes",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Edmond Dantès"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Edmond",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 40,
+              "text": "Edmond",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Dantès",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 2,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p2",
+            "candidate_id": "dantes",
+            "chapter": 2,
+            "decision": "bound",
+            "character": "edmond"
+          }
+        ],
+        "proposals": []
+      }
+    },
+    {
+      "id": "split",
+      "rules": [
+        "I1"
+      ],
+      "description": "One analysis splits an accepted character: the stronger part keeps the entry, the other is split off.",
+      "characters": [
+        {
+          "logical_character_id": "catherine",
+          "labels": [
+            "Catherine"
+          ],
+          "anchors": [
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Catherine"
+            },
+            {
+              "chapter": 2,
+              "offset": 30,
+              "text": "Cathy"
+            },
+            {
+              "chapter": 2,
+              "offset": 60,
+              "text": "Catherine"
+            },
+            {
+              "chapter": 2,
+              "offset": 80,
+              "text": "Cathy"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p2",
+          "candidate_id": "mother",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Catherine"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Catherine",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 60,
+              "text": "Catherine",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "p2",
+          "candidate_id": "daughter",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Cathy"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 30,
+              "text": "Cathy",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 80,
+              "text": "Cathy",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 2,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p2",
+            "candidate_id": "mother",
+            "chapter": 2,
+            "decision": "bound",
+            "character": "catherine"
+          },
+          {
+            "analysis": "p2",
+            "candidate_id": "daughter",
+            "chapter": 2,
+            "decision": "split",
+            "character": "catherine"
+          }
+        ],
+        "proposals": []
+      }
+    },
+    {
+      "id": "per-chapter-candidates-do-not-compete",
+      "rules": [
+        "I1"
+      ],
+      "description": "Candidates of one analysis used by different chapters each bind in their own chapter.",
+      "characters": [
+        {
+          "logical_character_id": "marie",
+          "labels": [
+            "Marie"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Marie"
+            },
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Marie"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "book",
+          "candidate_id": "marie-1",
+          "used_by": [
+            1
+          ],
+          "labels": [
+            "Marie"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Marie",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "book",
+          "candidate_id": "marie-2",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Marie"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Marie",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 2,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "book",
+            "candidate_id": "marie-1",
+            "chapter": 1,
+            "decision": "bound",
+            "character": "marie"
+          },
+          {
+            "analysis": "book",
+            "candidate_id": "marie-2",
+            "chapter": 2,
+            "decision": "bound",
+            "character": "marie"
+          }
+        ],
+        "proposals": []
+      }
+    },
+    {
+      "id": "description-only-speaker-in-two-chapters",
+      "rules": [
+        "I9"
+      ],
+      "description": "The waiters of chapters 3 and 17 are two identities, even when one analysis groups them.",
+      "characters": [
+        {
+          "logical_character_id": "waiter-3",
+          "labels": [
+            "the waiter"
+          ],
+          "anchors": [
+            {
+              "chapter": 3,
+              "offset": 10,
+              "text": "the waiter"
+            },
+            {
+              "chapter": 3,
+              "offset": 40,
+              "text": "the waiter"
+            }
+          ],
+          "heard": true,
+          "scope_chapter": 3
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p3",
+          "candidate_id": "waiter-3b",
+          "used_by": [
+            3
+          ],
+          "labels": [
+            "the waiter"
+          ],
+          "evidence": [
+            {
+              "chapter": 3,
+              "offset": 10,
+              "text": "the waiter",
+              "kind": "description"
+            },
+            {
+              "chapter": 3,
+              "offset": 40,
+              "text": "the waiter",
+              "kind": "description"
+            }
+          ]
+        },
+        {
+          "analysis": "p17",
+          "candidate_id": "waiter-17",
+          "used_by": [
+            17
+          ],
+          "labels": [
+            "the waiter"
+          ],
+          "evidence": [
+            {
+              "chapter": 17,
+              "offset": 10,
+              "text": "the waiter",
+              "kind": "description"
+            }
+          ]
+        },
+        {
+          "analysis": "book",
+          "candidate_id": "waiters",
+          "used_by": [
+            17
+          ],
+          "labels": [
+            "the waiter"
+          ],
+          "evidence": [
+            {
+              "chapter": 3,
+              "offset": 10,
+              "text": "the waiter",
+              "kind": "description"
+            },
+            {
+              "chapter": 3,
+              "offset": 40,
+              "text": "the waiter",
+              "kind": "description"
+            },
+            {
+              "chapter": 17,
+              "offset": 10,
+              "text": "the waiter",
+              "kind": "description"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 17,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p3",
+            "candidate_id": "waiter-3b",
+            "chapter": 3,
+            "decision": "bound",
+            "character": "waiter-3"
+          },
+          {
+            "analysis": "p17",
+            "candidate_id": "waiter-17",
+            "chapter": 17,
+            "decision": "description_scoped"
+          },
+          {
+            "analysis": "book",
+            "candidate_id": "waiters",
+            "chapter": 17,
+            "decision": "description_scoped"
+          }
+        ],
+        "proposals": []
+      }
+    },
+    {
+      "id": "description-scoped-speaker-named-later",
+      "rules": [
+        "I9"
+      ],
+      "description": "\"The girl\" of chapter 1 grouped with Anna of chapter 5 is a question, not a binding across chapters.",
+      "characters": [
+        {
+          "logical_character_id": "girl",
+          "labels": [
+            "the girl"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "the girl"
+            },
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "the girl"
+            }
+          ],
+          "heard": true,
+          "scope_chapter": 1
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p5",
+          "candidate_id": "anna",
+          "used_by": [
+            5
+          ],
+          "labels": [
+            "Anna"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "the girl",
+              "kind": "description"
+            },
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "the girl",
+              "kind": "description"
+            },
+            {
+              "chapter": 5,
+              "offset": 10,
+              "text": "Anna",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 5,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p5",
+            "candidate_id": "anna",
+            "chapter": 5,
+            "decision": "derived"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "girl",
+              "~p5/anna"
+            ],
+            "basis": "shared_lines",
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "book-wide-candidate-keeps-scoped-speakers-lines",
+      "rules": [
+        "I9",
+        "I10"
+      ],
+      "description": "A book-wide candidate over a heard description-scoped speaker's lines and a later name is that speaker in her chapter only.",
+      "characters": [
+        {
+          "logical_character_id": "girl",
+          "labels": [
+            "the girl"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "the girl"
+            },
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "the girl"
+            }
+          ],
+          "heard": true,
+          "scope_chapter": 1
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "book",
+          "candidate_id": "anna",
+          "used_by": [
+            1,
+            5
+          ],
+          "labels": [
+            "Anna"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "the girl",
+              "kind": "description"
+            },
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "the girl",
+              "kind": "description"
+            },
+            {
+              "chapter": 5,
+              "offset": 10,
+              "text": "Anna",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 1,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "book",
+            "candidate_id": "anna",
+            "chapter": null,
+            "decision": "bound",
+            "character": "girl"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "girl",
+              "~book/anna"
+            ],
+            "basis": "shared_lines",
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "merge-evidence-beyond-horizon",
+      "rules": [
+        "I4",
+        "I8"
+      ],
+      "description": "A link between 'the stranger' and Lord Ashby resting on chapter 20 is withheld at chapter 19.",
+      "characters": [
+        {
+          "logical_character_id": "stranger",
+          "labels": [
+            "the stranger"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "the stranger"
+            },
+            {
+              "chapter": 1,
+              "offset": 60,
+              "text": "Stranger"
+            }
+          ],
+          "heard": true
+        },
+        {
+          "logical_character_id": "ashby",
+          "labels": [
+            "Lord Ashby"
+          ],
+          "anchors": [
+            {
+              "chapter": 5,
+              "offset": 10,
+              "text": "Lord Ashby"
+            },
+            {
+              "chapter": 5,
+              "offset": 40,
+              "text": "Ashby"
+            },
+            {
+              "chapter": 6,
+              "offset": 10,
+              "text": "Ashby"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p20",
+          "candidate_id": "ashby-20",
+          "used_by": [
+            20
+          ],
+          "labels": [
+            "Lord Ashby"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "the stranger",
+              "kind": "description"
+            },
+            {
+              "chapter": 1,
+              "offset": 60,
+              "text": "Stranger",
+              "kind": "name"
+            },
+            {
+              "chapter": 5,
+              "offset": 10,
+              "text": "Lord Ashby",
+              "kind": "name"
+            },
+            {
+              "chapter": 5,
+              "offset": 40,
+              "text": "Ashby",
+              "kind": "name"
+            },
+            {
+              "chapter": 6,
+              "offset": 10,
+              "text": "Ashby",
+              "kind": "name"
+            },
+            {
+              "chapter": 20,
+              "offset": 10,
+              "text": "Ashby",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 19,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p20",
+            "candidate_id": "ashby-20",
+            "chapter": 20,
+            "decision": "bound",
+            "character": "ashby"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "ashby",
+              "stranger"
+            ],
+            "basis": "shared_lines",
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "merge-evidence-reached",
+      "rules": [
+        "I4",
+        "I8"
+      ],
+      "description": "...and is proposed, never merged, once chapter 20 is reached.",
+      "characters": [
+        {
+          "logical_character_id": "stranger",
+          "labels": [
+            "the stranger"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "the stranger"
+            },
+            {
+              "chapter": 1,
+              "offset": 60,
+              "text": "Stranger"
+            }
+          ],
+          "heard": true
+        },
+        {
+          "logical_character_id": "ashby",
+          "labels": [
+            "Lord Ashby"
+          ],
+          "anchors": [
+            {
+              "chapter": 5,
+              "offset": 10,
+              "text": "Lord Ashby"
+            },
+            {
+              "chapter": 5,
+              "offset": 40,
+              "text": "Ashby"
+            },
+            {
+              "chapter": 6,
+              "offset": 10,
+              "text": "Ashby"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p20",
+          "candidate_id": "ashby-20",
+          "used_by": [
+            20
+          ],
+          "labels": [
+            "Lord Ashby"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "the stranger",
+              "kind": "description"
+            },
+            {
+              "chapter": 1,
+              "offset": 60,
+              "text": "Stranger",
+              "kind": "name"
+            },
+            {
+              "chapter": 5,
+              "offset": 10,
+              "text": "Lord Ashby",
+              "kind": "name"
+            },
+            {
+              "chapter": 5,
+              "offset": 40,
+              "text": "Ashby",
+              "kind": "name"
+            },
+            {
+              "chapter": 6,
+              "offset": 10,
+              "text": "Ashby",
+              "kind": "name"
+            },
+            {
+              "chapter": 20,
+              "offset": 10,
+              "text": "Ashby",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 20,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p20",
+            "candidate_id": "ashby-20",
+            "chapter": 20,
+            "decision": "bound",
+            "character": "ashby"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "ashby",
+              "stranger"
+            ],
+            "basis": "shared_lines",
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "heard-character-and-lookalike-candidate",
+      "rules": [
+        "I1",
+        "I8"
+      ],
+      "description": "A heard character and an unheard candidate with the same name and no shared line: a proposal.",
+      "characters": [
+        {
+          "logical_character_id": "marie",
+          "labels": [
+            "Marie"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Marie"
+            },
+            {
+              "chapter": 1,
+              "offset": 50,
+              "text": "Marie"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p2",
+          "candidate_id": "marie-2",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Marie"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Marie",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 2,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p2",
+            "candidate_id": "marie-2",
+            "chapter": 2,
+            "decision": "derived"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "marie",
+              "~p2/marie-2"
+            ],
+            "basis": "same_label",
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "unaccepted-strong-merge",
+      "rules": [
+        "I5"
+      ],
+      "description": "Unaccepted candidates of two analyses over the same chapter-1 lines merge: the later joins the earlier.",
+      "characters": [],
+      "candidates": [
+        {
+          "analysis": "p1",
+          "candidate_id": "pierre-a",
+          "used_by": [
+            1
+          ],
+          "labels": [
+            "Pierre"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "Pierre",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "p2",
+          "candidate_id": "pierre-b",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Pierre"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Pierre",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 1,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p1",
+            "candidate_id": "pierre-a",
+            "chapter": 1,
+            "decision": "derived"
+          },
+          {
+            "analysis": "p2",
+            "candidate_id": "pierre-b",
+            "chapter": 2,
+            "decision": "merged",
+            "into": "~p1/pierre-a"
+          }
+        ],
+        "proposals": []
+      }
+    },
+    {
+      "id": "shared-label-alone-merges-nothing",
+      "rules": [
+        "I5",
+        "I6"
+      ],
+      "description": "A later analysis joins the earlier identity before anything is heard; a third Pierre sharing no line stays apart.",
+      "characters": [],
+      "candidates": [
+        {
+          "analysis": "p1",
+          "candidate_id": "pierre-a",
+          "used_by": [
+            1
+          ],
+          "labels": [
+            "Pierre"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "Pierre",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "p2",
+          "candidate_id": "pierre-b",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Pierre"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Pierre",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "p3",
+          "candidate_id": "pierre-c",
+          "used_by": [
+            3
+          ],
+          "labels": [
+            "Pierre"
+          ],
+          "evidence": [
+            {
+              "chapter": 3,
+              "offset": 10,
+              "text": "Pierre",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": null,
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p1",
+            "candidate_id": "pierre-a",
+            "chapter": 1,
+            "decision": "derived"
+          },
+          {
+            "analysis": "p2",
+            "candidate_id": "pierre-b",
+            "chapter": 2,
+            "decision": "merged",
+            "into": "~p1/pierre-a"
+          },
+          {
+            "analysis": "p3",
+            "candidate_id": "pierre-c",
+            "chapter": 3,
+            "decision": "derived"
+          }
+        ],
+        "proposals": []
+      }
+    },
+    {
+      "id": "later-grouping-never-moves-earlier",
+      "rules": [
+        "I6"
+      ],
+      "description": "Chapter 20's analysis groups Busoni with the Count: the later candidate joins Busoni, never the reverse.",
+      "characters": [],
+      "candidates": [
+        {
+          "analysis": "p2",
+          "candidate_id": "busoni-2",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Busoni"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Busoni",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 40,
+              "text": "Busoni",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "p20",
+          "candidate_id": "count-20",
+          "used_by": [
+            20
+          ],
+          "labels": [
+            "Monte-Cristo"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Busoni",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 40,
+              "text": "Busoni",
+              "kind": "name"
+            },
+            {
+              "chapter": 20,
+              "offset": 10,
+              "text": "Monte-Cristo",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 25,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p2",
+            "candidate_id": "busoni-2",
+            "chapter": 2,
+            "decision": "derived"
+          },
+          {
+            "analysis": "p20",
+            "candidate_id": "count-20",
+            "chapter": 20,
+            "decision": "merged",
+            "into": "~p2/busoni-2"
+          }
+        ],
+        "proposals": []
+      }
+    },
+    {
+      "id": "later-grouping-of-two-earlier-identities",
+      "rules": [
+        "I5",
+        "I6"
+      ],
+      "description": "Chapter 20's analysis groups Edmond (chapter 1) and Busoni (chapter 2); the listener is in chapter 3. Busoni is not merged into Edmond, and the later candidate, strongly overlapping two earlier identities, joins neither.",
+      "characters": [],
+      "candidates": [
+        {
+          "analysis": "p1",
+          "candidate_id": "edmond-1",
+          "used_by": [
+            1
+          ],
+          "labels": [
+            "Edmond"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Edmond",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 40,
+              "text": "Edmond",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "p2",
+          "candidate_id": "busoni-2",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "l'abbé Busoni"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Busoni",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 40,
+              "text": "Busoni",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "p20",
+          "candidate_id": "count-20",
+          "used_by": [
+            20
+          ],
+          "labels": [
+            "Edmond",
+            "Busoni",
+            "Monte-Cristo"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Edmond",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 40,
+              "text": "Edmond",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Busoni",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 40,
+              "text": "Busoni",
+              "kind": "name"
+            },
+            {
+              "chapter": 20,
+              "offset": 10,
+              "text": "Monte-Cristo",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 3,
+        "offset": 0
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p1",
+            "candidate_id": "edmond-1",
+            "chapter": 1,
+            "decision": "derived"
+          },
+          {
+            "analysis": "p2",
+            "candidate_id": "busoni-2",
+            "chapter": 2,
+            "decision": "derived"
+          },
+          {
+            "analysis": "p20",
+            "candidate_id": "count-20",
+            "chapter": 20,
+            "decision": "derived"
+          }
+        ],
+        "proposals": []
+      }
+    },
+    {
+      "id": "later-grouping-proposal-rests-on-its-last-line",
+      "rules": [
+        "I6",
+        "I8"
+      ],
+      "description": "Edmond is heard; chapter 20's grouping links him to Busoni's lines. The question rests on chapter 20 and is not shown at chapter 3.",
+      "characters": [
+        {
+          "logical_character_id": "edmond",
+          "labels": [
+            "Edmond"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Edmond"
+            },
+            {
+              "chapter": 1,
+              "offset": 40,
+              "text": "Edmond"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p2",
+          "candidate_id": "busoni-2",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "l'abbé Busoni"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Busoni",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 40,
+              "text": "Busoni",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "p20",
+          "candidate_id": "count-20",
+          "used_by": [
+            20
+          ],
+          "labels": [
+            "Monte-Cristo"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Edmond",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 40,
+              "text": "Edmond",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Busoni",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 40,
+              "text": "Busoni",
+              "kind": "name"
+            },
+            {
+              "chapter": 20,
+              "offset": 10,
+              "text": "Monte-Cristo",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 3,
+        "offset": 0
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p2",
+            "candidate_id": "busoni-2",
+            "chapter": 2,
+            "decision": "derived"
+          },
+          {
+            "analysis": "p20",
+            "candidate_id": "count-20",
+            "chapter": 20,
+            "decision": "bound",
+            "character": "edmond"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "edmond",
+              "~p2/busoni-2"
+            ],
+            "basis": "shared_lines",
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "earlier-lines-bind-a-later-analysis",
+      "rules": [
+        "I1"
+      ],
+      "description": "A later analysis whose new chapter-2 lines share nothing still binds by its chapter-1 lines.",
+      "characters": [
+        {
+          "logical_character_id": "pierre",
+          "labels": [
+            "Pierre"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Pierre"
+            },
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "Pierre"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p2",
+          "candidate_id": "pierre-b",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "P."
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "P.",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 20,
+              "text": "P.",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 2,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p2",
+            "candidate_id": "pierre-b",
+            "chapter": 2,
+            "decision": "bound",
+            "character": "pierre"
+          }
+        ],
+        "proposals": []
+      }
+    },
+    {
+      "id": "strong-link-to-bound-candidate-is-a-proposal",
+      "rules": [
+        "I4",
+        "I5"
+      ],
+      "description": "An unaccepted candidate strongly linked to an accepted character's candidate is proposed, never merged; one proposal per pair and basis.",
+      "characters": [
+        {
+          "logical_character_id": "pierre",
+          "labels": [
+            "Pierre"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Pierre"
+            },
+            {
+              "chapter": 1,
+              "offset": 20,
+              "text": "Pierre"
+            },
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "Pierre"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p1",
+          "candidate_id": "pierre-a",
+          "used_by": [
+            1
+          ],
+          "labels": [
+            "Pierre"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 20,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 40,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 50,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 60,
+              "text": "Pierre",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "p2",
+          "candidate_id": "pierre-b",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Pierre"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 40,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 50,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 60,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Pierre",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 2,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p1",
+            "candidate_id": "pierre-a",
+            "chapter": 1,
+            "decision": "bound",
+            "character": "pierre"
+          },
+          {
+            "analysis": "p2",
+            "candidate_id": "pierre-b",
+            "chapter": 2,
+            "decision": "derived"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "pierre",
+              "~p2/pierre-b"
+            ],
+            "basis": "shared_lines",
+            "reached": true
+          },
+          {
+            "parties": [
+              "pierre",
+              "~p2/pierre-b"
+            ],
+            "basis": "same_label",
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "tie-binds-neither",
+      "rules": [
+        "I2",
+        "I11"
+      ],
+      "description": "A candidate holding exactly half of its lines from each of two characters is neither; the two are proposed, and its own label is a question too.",
+      "characters": [
+        {
+          "logical_character_id": "pierre",
+          "labels": [
+            "Pierre"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Pierre"
+            }
+          ],
+          "heard": true
+        },
+        {
+          "logical_character_id": "paul",
+          "labels": [
+            "Paul"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "Paul"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p1",
+          "candidate_id": "both",
+          "used_by": [
+            1
+          ],
+          "labels": [
+            "Pierre"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 30,
+              "text": "Paul",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 2,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p1",
+            "candidate_id": "both",
+            "chapter": 1,
+            "decision": "derived"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "paul",
+              "pierre"
+            ],
+            "basis": "shared_lines",
+            "reached": true
+          },
+          {
+            "parties": [
+              "pierre",
+              "~p1/both"
+            ],
+            "basis": "same_label",
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "later-analysis-leaves-heard-characters",
+      "rules": [
+        "I6",
+        "I8"
+      ],
+      "description": "Chapters 2 and 3 arrive while the listener is in chapter 1: chapter 1's decisions are unchanged and nothing about the new chapters is asked.",
+      "characters": [
+        {
+          "logical_character_id": "marie",
+          "labels": [
+            "Marie"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Marie"
+            },
+            {
+              "chapter": 1,
+              "offset": 40,
+              "text": "Marie"
+            }
+          ],
+          "heard": true
+        },
+        {
+          "logical_character_id": "pierre",
+          "labels": [
+            "Pierre"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 20,
+              "text": "Pierre"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p1",
+          "candidate_id": "marie-1",
+          "used_by": [
+            1
+          ],
+          "labels": [
+            "Marie"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Marie",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 40,
+              "text": "Marie",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "p1",
+          "candidate_id": "pierre-1",
+          "used_by": [
+            1
+          ],
+          "labels": [
+            "Pierre"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 20,
+              "text": "Pierre",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "p2",
+          "candidate_id": "marie-1-2",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Marie",
+            "Mme Arnoux"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Marie",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 40,
+              "text": "Marie",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Mme Arnoux",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "p2",
+          "candidate_id": "rosanette",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Rosanette"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 30,
+              "text": "Rosanette",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "p3",
+          "candidate_id": "the-stranger",
+          "used_by": [
+            3
+          ],
+          "labels": [
+            "the stranger"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Marie",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 20,
+              "text": "Pierre",
+              "kind": "name"
+            },
+            {
+              "chapter": 3,
+              "offset": 50,
+              "text": "Stranger",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 1,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p1",
+            "candidate_id": "marie-1",
+            "chapter": 1,
+            "decision": "bound",
+            "character": "marie"
+          },
+          {
+            "analysis": "p1",
+            "candidate_id": "pierre-1",
+            "chapter": 1,
+            "decision": "bound",
+            "character": "pierre"
+          },
+          {
+            "analysis": "p2",
+            "candidate_id": "marie-1-2",
+            "chapter": 2,
+            "decision": "bound",
+            "character": "marie"
+          },
+          {
+            "analysis": "p2",
+            "candidate_id": "rosanette",
+            "chapter": 2,
+            "decision": "derived"
+          },
+          {
+            "analysis": "p3",
+            "candidate_id": "the-stranger",
+            "chapter": 3,
+            "decision": "derived"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "marie",
+              "pierre"
+            ],
+            "basis": "shared_lines",
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "explicit-binding-without-evidence",
+      "rules": [
+        "I1"
+      ],
+      "description": "An explicit listener binding of one candidate of one analysis holds without any line.",
+      "characters": [
+        {
+          "logical_character_id": "jane",
+          "labels": [
+            "Miss Bennet"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Miss Bennet"
+            }
+          ],
+          "heard": true,
+          "distinct_from": [
+            "lizzy"
+          ]
+        },
+        {
+          "logical_character_id": "lizzy",
+          "labels": [
+            "Miss Bennet"
+          ],
+          "anchors": [
+            {
+              "chapter": 3,
+              "offset": 10,
+              "text": "Miss Bennet"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p9",
+          "candidate_id": "no-evidence",
+          "used_by": [
+            9
+          ],
+          "labels": [
+            "Someone"
+          ],
+          "evidence": [],
+          "explicit": "lizzy"
+        }
+      ],
+      "horizon": {
+        "chapter": 4,
+        "offset": 0
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p9",
+            "candidate_id": "no-evidence",
+            "chapter": 9,
+            "decision": "explicit",
+            "character": "lizzy"
+          }
+        ],
+        "proposals": []
+      }
+    },
+    {
+      "id": "separated-pair-not-asked-again",
+      "rules": [
+        "I12"
+      ],
+      "description": "Two same-named characters the listener separated are not proposed again.",
+      "characters": [
+        {
+          "logical_character_id": "jane",
+          "labels": [
+            "Miss Bennet"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Miss Bennet"
+            }
+          ],
+          "heard": true,
+          "distinct_from": [
+            "lizzy"
+          ]
+        },
+        {
+          "logical_character_id": "lizzy",
+          "labels": [
+            "Miss Bennet"
+          ],
+          "anchors": [
+            {
+              "chapter": 3,
+              "offset": 10,
+              "text": "Miss Bennet"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [],
+      "horizon": {
+        "chapter": 4,
+        "offset": 0
+      },
+      "expected": {
+        "identities": [],
+        "proposals": []
+      }
+    },
+    {
+      "id": "explicit-binding-respects-description-scope",
+      "rules": [
+        "I9"
+      ],
+      "description": "A description-scoped character is not bound explicitly from another chapter.",
+      "characters": [
+        {
+          "logical_character_id": "waiter",
+          "labels": [
+            "the waiter"
+          ],
+          "anchors": [
+            {
+              "chapter": 3,
+              "offset": 10,
+              "text": "the waiter"
+            }
+          ],
+          "heard": true,
+          "scope_chapter": 3
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p17",
+          "candidate_id": "waiter-17",
+          "used_by": [
+            17
+          ],
+          "labels": [
+            "the waiter"
+          ],
+          "evidence": [
+            {
+              "chapter": 17,
+              "offset": 10,
+              "text": "the waiter",
+              "kind": "description"
+            }
+          ],
+          "explicit": "waiter"
+        }
+      ],
+      "horizon": {
+        "chapter": 4,
+        "offset": 0
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p17",
+            "candidate_id": "waiter-17",
+            "chapter": 17,
+            "decision": "description_scoped"
+          }
+        ],
+        "proposals": []
+      }
+    }
+  ],
+  "accept_cast_cases": [
+    {
+      "id": "absorbs-another-accepted-character",
+      "rules": [
+        "I4"
+      ],
+      "description": "Mapping a candidate that holds Marie's and Anna's lines onto Anna would absorb Marie: refused without confirmed_merge.",
+      "characters": [
+        {
+          "logical_character_id": "marie",
+          "labels": [
+            "Marie"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 0,
+              "text": "Marie"
+            },
+            {
+              "chapter": 1,
+              "offset": 27,
+              "text": "Marie"
+            },
+            {
+              "chapter": 1,
+              "offset": 45,
+              "text": "Marie"
+            }
+          ],
+          "heard": true
+        },
+        {
+          "logical_character_id": "anna",
+          "labels": [
+            "Anna"
+          ],
+          "anchors": [
+            {
+              "chapter": 2,
+              "offset": 0,
+              "text": "Marie"
+            },
+            {
+              "chapter": 2,
+              "offset": 26,
+              "text": "Marie"
+            }
+          ],
+          "heard": false
+        }
+      ],
+      "candidate": {
+        "analysis": "p1",
+        "candidate_id": "both",
+        "used_by": [],
+        "labels": [
+          "Anna"
+        ],
+        "evidence": [
+          {
+            "chapter": 1,
+            "offset": 0,
+            "text": "Marie",
+            "kind": "name"
+          },
+          {
+            "chapter": 1,
+            "offset": 27,
+            "text": "Marie",
+            "kind": "name"
+          },
+          {
+            "chapter": 1,
+            "offset": 45,
+            "text": "Marie",
+            "kind": "name"
+          },
+          {
+            "chapter": 2,
+            "offset": 0,
+            "text": "Marie",
+            "kind": "name"
+          },
+          {
+            "chapter": 2,
+            "offset": 26,
+            "text": "Marie",
+            "kind": "name"
+          }
+        ]
+      },
+      "mapping": {
+        "logical_character_id": "anna"
+      },
+      "expected": {
+        "accepted": false,
+        "error": "invalid_input",
+        "reason": "unconfirmed_merge"
+      }
+    },
+    {
+      "id": "absorbs-another-accepted-character-confirmed",
+      "rules": [
+        "I4"
+      ],
+      "description": "The same mapping with confirmed_merge from the listener is accepted.",
+      "characters": [
+        {
+          "logical_character_id": "marie",
+          "labels": [
+            "Marie"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 0,
+              "text": "Marie"
+            },
+            {
+              "chapter": 1,
+              "offset": 27,
+              "text": "Marie"
+            },
+            {
+              "chapter": 1,
+              "offset": 45,
+              "text": "Marie"
+            }
+          ],
+          "heard": true
+        },
+        {
+          "logical_character_id": "anna",
+          "labels": [
+            "Anna"
+          ],
+          "anchors": [
+            {
+              "chapter": 2,
+              "offset": 0,
+              "text": "Marie"
+            },
+            {
+              "chapter": 2,
+              "offset": 26,
+              "text": "Marie"
+            }
+          ],
+          "heard": false
+        }
+      ],
+      "candidate": {
+        "analysis": "p1",
+        "candidate_id": "both",
+        "used_by": [],
+        "labels": [
+          "Anna"
+        ],
+        "evidence": [
+          {
+            "chapter": 1,
+            "offset": 0,
+            "text": "Marie",
+            "kind": "name"
+          },
+          {
+            "chapter": 1,
+            "offset": 27,
+            "text": "Marie",
+            "kind": "name"
+          },
+          {
+            "chapter": 1,
+            "offset": 45,
+            "text": "Marie",
+            "kind": "name"
+          },
+          {
+            "chapter": 2,
+            "offset": 0,
+            "text": "Marie",
+            "kind": "name"
+          },
+          {
+            "chapter": 2,
+            "offset": 26,
+            "text": "Marie",
+            "kind": "name"
+          }
+        ]
+      },
+      "mapping": {
+        "logical_character_id": "anna",
+        "confirmed_merge": true
+      },
+      "expected": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "no-shared-line-with-target",
+      "rules": [
+        "I4"
+      ],
+      "description": "Chapter 2's Marie, sharing no line with the heard Marie, cannot be mapped onto her without confirmation.",
+      "characters": [
+        {
+          "logical_character_id": "marie",
+          "labels": [
+            "Marie"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 0,
+              "text": "Marie"
+            },
+            {
+              "chapter": 1,
+              "offset": 27,
+              "text": "Marie"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidate": {
+        "analysis": "p2",
+        "candidate_id": "marie-2",
+        "used_by": [],
+        "labels": [
+          "Marie"
+        ],
+        "evidence": [
+          {
+            "chapter": 2,
+            "offset": 0,
+            "text": "Marie",
+            "kind": "name"
+          },
+          {
+            "chapter": 2,
+            "offset": 26,
+            "text": "Marie",
+            "kind": "name"
+          }
+        ]
+      },
+      "mapping": {
+        "logical_character_id": "marie"
+      },
+      "expected": {
+        "accepted": false,
+        "error": "invalid_input",
+        "reason": "unconfirmed_merge"
+      }
+    },
+    {
+      "id": "lines-match-target",
+      "rules": [
+        "I1",
+        "I4"
+      ],
+      "description": "A re-analysis of the same lines under another label maps onto the accepted character.",
+      "characters": [
+        {
+          "logical_character_id": "marie",
+          "labels": [
+            "Marie"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 0,
+              "text": "Marie"
+            },
+            {
+              "chapter": 1,
+              "offset": 27,
+              "text": "Marie"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidate": {
+        "analysis": "p9",
+        "candidate_id": "arnoux",
+        "used_by": [],
+        "labels": [
+          "Mme Arnoux"
+        ],
+        "evidence": [
+          {
+            "chapter": 1,
+            "offset": 0,
+            "text": "Marie",
+            "kind": "name"
+          },
+          {
+            "chapter": 1,
+            "offset": 27,
+            "text": "Marie",
+            "kind": "name"
+          }
+        ]
+      },
+      "mapping": {
+        "logical_character_id": "marie"
+      },
+      "expected": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "equal-name-new-character",
+      "rules": [
+        "I1"
+      ],
+      "description": "Another Marie with the same candidate id and none of the heard lines becomes a new character.",
+      "characters": [
+        {
+          "logical_character_id": "marie",
+          "labels": [
+            "Marie"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 0,
+              "text": "Marie"
+            },
+            {
+              "chapter": 1,
+              "offset": 27,
+              "text": "Marie"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidate": {
+        "analysis": "p2",
+        "candidate_id": "candidate-4f2a9c0d6b1e",
+        "used_by": [],
+        "labels": [
+          "Marie"
+        ],
+        "evidence": [
+          {
+            "chapter": 2,
+            "offset": 0,
+            "text": "Marie",
+            "kind": "name"
+          },
+          {
+            "chapter": 2,
+            "offset": 26,
+            "text": "Marie",
+            "kind": "name"
+          }
+        ]
+      },
+      "mapping": {
+        "logical_character_id": "daughter"
+      },
+      "expected": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "new-id-for-accepted-lines",
+      "rules": [
+        "I4"
+      ],
+      "description": "A new id for a candidate whose lines are an accepted character's is refused.",
+      "characters": [
+        {
+          "logical_character_id": "marie",
+          "labels": [
+            "Marie"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 0,
+              "text": "Marie"
+            },
+            {
+              "chapter": 1,
+              "offset": 27,
+              "text": "Marie"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidate": {
+        "analysis": "p9",
+        "candidate_id": "x",
+        "used_by": [],
+        "labels": [
+          "Marie"
+        ],
+        "evidence": [
+          {
+            "chapter": 1,
+            "offset": 0,
+            "text": "Marie",
+            "kind": "name"
+          },
+          {
+            "chapter": 1,
+            "offset": 27,
+            "text": "Marie",
+            "kind": "name"
+          }
+        ]
+      },
+      "mapping": {
+        "logical_character_id": "someone-else"
+      },
+      "expected": {
+        "accepted": false,
+        "error": "invalid_input",
+        "reason": "lines_of_accepted_character"
+      }
+    }
+  ],
+  "promotion_cases": [
+    {
+      "id": "promotion-publishes-only-reached-lines",
+      "rules": [
+        "I3",
+        "I8"
+      ],
+      "description": "Marie of chapter 1's analysis and the chapters 1..2 analysis (which also calls her Mme Arnoux) are one derived identity. Hearing her second line in chapter 1 accepts her: the cast snapshot shows only the reached chapter-1 lines and the name they carry.",
+      "instances": [
+        {
+          "analysis": "p1",
+          "candidate_id": "marie-1",
+          "used_by": [
+            1
+          ],
+          "labels": [
+            "Marie"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 0,
+              "text": "Marie",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 27,
+              "text": "Marie",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 45,
+              "text": "Marie",
+              "kind": "name"
+            }
+          ]
+        },
+        {
+          "analysis": "p2",
+          "candidate_id": "marie-12",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Marie",
+            "Mme Arnoux"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 0,
+              "text": "Marie",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 27,
+              "text": "Marie",
+              "kind": "name"
+            },
+            {
+              "chapter": 1,
+              "offset": 45,
+              "text": "Marie",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 0,
+              "text": "Marie",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 26,
+              "text": "Marie",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 1,
+        "offset": 33
+      },
+      "expected": {
+        "labels": [
+          "Marie"
+        ],
+        "anchors": [
+          {
+            "chapter": 1,
+            "offset": 0,
+            "text": "Marie"
+          },
+          {
+            "chapter": 1,
+            "offset": 27,
+            "text": "Marie"
+          }
+        ],
+        "retained": [
+          {
+            "chapter": 1,
+            "offset": 45,
+            "text": "Marie"
+          },
+          {
+            "chapter": 2,
+            "offset": 0,
+            "text": "Marie"
+          },
+          {
+            "chapter": 2,
+            "offset": 26,
+            "text": "Marie"
+          }
+        ]
+      }
+    },
+    {
+      "id": "promotion-of-description-scoped-speaker",
+      "rules": [
+        "I3",
+        "I9"
+      ],
+      "description": "A description-only speaker heard in chapter 1 is accepted with its chapter-1 lines only.",
+      "instances": [
+        {
+          "analysis": "book",
+          "candidate_id": "someone",
+          "used_by": [
+            1
+          ],
+          "labels": [
+            "Marie",
+            "waiter"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 0,
+              "text": "Marie",
+              "kind": "description"
+            },
+            {
+              "chapter": 3,
+              "offset": 4,
+              "text": "waiter",
+              "kind": "description"
+            },
+            {
+              "chapter": 3,
+              "offset": 33,
+              "text": "waiter",
+              "kind": "description"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 1,
+        "offset": 33
+      },
+      "expected": {
+        "labels": [
+          "Marie"
+        ],
+        "anchors": [
+          {
+            "chapter": 1,
+            "offset": 0,
+            "text": "Marie"
+          }
+        ],
+        "retained": []
+      }
+    }
+  ],
+  "surfacing_cases": [
+    {
+      "id": "rank-cap-one-per-pair",
+      "rules": [
+        "I8"
+      ],
+      "description": "Reached proposals only; one per pair (shared_lines first); ranked by basis, heard parties, then known-at; at most five.",
+      "heard": [
+        "a",
+        "b",
+        "c"
+      ],
+      "horizon": {
+        "chapter": 10,
+        "offset": 0
+      },
+      "proposals": [
+        {
+          "parties": [
+            "a",
+            "b"
+          ],
+          "basis": "same_label",
+          "known_at": {
+            "chapter": 1,
+            "offset": 5
+          }
+        },
+        {
+          "parties": [
+            "a",
+            "b"
+          ],
+          "basis": "shared_lines",
+          "known_at": {
+            "chapter": 4,
+            "offset": 0
+          }
+        },
+        {
+          "parties": [
+            "c",
+            "x"
+          ],
+          "basis": "shared_lines",
+          "known_at": {
+            "chapter": 2,
+            "offset": 0
+          }
+        },
+        {
+          "parties": [
+            "b",
+            "c"
+          ],
+          "basis": "same_label",
+          "known_at": {
+            "chapter": 3,
+            "offset": 0
+          }
+        },
+        {
+          "parties": [
+            "x",
+            "y"
+          ],
+          "basis": "same_label",
+          "known_at": {
+            "chapter": 1,
+            "offset": 0
+          }
+        },
+        {
+          "parties": [
+            "a",
+            "y"
+          ],
+          "basis": "same_label",
+          "known_at": {
+            "chapter": 5,
+            "offset": 0
+          }
+        },
+        {
+          "parties": [
+            "c",
+            "y"
+          ],
+          "basis": "same_label",
+          "known_at": {
+            "chapter": 5,
+            "offset": 0
+          }
+        },
+        {
+          "parties": [
+            "a",
+            "z"
+          ],
+          "basis": "shared_lines",
+          "known_at": {
+            "chapter": 11,
+            "offset": 0
+          }
+        }
+      ],
+      "expected": [
+        [
+          "a",
+          "b"
+        ],
+        [
+          "c",
+          "x"
+        ],
+        [
+          "b",
+          "c"
+        ],
+        [
+          "a",
+          "y"
+        ],
+        [
+          "c",
+          "y"
+        ]
+      ]
+    }
+  ]
+}

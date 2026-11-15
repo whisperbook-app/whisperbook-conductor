@@ -15,23 +15,30 @@
       "segmentation": {
         "schema_id": "whisperbook.segmentation",
         "schema_version": 2,
-        "sha256": "0bdec24a402ff064bbcdddc3bb66feb3918b5c6e92abc5df3f16c066d1471f2e",
+        "sha256": "d27a0c05cf03679b68f9cb818cf24d829c3fa3969e29d9032f1d5d6f50fc31b9",
         "media_type": "application/json",
-        "byte_length": 375
+        "byte_length": 399
       },
       "cast_candidates": {
         "schema_id": "whisperbook.cast_candidates",
         "schema_version": 1,
-        "sha256": "21fc38476ce5e385a90d735a284aa688b9d4245c7ac3d1966a9cfa1d8f93e0a6",
+        "sha256": "55286f6b5b07eea4fd2d48f9155359e9520fbb452139035ba3b9693d226dcf57",
         "media_type": "application/json",
-        "byte_length": 1236
+        "byte_length": 2610
       },
       "accepted_cast": {
         "schema_id": "whisperbook.cast_snapshot",
         "schema_version": 1,
-        "sha256": "d7306d8b919566f9c3f7eb8996197b20050c9391539129b0b7357a741d63c5a2",
+        "sha256": "82ed28958a73fdab15c5c3589db190aad994564f50daa55fa7b78d7b9453d9b5",
         "media_type": "application/json",
-        "byte_length": 475
+        "byte_length": 499
+      },
+      "constraints": {
+        "schema_id": "whisperbook.corrections",
+        "schema_version": 1,
+        "sha256": "d7163386f27b12104a726048d0b5370584561ea75b849289d84377fc10f3cc32",
+        "media_type": "application/json",
+        "byte_length": 548
       },
       "context": [
         {
@@ -41,14 +48,7 @@
           "media_type": "application/json",
           "byte_length": 438
         }
-      ],
-      "constraints": {
-        "schema_id": "whisperbook.corrections",
-        "schema_version": 1,
-        "sha256": "d343ec1157ec788ba341f6c6d152e59b35e4296dd77e1dc20037bc71dda12716",
-        "media_type": "application/json",
-        "byte_length": 524
-      }
+      ]
     },
     "input_artifacts": [
       {
@@ -61,37 +61,37 @@
       {
         "schema_id": "whisperbook.segmentation",
         "schema_version": 2,
-        "sha256": "0bdec24a402ff064bbcdddc3bb66feb3918b5c6e92abc5df3f16c066d1471f2e",
+        "sha256": "d27a0c05cf03679b68f9cb818cf24d829c3fa3969e29d9032f1d5d6f50fc31b9",
         "media_type": "application/json",
-        "byte_length": 375
+        "byte_length": 399
       },
       {
         "schema_id": "whisperbook.cast_candidates",
         "schema_version": 1,
-        "sha256": "21fc38476ce5e385a90d735a284aa688b9d4245c7ac3d1966a9cfa1d8f93e0a6",
+        "sha256": "55286f6b5b07eea4fd2d48f9155359e9520fbb452139035ba3b9693d226dcf57",
         "media_type": "application/json",
-        "byte_length": 1236
+        "byte_length": 2610
       },
       {
         "schema_id": "whisperbook.mentions",
         "schema_version": 2,
-        "sha256": "26dd33aab222ceae5e2fdea9ba102e31fdd1267b00aea9e6ec394ac7c52f8947",
+        "sha256": "d330ff0df80a76429d0be858c59a9e7bb18efbc42e6aad0a3f0f82e2a4746dad",
         "media_type": "application/json",
-        "byte_length": 681
+        "byte_length": 1356
       },
       {
         "schema_id": "whisperbook.mentions",
         "schema_version": 2,
-        "sha256": "e81474641edece3b8472732a63f811447ae57a21415ddf1585768a9cf600d900",
+        "sha256": "e1ce8e0718985bb657ca8370b1f9850ebb0670a391c759d79591958594634e49",
         "media_type": "application/json",
-        "byte_length": 587
+        "byte_length": 743
       },
       {
         "schema_id": "whisperbook.cast_snapshot",
         "schema_version": 1,
-        "sha256": "d7306d8b919566f9c3f7eb8996197b20050c9391539129b0b7357a741d63c5a2",
+        "sha256": "82ed28958a73fdab15c5c3589db190aad994564f50daa55fa7b78d7b9453d9b5",
         "media_type": "application/json",
-        "byte_length": 475
+        "byte_length": 499
       },
       {
         "schema_id": "whisperbook.chapter_slice",
@@ -103,9 +103,9 @@
       {
         "schema_id": "whisperbook.corrections",
         "schema_version": 1,
-        "sha256": "d343ec1157ec788ba341f6c6d152e59b35e4296dd77e1dc20037bc71dda12716",
+        "sha256": "d7163386f27b12104a726048d0b5370584561ea75b849289d84377fc10f3cc32",
         "media_type": "application/json",
-        "byte_length": 524
+        "byte_length": 548
       }
     ],
     "required_features": [

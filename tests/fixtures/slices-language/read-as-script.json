@@ -11,28 +11,28 @@
   "segmentation": {
     "schema_id": "whisperbook.segmentation",
     "schema_version": 2,
-    "sha256": "52d9f895d8670b11b065b82adb826b0f76a46921a985d6b38cad0ffe2ddd86f7",
+    "sha256": "e7c63ea03970639f4f8ca0a2f33b0dcd543649d79404bac2760b86e406a32947",
     "media_type": "application/json",
-    "byte_length": 777
+    "byte_length": 1157
   },
   "attribution": {
     "schema_id": "whisperbook.attribution",
     "schema_version": 2,
-    "sha256": "f8da55c511b06af8aa8242696dc5efae8a20fa27d6524ac512da0c1ee7ad6f75",
+    "sha256": "a0410fef188b3e7edc7cf462ee21570562735df076e92f46e494688099a7687d",
     "media_type": "application/json",
-    "byte_length": 1619
+    "byte_length": 1744
   },
   "voice_assignment": {
     "schema_id": "whisperbook.voice_assignment",
     "schema_version": 1,
-    "sha256": "73001c00b8079392fd01680bf31106cb85971869c803958c1f23898c8a9f832c",
+    "sha256": "42bc113493445d1ae05ea07e88a94bb181d4d097030675156b482d2b47dde748",
     "media_type": "application/json",
-    "byte_length": 675
+    "byte_length": 727
   },
   "chapter_id": "ch1",
   "utterances": [
     {
-      "utterance_id": "u-s1",
+      "utterance_id": "u-2b00641709ac5f61ca375e88",
       "block_id": "b1",
       "range": {
         "start": 0,
@@ -40,12 +40,13 @@
       },
       "text": "Le train entra en gare à l’heure.",
       "speaker_kind": "narrator",
-      "voice_id": "narratrice",
-      "pause_after_ms": 300,
-      "language": "fr"
+      "language": "fr",
+      "pause_after_ms": 250,
+      "voice_id": "narratrice"
     },
     {
-      "utterance_id": "u-s2",
+      "utterance_id": "u-1412ae76cca153e00e891be7",
+      "candidate_id": "candidate-727628e36f6483dbb0c808a4",
       "block_id": "b2",
       "range": {
         "start": 0,
@@ -53,14 +54,13 @@
       },
       "text": "« I am afraid we have missed the last train »",
       "speaker_kind": "candidate",
-      "candidate_id": "c-hugo",
-      "voice_id": "hugo",
-      "pause_after_ms": 300,
       "language": "en",
-      "read_as": "fr"
+      "pause_after_ms": 250,
+      "read_as": "fr",
+      "voice_id": "hugo"
     },
     {
-      "utterance_id": "u-s3",
+      "utterance_id": "u-153dd19d28d098464e2da11e",
       "block_id": "b2",
       "range": {
         "start": 47,
@@ -68,27 +68,26 @@
       },
       "text": ", dit Hugo.",
       "speaker_kind": "narrator",
-      "voice_id": "narratrice",
-      "pause_after_ms": 300,
-      "language": "fr"
+      "language": "fr",
+      "pause_after_ms": 250,
+      "voice_id": "narratrice"
     },
     {
-      "utterance_id": "u-s4",
+      "utterance_id": "u-06a28424f98564524a085e2a",
       "block_id": "b3",
       "range": {
         "start": 0,
         "end": 28
       },
       "text": "Is this the train to Calais?",
-      "speaker_kind": "candidate",
-      "candidate_id": "c-hugo",
-      "voice_id": "hugo",
-      "pause_after_ms": 300,
+      "speaker_kind": "narrator",
       "language": "en",
-      "read_as": "fr"
+      "pause_after_ms": 250,
+      "read_as": "fr",
+      "voice_id": "narratrice"
     },
     {
-      "utterance_id": "u-s5",
+      "utterance_id": "u-3e750e94cb1f8bb841ca4671",
       "block_id": "b4",
       "range": {
         "start": 0,
@@ -96,12 +95,12 @@
       },
       "text": "Mathilde ne répondit pas.",
       "speaker_kind": "narrator",
-      "voice_id": "narratrice",
-      "pause_after_ms": 300,
-      "language": "fr"
+      "language": "fr",
+      "pause_after_ms": 250,
+      "voice_id": "narratrice"
     },
     {
-      "utterance_id": "u-s6a",
+      "utterance_id": "u-6ef04d6598f0cb2906a2df5c",
       "block_id": "b5",
       "range": {
         "start": 0,
@@ -109,26 +108,26 @@
       },
       "text": "Sur le quai, une affiche annonçait ",
       "speaker_kind": "narrator",
-      "voice_id": "narratrice",
-      "pause_after_ms": 0,
-      "language": "fr"
+      "language": "fr",
+      "pause_after_ms": 250,
+      "voice_id": "narratrice"
     },
     {
-      "utterance_id": "u-s6b",
+      "utterance_id": "u-c0ba553c7aee76d29eda3e35",
       "block_id": "b5",
       "range": {
         "start": 36,
         "end": 88
       },
       "text": "« The last train to the coast leaves at midnight »",
-      "speaker_kind": "narrator",
-      "voice_id": "narratrice",
-      "pause_after_ms": 0,
+      "speaker_kind": "unknown",
       "language": "en",
-      "read_as": "fr"
+      "pause_after_ms": 250,
+      "read_as": "fr",
+      "voice_id": "narratrice"
     },
     {
-      "utterance_id": "u-s6c",
+      "utterance_id": "u-fc2b378eb312581e127b9516",
       "block_id": "b5",
       "range": {
         "start": 88,
@@ -136,9 +135,9 @@
       },
       "text": " en lettres rouges.",
       "speaker_kind": "narrator",
-      "voice_id": "narratrice",
-      "pause_after_ms": 300,
-      "language": "fr"
+      "language": "fr",
+      "pause_after_ms": 250,
+      "voice_id": "narratrice"
     }
   ]
 }

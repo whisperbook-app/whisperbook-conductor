@@ -74,6 +74,10 @@ pub struct Line {
     pub span: Span,
     /// Where it starts in the accepted reading; None when it no longer places.
     pub at: Option<Position>,
+    /// Where it ends in the accepted reading (the position of its range end);
+    /// None when it no longer places. A line is reached, and what rests on it
+    /// known, at its end.
+    pub end: Option<Position>,
     /// The mention kind; None for a stored anchor, which does not record it.
     pub kind: Option<MentionKind>,
     pub text: String,
@@ -243,9 +247,23 @@ impl Overlap {
     }
 }
 
-/// True when something known at `known_at` may be shown: the listener has heard past it.
+/// True when something known at `known_at` may be shown: it is reached, at or
+/// before the horizon. Nothing is reached before any heard line.
 pub fn visible(known_at: Position, horizon: Option<Position>) -> bool {
-    horizon.is_some_and(|h| known_at < h)
+    horizon.is_some_and(|h| known_at <= h)
+}
+
+impl Line {
+    /// Where the line ends in the reading. A line whose end does not place
+    /// (a gap in the source map) is taken to end its byte length after its start.
+    pub fn end_position(&self) -> Option<Position> {
+        self.end.or_else(|| {
+            self.at.map(|p| Position {
+                offset: p.offset + (self.span.end - self.span.start),
+                ..p
+            })
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -359,8 +377,9 @@ pub fn description_only(candidate: &Candidate) -> bool {
 fn first_position(lines: &[Line]) -> Option<Position> {
     lines.iter().filter_map(|l| l.at).min()
 }
-fn last_position(lines: &[Line]) -> Option<Position> {
-    lines.iter().filter_map(|l| l.at).max()
+/// When a set of lines is known: the end of its last line.
+fn last_end(lines: &[Line]) -> Option<Position> {
+    lines.iter().filter_map(Line::end_position).max()
 }
 fn sorted(mut lines: Vec<Line>) -> Vec<Line> {
     lines.sort_by_key(|a| (a.span, a.at));
@@ -378,39 +397,52 @@ struct View<'a> {
     /// for a description, that chapter only. Sorted by span.
     lines: Vec<Line>,
     set: Set,
-    /// When its grouping is known: its last line.
+    /// When its grouping is known: the end of its last line.
     known_at: Option<Position>,
     labels: BTreeSet<String>,
+}
+/// The chapter a candidate's lines are scoped to: its chapter, or for a
+/// description-only one used by several chapters, that of its first line.
+fn scope_of(candidate: &Candidate, description: bool) -> Option<usize> {
+    if description {
+        candidate
+            .key
+            .chapter
+            .or(first_position(&candidate.evidence).map(|p| p.chapter))
+    } else {
+        candidate.key.chapter
+    }
+}
+/// A candidate's counted lines: if it is used by one chapter N, its lines in
+/// chapters 1..N; by several (a book-wide analysis), all of them; a
+/// description-only one, those of its chapter. Sorted by span, one per span.
+pub fn counted_lines(candidate: &Candidate) -> Vec<Line> {
+    let description = description_only(candidate);
+    let scope = scope_of(candidate, description);
+    sorted(
+        candidate
+            .evidence
+            .iter()
+            .filter(|l| match (description, candidate.key.chapter) {
+                (true, _) => l.at.is_some_and(|p| Some(p.chapter) == scope),
+                (false, Some(c)) => l.at.is_some_and(|p| p.chapter <= c),
+                (false, None) => true,
+            })
+            .cloned()
+            .collect(),
+    )
 }
 impl<'a> View<'a> {
     fn new(candidate: &'a Candidate) -> Self {
         let description = description_only(candidate);
-        let scope = if description {
-            candidate
-                .key
-                .chapter
-                .or(first_position(&candidate.evidence).map(|p| p.chapter))
-        } else {
-            candidate.key.chapter
-        };
-        let lines = sorted(
-            candidate
-                .evidence
-                .iter()
-                .filter(|l| match (description, candidate.key.chapter) {
-                    (true, _) => l.at.is_some_and(|p| Some(p.chapter) == scope),
-                    (false, Some(c)) => l.at.is_some_and(|p| p.chapter <= c),
-                    (false, None) => true,
-                })
-                .cloned()
-                .collect(),
-        );
+        let scope = scope_of(candidate, description);
+        let lines = counted_lines(candidate);
         Self {
             candidate,
             description,
             scope,
             set: Set::new(&lines),
-            known_at: last_position(&lines),
+            known_at: last_end(&lines),
             labels: labels_of(&candidate.labels),
             lines,
         }
@@ -860,9 +892,15 @@ pub fn decide(situation: &Situation<'_>) -> Vec<Decision> {
             .cloned()
             .collect()
     };
+    // A party's part in a same_label question: the end of its first line
+    // naming the label, else of its first line; None for a party without lines.
     let first_named = |lines: &[Line], label: &str| {
         let found = named(lines, label);
-        first_position(if found.is_empty() { lines } else { &found })
+        if found.is_empty() { lines } else { &found }
+            .iter()
+            .filter(|l| l.at.is_some())
+            .min_by_key(|l| (l.at, l.span))
+            .and_then(Line::end_position)
     };
     let mut derived: BTreeMap<usize, Vec<usize>> = groups.clone();
     for i in ambiguous.iter().copied().chain(
@@ -885,7 +923,11 @@ pub fn decide(situation: &Situation<'_>) -> Vec<Decision> {
         let mut asked = BTreeSet::new();
         for label in &labels {
             for &k in by_label.get(label.as_str()).into_iter().flatten() {
-                let Some(known_at) = first_named(&lines, label) else {
+                // Known at the latest of both parties' first naming lines; a
+                // character without lines contributes nothing.
+                let Some(known_at) = first_named(&lines, label)
+                    .map(|mine| mine.max(first_named(&characters[k].lines, label).unwrap_or(mine)))
+                else {
                     continue;
                 };
                 if asked.insert(k) {

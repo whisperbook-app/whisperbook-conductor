@@ -1,5 +1,7 @@
 //! Wire 1.2.0 conformance tables (whisperbook-contracts 40eee30), copied under
 //! tests/fixtures/slices-language and run against the pure decision modules.
+//! Refreshed from 3b203b9 (round 3), where they changed: cast.attribute.json,
+//! dereferenced-grants.json, read-as-script.json and segmentation.json.
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use whisperbook_conductor::{

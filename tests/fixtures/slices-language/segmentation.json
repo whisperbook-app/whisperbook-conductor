@@ -11,7 +11,7 @@
   "chapter_id": "ch1",
   "spans": [
     {
-      "span_id": "s1",
+      "span_id": "span-fb4a85fe55510774a9f18304",
       "block_id": "b1",
       "range": {
         "start": 0,
@@ -20,7 +20,7 @@
       "kind": "narration"
     },
     {
-      "span_id": "s2",
+      "span_id": "span-37dd562a4588106e1099e688",
       "block_id": "b2",
       "range": {
         "start": 0,
@@ -29,7 +29,7 @@
       "kind": "dialogue"
     },
     {
-      "span_id": "s3",
+      "span_id": "span-397bf5f286999458b27ef925",
       "block_id": "b2",
       "range": {
         "start": 47,
@@ -38,16 +38,16 @@
       "kind": "narration"
     },
     {
-      "span_id": "s4",
+      "span_id": "span-1d18384424a986a64a021cc9",
       "block_id": "b3",
       "range": {
         "start": 0,
         "end": 28
       },
-      "kind": "dialogue"
+      "kind": "narration"
     },
     {
-      "span_id": "s5",
+      "span_id": "span-ad6a436a88f43a94caaa6f7c",
       "block_id": "b4",
       "range": {
         "start": 0,
@@ -56,10 +56,28 @@
       "kind": "narration"
     },
     {
-      "span_id": "s6",
+      "span_id": "span-b9c78734dd39222f8073bb2d",
       "block_id": "b5",
       "range": {
         "start": 0,
+        "end": 36
+      },
+      "kind": "narration"
+    },
+    {
+      "span_id": "span-a18d9dc7e9beacca8f48557d",
+      "block_id": "b5",
+      "range": {
+        "start": 36,
+        "end": 88
+      },
+      "kind": "dialogue"
+    },
+    {
+      "span_id": "span-d404167cf09c60f3780039b6",
+      "block_id": "b5",
+      "range": {
+        "start": 88,
         "end": 107
       },
       "kind": "narration"

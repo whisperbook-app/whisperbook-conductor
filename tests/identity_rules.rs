@@ -22,6 +22,7 @@ fn line(chapter: usize, offset: usize, kind: Option<MentionKind>, text: &str) ->
             end: start + text.len(),
         },
         at: Some(at(chapter, offset)),
+        end: Some(at(chapter, offset + text.len())),
         kind,
         text: text.into(),
     }
@@ -807,4 +808,77 @@ fn decisions_do_not_depend_on_input_order() {
         }
         assert_eq!(format!("{:?}", run(&a, &b, Some(at(6, 0)))), expected);
     }
+}
+
+/// Item 8 (I8, terms): a grouping is known at the END of its last counted
+/// line, and something is reached when that end is at or before the horizon.
+/// A candidate tying two characters is a proposal resting on its last line:
+/// withheld while the horizon is inside that line, shown once at its end.
+#[test]
+fn a_proposal_is_known_at_the_end_of_its_last_line() {
+    let anna = [name(1, 0, "Anna"), name(1, 20, "Anna")];
+    let anne = [name(1, 40, "Anne"), name(1, 60, "Anne")];
+    let characters = [
+        character("anna", &["Anna"], &anna, true),
+        character("anne", &["Anne"], &anne, true),
+    ];
+    let both = candidate(
+        "p1",
+        "both",
+        1,
+        &["Someone"],
+        &[&anna[..], &anne[..]].concat(),
+    );
+    // The last line is "Anne" at 60..64.
+    let inside = run(&characters, std::slice::from_ref(&both), Some(at(1, 62)));
+    assert!(
+        inside.iter().any(|d| matches!(d,
+            Decision::WithheldBeyondPosition { known_at, .. } if *known_at == at(1, 64))),
+        "a line not heard to its end is not reached: {inside:?}"
+    );
+    let at_end = run(&characters, &[both], Some(at(1, 64)));
+    assert!(
+        at_end.iter().any(|d| matches!(d,
+            Decision::MergeProposed(p) if p.known_at == at(1, 64))),
+        "reached at its end: {at_end:?}"
+    );
+}
+
+/// Item 9 (I8, Proposals): a same_label proposal is known at the latest, over
+/// both parties, end of the party's first line naming the label. An accepted
+/// Catherine first named in chapter 20 and a derived Catherine of chapter 3:
+/// the question rests on chapter 20 and is not shown in chapter 5.
+#[test]
+fn a_same_label_proposal_rests_on_both_parties_lines() {
+    let catherine = character(
+        "catherine",
+        &["Catherine"],
+        &[name(20, 10, "Catherine")],
+        true,
+    );
+    let early = candidate(
+        "p3",
+        "cathy-3",
+        3,
+        &["Catherine"],
+        &[name(3, 10, "Catherine"), name(3, 40, "Catherine")],
+    );
+    let decisions = run(
+        std::slice::from_ref(&catherine),
+        std::slice::from_ref(&early),
+        Some(at(5, 0)),
+    );
+    assert!(
+        !decisions
+            .iter()
+            .any(|d| matches!(d, Decision::MergeProposed(_))),
+        "shown before the accepted party's naming line is reached: {decisions:?}"
+    );
+    assert!(decisions.iter().any(|d| matches!(d,
+        Decision::WithheldBeyondPosition { known_at, .. } if *known_at == at(20, 19))));
+    // Two accepted characters: the later party's first naming line, at its end.
+    let other = character("cat", &["Catherine"], &[name(3, 10, "Catherine")], true);
+    let pair = run(&[catherine, other], &[], Some(at(20, 19)));
+    assert!(pair.iter().any(|d| matches!(d,
+        Decision::MergeProposed(p) if p.known_at == at(20, 19))));
 }

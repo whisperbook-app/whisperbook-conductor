@@ -714,6 +714,18 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                         "invalid or duplicate candidate/accepted ID",
                     ));
                 }
+                // A derived speaker id is the Conductor's, never a host's
+                // accept_cast id: the listener accepts it by acting on it.
+                if state
+                    .identity
+                    .derived
+                    .contains_key(&binding.logical_character_id)
+                {
+                    return Err(Error::domain(
+                        "invalid_cast",
+                        format!("{} is a derived speaker id; accept_cast cannot name it (set_voice, a speaker correction, merge_characters or separate_characters accept it)", binding.logical_character_id),
+                    ));
+                }
                 let candidate = arr(&doc, "candidates")?
                     .iter()
                     .find(|c| c["candidate_id"] == binding.candidate_id)
@@ -755,19 +767,11 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     })
                     .filter(|c| {
                         placer.as_ref().is_some_and(|p| {
-                            let theirs = c
-                                .anchors
-                                .iter()
-                                .chain(
-                                    state
-                                        .identity
-                                        .register
-                                        .get(&c.logical_character_id)
-                                        .into_iter()
-                                        .flat_map(|e| e.match_anchors.iter()),
-                                )
-                                .map(|a| p.anchor(a))
-                                .collect::<Vec<_>>();
+                            let theirs =
+                                register::recognition_anchors(state, &c.logical_character_id)
+                                    .into_iter()
+                                    .map(|a| p.anchor(a))
+                                    .collect::<Vec<_>>();
                             crate::identity::overlap(&kept, &theirs).holds()
                         })
                     })
@@ -824,10 +828,23 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                         .scope_chapter = scope_chapter;
                 }
                 let character = state.characters.get_mut(&target).expect("accepted");
-                for alias in binding.aliases {
-                    if !character.aliases.contains(&alias) {
-                        character.aliases.push(alias);
+                for alias in &binding.aliases {
+                    if !character.aliases.contains(alias) {
+                        character.aliases.push(alias.clone());
                     }
+                }
+                // The host's labels are its own: never derived, never replaced.
+                if let Some(entry) = state.identity.register.get_mut(&target) {
+                    entry.named_labels.retain(|l| !binding.aliases.contains(l));
+                    entry.placeholders.retain(|l| !binding.aliases.contains(l));
+                }
+                let character = state.characters.get_mut(&target).expect("accepted");
+                // The host's anchors recognise the character, also those
+                // already shown from lines the listener reached.
+                if let Some(entry) = state.identity.register.get_mut(&target) {
+                    entry
+                        .shown_only
+                        .retain(|r| !anchors.iter().any(|a| (a.range.start, a.range.end) == *r));
                 }
                 for anchor in anchors {
                     if !character.anchors.iter().any(|a| {
@@ -839,6 +856,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     }
                 }
                 register::bind(state, &p.proposal, &binding.candidate_id, &target);
+                register::publish_labels(state, &target);
             }
             state.cast_proposal = Some(p.proposal);
             state.cast_revision += 1;
@@ -884,7 +902,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 .map(|u| u.logical_utterance_id.clone())
                 .collect::<Vec<_>>();
             Ok(
-                json!({"logical_character_id":from,"into_logical_character_id":into,"affected_utterance_ids":affected,"cast_snapshot":cast_snapshot(state)}),
+                json!({"logical_character_id":from,"into_logical_character_id":into,"affected_utterance_ids":affected,"finish_current_utterance":state.playback.active_take.is_some(),"cast_snapshot":cast_snapshot(state)}),
             )
         }
         "separate_characters" => {
@@ -906,7 +924,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 rebuild_overlays(state, st)?;
                 refresh_script(state, store)?;
             }
-            Ok(json!({"logical_character_ids":[a,b]}))
+            Ok(json!({"logical_character_ids":[a,b],"cast_snapshot":cast_snapshot(state)}))
         }
         "set_voice" => {
             let mut p: Voice = decode(&cmd.payload)?;
@@ -3416,11 +3434,9 @@ fn snapshot(s: &BookState) -> Result<Value> {
         .unwrap()
         .remove("completed_through_chapter_id");
     value.as_object_mut().unwrap().remove("identity");
-    // Local extension: merge proposals the listener may see now (reached, ranked, capped).
-    let proposals = register::visible_proposals(s);
-    if !proposals.is_empty() {
-        value["identity_proposals"] = json!(proposals);
-    }
+    // conductor.character_identity.v1: the merge proposals the listener may
+    // see now (reached, ranked, capped), present even when there are none.
+    value["identity_proposals"] = json!(register::visible_proposals(s));
     value["schema_version"] = json!(2);
     if let Some(policy) = voice_policy(s)? {
         value["voice_language_policy"] = json!(policy);

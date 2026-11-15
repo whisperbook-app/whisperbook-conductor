@@ -21,6 +21,7 @@ fn line(chapter: usize, offset: usize, kind: Option<MentionKind>, text: &str) ->
             end: start + text.len(),
         },
         at: Some(at(chapter, offset)),
+        end: Some(at(chapter, offset + text.len())),
         kind,
         text: text.into(),
     }

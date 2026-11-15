@@ -11,7 +11,7 @@ use whisperbook_conductor::{
 };
 
 /// Chapter blocks: a narration sentence, then dialogue sentences.
-const BLOCKS: [(&str, &str, &[&str]); 4] = [
+const BLOCKS: [(&str, &str, &[&str]); 5] = [
     (
         "c1",
         "Marie came in. Hello, said Marie. Fine, said Marie.",
@@ -31,6 +31,11 @@ const BLOCKS: [(&str, &str, &[&str]); 4] = [
         "c4",
         "Marie sat down. Yes, said Marie.",
         &["Marie sat down.", "Yes, said Marie."],
+    ),
+    (
+        "c5",
+        "She waited. Yes, she said. Fine, said Anna.",
+        &["She waited.", "Yes, she said.", "Fine, said Anna."],
     ),
 ];
 /// Source offset of the `nth` occurrence of `word` in a chapter's block.
@@ -330,8 +335,9 @@ fn a_heard_line_commits_its_speaker_and_its_voice() {
     // Published: only the mentions the listener has heard (the third Marie is
     // in the next, unheard line); all three still recognise her.
     let heard_end = BLOCKS[0].1.find("Fine").unwrap();
+    // Under P: in the horizon's chapter, only the first line naming her.
     let published = marie["anchors"].as_array().unwrap();
-    assert_eq!(published.len(), 2);
+    assert_eq!(published.len(), 1);
     assert!(published
         .iter()
         .all(|a| (a["range"]["end"].as_u64().unwrap() as usize) <= heard_end));
@@ -709,22 +715,20 @@ fn a_database_from_before_the_identity_rules_keeps_its_characters() {
         assert_eq!(u["logical_character_id"], "marie");
         assert_eq!(u["voice_id"], "v2");
     }
+    // Her labels are unchanged. The re-analysis bound to her publishes, of
+    // the lines the listener has reached, the first naming her host label.
+    let after = book.snap()["cast_snapshot"]["characters"].clone();
     assert_eq!(
-        book.snap()["cast_snapshot"]["characters"],
-        before["cast_snapshot"]["characters"]
-            .as_array()
-            .map(|list| {
-                list.iter()
-                    .map(|c| {
-                        let mut c = c.clone();
-                        c["anchors"] = json!([]);
-                        c
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .map(Value::from)
-            .unwrap()
+        after[0]["labels"],
+        before["cast_snapshot"]["characters"][0]["labels"]
     );
+    let ranges = after[0]["anchors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["range"]["start"].as_u64().unwrap() as usize)
+        .collect::<Vec<_>>();
+    assert_eq!(ranges, [source_offset("c1", "Marie", 0)]);
 }
 
 /// Three prefix analyses as the cast processor now writes them in slice mode:
@@ -1023,5 +1027,509 @@ fn commands_that_cannot_change_identity_do_not_recompute_it() {
     book.ok(
         "set_voice",
         json!({"logical_character_id":"narrator","voice_id":"v3"}),
+    );
+}
+
+// ---------------------------------------------------------------- contract round 3
+
+/// Chapter 1's Marie heard and chapter 2's Marie derived; chapter 2's first
+/// line heard, so the same_label question between them is reached.
+fn two_maries(book: &mut Book, accepted_as: Option<&str>, labels2: &[&str]) -> (String, String) {
+    let m1 = book.mentions("c1", &[("Marie", 0, "name"), ("Marie", 1, "name")]);
+    let cast1 = book.candidates(
+        &[&m1],
+        &[(
+            "marie-1",
+            &["Marie"],
+            ids(&[(&m1, "c1-Marie-0"), (&m1, "c1-Marie-1")]),
+        )],
+        Value::Null,
+    );
+    if let Some(id) = accepted_as {
+        book.accept(&cast1);
+        book.ok("accept_cast", json!({"proposal":cast1,"base_revision":book.snap()["revision"],"characters":[{"candidate_id":"marie-1","logical_character_id":id,"aliases":["Marie"]}]}));
+    }
+    book.script("c1", &cast1, "marie-1", "v2");
+    book.hear("c1", 1);
+    let m2 = book.mentions("c2", &[("Marie", 0, "name"), ("Marie", 1, "name")]);
+    let cast2 = book.candidates(
+        &[&m1, &m2],
+        &[(
+            "marie-2",
+            labels2,
+            ids(&[(&m2, "c2-Marie-0"), (&m2, "c2-Marie-1")]),
+        )],
+        Value::Null,
+    );
+    book.script("c2", &cast2, "marie-2", "v3");
+    book.hear("c2", 0);
+    let a = book.utterance("c1", 1)["logical_character_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let b = book.utterance("c2", 1)["logical_character_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (a, b)
+}
+
+/// Item 1: merge_characters returns finish_current_utterance.
+#[test]
+fn merge_result_says_whether_the_current_utterance_finishes() {
+    let mut book = Book::open();
+    let (a, b) = two_maries(&mut book, None, &["Marie"]);
+    let receipt = book.ok(
+        "merge_characters",
+        json!({"logical_character_id":b,"into_logical_character_id":a}),
+    );
+    let result = receipt.result.as_object().unwrap();
+    assert_eq!(
+        result
+            .keys()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>(),
+        [
+            "affected_utterance_ids",
+            "cast_snapshot",
+            "finish_current_utterance",
+            "into_logical_character_id",
+            "logical_character_id"
+        ]
+        .map(String::from)
+        .into()
+    );
+    assert!(result["finish_current_utterance"].is_boolean());
+}
+
+/// Item 2: separate_characters returns the cast snapshot.
+#[test]
+fn separate_result_carries_the_cast_snapshot() {
+    let mut book = Book::open();
+    let (a, b) = two_maries(&mut book, None, &["Marie"]);
+    let receipt = book.ok(
+        "separate_characters",
+        json!({"logical_character_ids":[b,a]}),
+    );
+    assert_eq!(receipt.result["logical_character_ids"], json!([b, a]));
+    assert_eq!(
+        receipt.result["cast_snapshot"],
+        book.snap()["cast_snapshot"],
+        "{}",
+        receipt.result
+    );
+}
+
+/// Item 3: identity_proposals is present, possibly empty, in every snapshot.
+#[test]
+fn identity_proposals_are_always_in_the_snapshot() {
+    let book = Book::open();
+    assert_eq!(book.snap().get("identity_proposals"), Some(&json!([])));
+}
+
+/// Item 4: a current derived id is not an accept_cast logical_character_id.
+#[test]
+fn accept_cast_refuses_a_derived_id() {
+    let mut book = Book::open();
+    let m1 = book.mentions("c1", &[("Marie", 0, "name"), ("Marie", 1, "name")]);
+    let cast = book.candidates(
+        &[&m1],
+        &[
+            (
+                "marie-1",
+                &["Marie"],
+                ids(&[(&m1, "c1-Marie-0"), (&m1, "c1-Marie-1")]),
+            ),
+            ("other", &["Someone"], vec![]),
+        ],
+        Value::Null,
+    );
+    book.script("c1", &cast, "marie-1", "v2");
+    let derived = book.utterance("c1", 1)["logical_character_id"].clone();
+    assert!(book.snap()["characters"]
+        .get(derived.as_str().unwrap())
+        .is_none());
+    book.accept(&cast);
+    let refused = book.send("accept_cast", json!({"proposal":cast,"base_revision":book.snap()["revision"],"characters":[{"candidate_id":"other","logical_character_id":derived,"aliases":["Someone"]}]}));
+    assert!(!refused.accepted, "a derived id was accepted as a new id");
+    assert_eq!(refused.error.unwrap()["code"], "invalid_input");
+}
+
+/// Item 5: a proposal's parties are ordered by id.
+#[test]
+fn proposal_parties_are_ordered_by_id() {
+    let mut book = Book::open();
+    let (zoe, derived) = two_maries(&mut book, Some("zoe"), &["Marie"]);
+    assert_eq!(zoe, "zoe");
+    let proposals = book.proposals();
+    assert_eq!(proposals.as_array().unwrap().len(), 1, "{proposals}");
+    let parties = proposals[0]["parties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["logical_character_id"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    let mut sorted = parties.clone();
+    sorted.sort();
+    assert_eq!(parties, sorted);
+    assert!(parties.contains(&derived));
+}
+
+/// Item 6 (I8): a derived party shows only the labels its reached lines name.
+/// Chapter 2's analysis also calls her "Arnoux", a name no reached line carries.
+#[test]
+fn a_derived_party_shows_only_labels_named_by_reached_lines() {
+    let mut book = Book::open();
+    let (_, derived) = two_maries(&mut book, None, &["Marie", "Arnoux"]);
+    let proposals = book.proposals();
+    let party = proposals[0]["parties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["logical_character_id"] == derived.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(party["accepted"], false);
+    assert_eq!(party["labels"], json!(["Marie"]), "{party}");
+}
+
+/// Source offset of the end of a chapter's `index`th utterance.
+fn heard_end(book: &Book, chapter: &str, index: usize) -> usize {
+    let start = source_offset(chapter, "", 0);
+    start
+        + book.utterance(chapter, index)["range"]["end"]
+            .as_u64()
+            .unwrap() as usize
+}
+/// Everything published lies within heard text: every anchor of every
+/// accepted character ends at or before the horizon, its labels are named by
+/// published anchors (or are their texts), and every proposal's evidence and
+/// derived-party labels are reached.
+fn assert_nothing_beyond(book: &Book, horizon: usize) {
+    let snap = book.snap();
+    for c in snap["cast_snapshot"]["characters"].as_array().unwrap() {
+        let quotes = c["anchors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| {
+                assert!(
+                    a["range"]["end"].as_u64().unwrap() as usize <= horizon,
+                    "published beyond the horizon {horizon}: {a}"
+                );
+                a["quote"].as_str().unwrap().to_lowercase()
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        for label in c["labels"].as_array().unwrap() {
+            assert!(
+                quotes.contains(&label.as_str().unwrap().to_lowercase()),
+                "label {label} not named by a published line: {c}"
+            );
+        }
+    }
+    for p in snap["identity_proposals"].as_array().unwrap() {
+        for a in p["evidence"].as_array().unwrap() {
+            assert!(
+                a["range"]["end"].as_u64().unwrap() as usize <= horizon,
+                "{p}"
+            );
+        }
+    }
+}
+fn published(book: &Book) -> Value {
+    json!(book.snap()["cast_snapshot"]["characters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(
+            |c| json!({"id":c["logical_character_id"],"labels":c["labels"],"anchors":c["anchors"]})
+        )
+        .collect::<Vec<_>>())
+}
+
+/// Item 10: her first line precedes the tag that names her. Accepted on that
+/// line with nothing reached to publish, she gains her name and anchor once
+/// the listener hears the line that carries them.
+#[test]
+fn a_character_heard_before_her_name_is_published_once_it_is_heard() {
+    let mut book = Book::open();
+    let m1 = book.mentions("c1", &[("Marie", 2, "name")]);
+    let cast = book.candidates(
+        &[&m1],
+        &[("marie-1", &["Marie"], ids(&[(&m1, "c1-Marie-2")]))],
+        Value::Null,
+    );
+    book.script("c1", &cast, "marie-1", "v2");
+    book.hear("c1", 1);
+    let id = book.utterance("c1", 1)["logical_character_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let snap = book.snap();
+    assert_eq!(snap["characters"][&id]["aliases"], json!([]));
+    assert_eq!(snap["characters"][&id]["anchors"], json!([]));
+    assert_nothing_beyond(&book, heard_end(&book, "c1", 1));
+    book.hear("c1", 2);
+    let snap = book.snap();
+    assert_eq!(snap["characters"][&id]["aliases"], json!(["Marie"]));
+    let anchors = snap["characters"][&id]["anchors"].as_array().unwrap();
+    assert_eq!(anchors.len(), 1);
+    assert_eq!(
+        anchors[0]["range"]["start"].as_u64().unwrap() as usize,
+        source_offset("c1", "Marie", 2)
+    );
+    assert_nothing_beyond(&book, heard_end(&book, "c1", 2));
+}
+
+/// Prefix analyses of a two-chapter book: chapter 1's knows Marie by her two
+/// speech tags; the chapters 1..2 analysis has the same chapter-1 lines and
+/// adds chapter 2's, where the narration also calls her "back".
+fn two_chapter_marie(book: &mut Book) -> [ArtifactRef; 2] {
+    let m1 = book.mentions(
+        "c1",
+        &[
+            ("Marie", 0, "name"),
+            ("Marie", 1, "name"),
+            ("Marie", 2, "name"),
+        ],
+    );
+    let m2 = book.mentions(
+        "c2",
+        &[
+            ("Marie", 0, "name"),
+            ("back", 0, "name"),
+            ("Marie", 1, "name"),
+        ],
+    );
+    let e1 = [(&m1, "c1-Marie-1"), (&m1, "c1-Marie-2")];
+    let e2 = [(&m2, "c2-Marie-0"), (&m2, "c2-back-0"), (&m2, "c2-Marie-1")];
+    [
+        book.candidates(&[&m1], &[(MARIE, &["Marie"], ids(&e1))], Value::Null),
+        book.candidates(
+            &[&m1, &m2],
+            &[(MARIE, &["Marie", "back"], ids(&[&e1[..], &e2[..]].concat()))],
+            Value::Null,
+        ),
+    ]
+}
+
+/// I11 (item 10): what is published is a function of the lines and the
+/// horizon, not of when analysis arrived. Chapter 2's analysis arrives before
+/// anything is heard, or after the first, second or third line of chapter 1:
+/// the cast snapshot is the same after every heard line, and never beyond
+/// the horizon.
+#[test]
+fn publication_does_not_depend_on_when_analysis_arrived() {
+    let lines = [("c1", 0), ("c1", 1), ("c1", 2), ("c2", 0), ("c2", 1)];
+    let run = |arrives_after: usize| {
+        let mut book = Book::open();
+        let [p1, p2] = two_chapter_marie(&mut book);
+        book.script("c1", &p1, MARIE, "v2");
+        if arrives_after == 0 {
+            book.script("c2", &p2, MARIE, "v3");
+        }
+        let mut seen = vec![];
+        for (n, (chapter, index)) in lines.iter().enumerate() {
+            book.hear(chapter, *index);
+            assert_nothing_beyond(&book, heard_end(&book, chapter, *index));
+            seen.push(published(&book));
+            if n + 1 == arrives_after {
+                book.script("c2", &p2, MARIE, "v3");
+                // Same horizon, same lines up to it: the same snapshot.
+                seen.push(published(&book));
+            }
+        }
+        seen
+    };
+    let ahead = run(0);
+    for arrives_after in 1..=3 {
+        let mut later = run(arrives_after);
+        let arrival = later.remove(arrives_after);
+        assert_eq!(
+            arrival,
+            ahead[arrives_after - 1],
+            "just after analysis arrived after line {arrives_after}"
+        );
+        for (n, (a, b)) in ahead.iter().zip(&later).enumerate() {
+            assert_eq!(
+                a, b,
+                "analysis after line {arrives_after}, at heard line {n}"
+            );
+        }
+    }
+    // Heard through chapter 2: chapter 1's lines, and the first line naming
+    // each label ("back" in chapter 2); chapter 2's Maries wait for chapter 3.
+    let end = &ahead[4][0];
+    assert_eq!(end["labels"], json!(["Marie", "back"]));
+    let starts = end["anchors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["range"]["start"].as_u64().unwrap() as usize)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        starts,
+        [
+            source_offset("c1", "Marie", 1),
+            source_offset("c1", "Marie", 2),
+            source_offset("c2", "back", 0)
+        ]
+    );
+    // In chapter 1, only the first line naming her.
+    assert_eq!(ahead[2][0]["anchors"].as_array().unwrap().len(), 1);
+}
+
+// ---------------------------------------------------------------- labels and cost
+
+/// Chapter 5's speaker: "she" in her first line, named Anna in her second.
+fn anna(book: &mut Book) -> (ArtifactRef, ArtifactRef, ArtifactRef) {
+    let m5 = book.mentions("c5", &[("she", 0, "pronoun"), ("Anna", 0, "name")]);
+    let tag_only = book.candidates(
+        &[&m5],
+        &[("anna", &["Anna"], ids(&[(&m5, "c5-Anna-0")]))],
+        Value::Null,
+    );
+    let full = book.candidates(
+        &[&m5],
+        &[(
+            "anna",
+            &["Anna"],
+            ids(&[(&m5, "c5-she-0"), (&m5, "c5-Anna-0")]),
+        )],
+        Value::Null,
+    );
+    (m5, tag_only, full)
+}
+fn aliases(book: &Book, id: &Value) -> Value {
+    book.snap()["characters"][id.as_str().unwrap()]["aliases"].clone()
+}
+
+/// Labels are a function of what is published: a pronoun heard before her
+/// name stands in as a placeholder and is replaced by the name, whether the
+/// analysis that links them came ahead of the listener or after.
+#[test]
+fn a_placeholder_gives_way_to_the_name_whenever_analysis_arrived() {
+    let mut ahead = Book::open();
+    let (_, _, full) = anna(&mut ahead);
+    ahead.script("c5", &full, "anna", "v2");
+    ahead.hear("c5", 1);
+    let id = ahead.utterance("c5", 1)["logical_character_id"].clone();
+    assert_eq!(aliases(&ahead, &id), json!(["she"]), "a placeholder");
+    ahead.hear("c5", 2);
+    assert_eq!(aliases(&ahead, &id), json!(["Anna"]));
+
+    let mut late = Book::open();
+    let (_, tag_only, full) = anna(&mut late);
+    late.script("c5", &tag_only, "anna", "v2");
+    late.hear("c5", 1);
+    late.hear("c5", 2);
+    let late_id = late.utterance("c5", 1)["logical_character_id"].clone();
+    late.script("c5", &full, "anna", "v2");
+    assert_eq!(late.utterance("c5", 2)["logical_character_id"], late_id);
+    assert_eq!(aliases(&late, &late_id), json!(["Anna"]));
+    // The same labels and anchors (the ids differ: the first analyses differ).
+    let strip = |v: Value| {
+        json!(v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| json!([c["labels"], c["anchors"]]))
+            .collect::<Vec<_>>())
+    };
+    assert_eq!(strip(published(&ahead)), strip(published(&late)));
+}
+
+/// Labels the host gave in accept_cast are never replaced or reordered.
+#[test]
+fn host_labels_survive_publication() {
+    let mut book = Book::open();
+    let (_, _, full) = anna(&mut book);
+    book.accept(&full);
+    book.ok("accept_cast", json!({"proposal":full,"base_revision":book.snap()["revision"],"characters":[{"candidate_id":"anna","logical_character_id":"anna","aliases":["Miss A"]}]}));
+    book.script("c5", &full, "anna", "v2");
+    book.hear("c5", 1);
+    book.hear("c5", 2);
+    let labels = aliases(&book, &json!("anna"));
+    assert_eq!(labels[0], "Miss A", "{labels}");
+    assert!(
+        !labels.as_array().unwrap().contains(&json!("she")),
+        "{labels}"
+    );
+}
+
+/// A description-only speaker without a label keeps its description text.
+#[test]
+fn a_description_only_speaker_keeps_its_description_text() {
+    let mut book = Book::open();
+    let m3 = book.mentions(
+        "c3",
+        &[("waiter", 0, "description"), ("waiter", 1, "description")],
+    );
+    let cast = book.candidates(
+        &[&m3],
+        &[("w", &[], ids(&[(&m3, "c3-waiter-0"), (&m3, "c3-waiter-1")]))],
+        Value::Null,
+    );
+    book.script("c3", &cast, "w", "v2");
+    book.hear("c3", 1);
+    let id = book.utterance("c3", 1)["logical_character_id"].clone();
+    assert_eq!(aliases(&book, &id), json!(["waiter"]));
+}
+
+fn cast_snapshot_objects(book: &Book) -> usize {
+    std::fs::read_dir(book.store.root().join("objects"))
+        .unwrap()
+        .filter(|e| {
+            std::fs::read(e.as_ref().unwrap().path())
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                .is_some_and(|v| v["schema_id"] == "whisperbook.cast_snapshot")
+        })
+        .count()
+}
+
+/// Cost: hearing a line that only reaches more mentions of a known name
+/// writes no cast snapshot; the first line of the next chapter publishes
+/// them in one. Publication never re-plans: Scripts and wanted keys stay.
+#[test]
+fn publication_is_batched_by_chapter_and_names_and_never_replans() {
+    let mut book = Book::open();
+    let [p1, p2, _] = prefix_marie(&mut book);
+    book.script("c1", &p1, MARIE, "v2");
+    book.script("c2", &p2, MARIE, "v2");
+    book.hear("c1", 1);
+    let id = book.utterance("c1", 1)["logical_character_id"].clone();
+    let before = cast_snapshot_objects(&book);
+    book.hear("c1", 2);
+    assert_eq!(
+        cast_snapshot_objects(&book),
+        before,
+        "a mention of a known name"
+    );
+    let snap = book.snap();
+    // Every wanted key but the heard line's own (adopted, so realized).
+    let heard = book.utterance("c2", 0)["logical_utterance_id"].clone();
+    let keys = |snap: &Value| {
+        snap["utterances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|u| u["logical_utterance_id"] != heard)
+            .map(|u| u["wanted_key"].clone())
+            .collect::<Vec<_>>()
+    };
+    book.hear("c2", 0);
+    assert_eq!(cast_snapshot_objects(&book), before + 1, "a new chapter");
+    let after = book.snap();
+    assert_eq!(after["script_refs"], snap["script_refs"]);
+    assert_eq!(keys(&after), keys(&snap));
+    // Chapter 1's three Maries are now published; chapter 2's first, not
+    // the first naming her, waits for chapter 3.
+    assert_eq!(
+        after["characters"][id.as_str().unwrap()]["anchors"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
     );
 }
