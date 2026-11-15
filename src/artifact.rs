@@ -8,6 +8,9 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+#[path = "artifact_verification.rs"]
+mod verification;
+pub(crate) use verification::VerificationSession;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]

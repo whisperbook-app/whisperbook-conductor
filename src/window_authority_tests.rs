@@ -932,3 +932,91 @@ fn head_planning_locator_keeps_gap_after_far_seek_instead_of_prefix_frontier() {
     );
     assert!(!f.state().utterances[0].heard_complete);
 }
+
+#[test]
+fn accept_artifacts_verifies_shared_planning_graph_once_and_reuses_duplicate_roots() {
+    let mut f = Fixture::new(5);
+    crate::artifact::take_read_counts();
+    let roots = vec![
+        f.payload.attribution.clone(),
+        f.payload.voice_assignment.clone(),
+        f.payload.segmentation.clone(),
+        f.payload.attribution.clone(),
+    ];
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":roots,"input_artifacts":f.inventory()}),
+    );
+    let reads = crate::artifact::take_read_counts();
+    assert!(!reads.is_empty());
+    for (r, count) in reads {
+        assert_eq!(count, 1, "{}", r.schema_id);
+    }
+}
+
+#[test]
+fn accept_artifacts_late_semantic_failure_preserves_exact_state_receipt_and_replay() {
+    let mut f = Fixture::new(5);
+    let p:crate::planner::PlanPayload=decode(&json!({"reading_book":f.payload.reading_book,"segmentation":f.payload.segmentation,"attribution":f.payload.attribution,"voice_assignment":f.payload.voice_assignment})).unwrap();
+    let docs = [
+        &p.reading_book,
+        &p.segmentation,
+        &p.attribution,
+        &p.voice_assignment,
+    ]
+    .map(|r| f.store.json(r, &f.inventory()).unwrap());
+    let script = crate::planner::plan(&p, &docs[0], &docs[1], &docs[2], &docs[3]).unwrap();
+    let good = f.put(script.clone());
+    let mut bad = script;
+    bad["utterances"][0]["voice_id"] = json!("missing");
+    let bad = f.put(bad);
+    let before = f.state();
+    let raw_before = serde_json::to_string(&before).unwrap();
+    let cmd = f.command(
+        "accept_artifacts",
+        json!({"artifacts":[good,bad],"input_artifacts":f.inventory()}),
+    );
+    let receipt = f.conductor.command(cmd.clone()).unwrap();
+    assert!(!receipt.accepted);
+    assert_eq!(serde_json::to_string(&f.state()).unwrap(), raw_before);
+    let expected = CommandReceipt {
+        schema_version: 1,
+        command_id: cmd.command_id.clone(),
+        book_id: cmd.book_id.clone(),
+        accepted: false,
+        revision: before.revision,
+        event_cursor: before.event_cursor,
+        result: Value::Null,
+        error: Some(
+            Error::domain(
+                "unknown_voice",
+                "voice ID must select one immutable library entry",
+            )
+            .json(),
+        ),
+    };
+    assert_eq!(
+        serde_json::to_string(&receipt).unwrap(),
+        serde_json::to_string(&expected).unwrap()
+    );
+    crate::artifact::take_read_counts();
+    assert_eq!(
+        serde_json::to_string(&f.conductor.command(cmd).unwrap()).unwrap(),
+        serde_json::to_string(&receipt).unwrap()
+    );
+    assert!(crate::artifact::take_read_counts().is_empty());
+    let source = f.state().source_text.unwrap();
+    std::fs::write(
+        f.store.root().join("objects").join(&source.sha256),
+        b"mutated shared dependency",
+    )
+    .unwrap();
+    let before = serde_json::to_string(&f.state()).unwrap();
+    let rejected = f.send(
+        "accept_artifacts",
+        json!({"artifacts":[f.payload.segmentation],"input_artifacts":f.inventory()}),
+    );
+    assert!(!rejected.accepted);
+    assert_eq!(rejected.error.unwrap()["code"], "integrity_failure");
+    assert_eq!(serde_json::to_string(&f.state()).unwrap(), before);
+}

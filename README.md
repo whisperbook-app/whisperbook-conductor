@@ -1,6 +1,6 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner, version 1.1.1.
+Independent Rust book authority and pure semantic script planner, version 1.1.2.
 It has no processor implementation dependencies, shared runtime, inference model
 or worker database access. Portable interfaces retain Whisperbook wire v1.1.0
 and add opt-in v1.2.0 Script windows.
@@ -66,6 +66,13 @@ still checked. The pinned pure profile has no model assets. Full-closure grant
 supersets are accepted without reading unused objects. The capability token is
 never placed in `required_features`; `conductor.plan` retains its existing
 full-closure path.
+
+`accept_artifacts` verifies all supplied roots with one command-local graph
+keyed by complete artifact references. Shared dependencies are checked once;
+future supplied-root JSON may be reused under a 128 MiB conservative ownership
+budget. Cache bypass or eviction rechecks root bytes, and every new command
+starts fresh. Existing root documents, native book state and transitive inputs
+remain book-sized; this is not a process-memory limit or an authority cache.
 
 These bounds apply to delivered JSON and selected planner output. Native book
 state and required verified input artifacts may still grow with the book;
