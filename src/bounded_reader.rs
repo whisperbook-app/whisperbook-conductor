@@ -244,6 +244,24 @@ fn contiguous(s: &BookState) -> u64 {
     }
     count
 }
+fn planning_locator(s: &BookState) -> Option<Value> {
+    let valid = |chapter: &str| {
+        chapter_selected(s, chapter)
+            && s.reading
+                .as_ref()
+                .and_then(|reading| reading["chapters"].as_array())
+                .is_some_and(|chapters| chapters.iter().any(|c| c["chapter_id"] == chapter))
+    };
+    windows::planning_gap(s)
+        .filter(|(chapter, _)| valid(chapter))
+        .or_else(|| {
+            s.pending_chapter_id
+                .as_deref()
+                .filter(|chapter| valid(chapter))
+                .map(|chapter| (chapter, 0))
+        })
+        .map(|(chapter, ordinal)| json!({"chapter_id":chapter,"ordinal":ordinal}))
+}
 // Root object keys are already in RFC8785 order. Each individual row uses the
 // ordinary JCS encoder. The growing character/binding arrays are streamed.
 fn publish_cast(s: &BookState, store: &Store) -> Result<ArtifactRef> {
@@ -320,7 +338,7 @@ impl Conductor {
             .map(|c| c["block_ids"].as_array().map(Vec::len).unwrap_or(0))
             .sum::<usize>();
         enforce(
-            json!({"schema_version":3,"view_type":"conductor.book_head","book_id":s.book_id,"revision":s.revision,"event_cursor":s.event_cursor,"compacted_through":s.compacted_through,"script_mode":if s.windows.is_some(){"windowed"}else{"whole"},"source_snapshot":s.source_snapshot,"reading_book":s.reading_book,"cast_snapshot_ref":cast,"cast_revision":s.cast_revision,"playback_locator":locator,"profile":s.profile,"playback":playback,"conditions":s.conditions,"chapter_selection_mode":if s.chapter_selection.is_some(){"explicit"}else{"all"},"counts":{"chapters":chapters.map(Vec::len).unwrap_or(0),"utterances":count,"readiness":count,"characters":s.characters.len(),"candidate_bindings":s.candidate_bindings.len(),"corrections":s.corrections.len(),"events":s.event_cursor-s.compacted_through,"work":work_indices(&s,None)?.len(),"fragments":fragments,"accepted_artifacts":s.accepted_artifacts.len(),"identity_proposals":0,"reading_blocks":blocks,"analysis_requests":0,"analysis_ready":0},"contiguous_ready_utterances":contiguous(&s),"language":s.reading.as_ref().and_then(|r|r["language"].as_str()).unwrap_or("und")}),
+            json!({"schema_version":3,"view_type":"conductor.book_head","book_id":s.book_id,"revision":s.revision,"event_cursor":s.event_cursor,"compacted_through":s.compacted_through,"script_mode":if s.windows.is_some(){"windowed"}else{"whole"},"source_snapshot":s.source_snapshot,"reading_book":s.reading_book,"cast_snapshot_ref":cast,"cast_revision":s.cast_revision,"playback_locator":locator,"planning_locator":planning_locator(&s),"profile":s.profile,"playback":playback,"conditions":s.conditions,"chapter_selection_mode":if s.chapter_selection.is_some(){"explicit"}else{"all"},"counts":{"chapters":chapters.map(Vec::len).unwrap_or(0),"utterances":count,"readiness":count,"characters":s.characters.len(),"candidate_bindings":s.candidate_bindings.len(),"corrections":s.corrections.len(),"events":s.event_cursor-s.compacted_through,"work":work_indices(&s,None)?.len(),"fragments":fragments,"accepted_artifacts":s.accepted_artifacts.len(),"identity_proposals":0,"reading_blocks":blocks,"analysis_requests":0,"analysis_ready":0},"contiguous_ready_utterances":contiguous(&s),"language":s.reading.as_ref().and_then(|r|r["language"].as_str()).unwrap_or("und")}),
             max_bytes,
         )
     }

@@ -781,3 +781,154 @@ fn bounded_work_keeps_requested_scope_and_rejects_unknown_required_features() {
     assert_eq!(r.error.unwrap()["code"], "unsupported");
     assert_eq!(serde_json::to_value(f.state()).unwrap(), before);
 }
+
+#[test]
+fn head_planning_locator_keeps_exact_gap_after_restart_and_clears_on_seek_or_resume() {
+    let mut f = Fixture::new(3);
+    let prefix = f.fragment(0, 1);
+    let tail = f.fragment(2, 1);
+    f.adopt(prefix);
+    f.adopt(tail);
+    let first = f.prepare_take(0);
+    let last = f.prepare_take(1);
+    let first_id = f.state().utterances[0].logical_utterance_id.clone();
+    let last_id = f.state().utterances[1].logical_utterance_id.clone();
+    f.ok("set_playback", json!({"intent":"playing"}));
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":first_id,"take":first,"start_frame":0,"end_frame":100}),
+    );
+    f.restart();
+    let head = f.conductor.head("book", &[3], 4096).unwrap();
+    assert!(head["playback_locator"].is_null());
+    assert_eq!(
+        head["planning_locator"],
+        json!({"chapter_id":"c","ordinal":1})
+    );
+    assert_eq!(head["contiguous_ready_utterances"], 0);
+    f.ok(
+        "set_listening_position",
+        json!({"logical_utterance_id":last_id,"sample_frame":0}),
+    );
+    let head = f.conductor.head("book", &[3], 4096).unwrap();
+    assert!(head["planning_locator"].is_null());
+    assert_eq!(head["playback_locator"]["ordinal"], 2);
+    assert!(!f.state().utterances[1].heard_complete);
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":last_id,"take":last,"start_frame":0,"end_frame":100}),
+    );
+    f.restart();
+    assert_eq!(
+        f.conductor.head("book", &[3], 4096).unwrap()["planning_locator"],
+        json!({"chapter_id":"c","ordinal":1})
+    );
+    let gap = f.fragment(1, 1);
+    f.adopt(gap);
+    let head = f.conductor.head("book", &[3], 4096).unwrap();
+    assert!(head["planning_locator"].is_null());
+    assert_eq!(head["playback_locator"]["ordinal"], 1);
+    assert!(!f.state().utterances[1].heard_complete);
+}
+
+#[test]
+fn head_planning_locator_reports_selected_pending_legacy_chapter_and_filters_removed_intent() {
+    let mut f = Fixture::new(3);
+    f.restart();
+    let head = f.conductor.head("book", &[3], 4096).unwrap();
+    assert_eq!(head["script_mode"], "whole");
+    assert_eq!(
+        head["planning_locator"],
+        json!({"chapter_id":"c","ordinal":0})
+    );
+    f.ok("set_chapter_selection", json!({"chapter_ids":[]}));
+    assert!(f.conductor.head("book", &[3], 4096).unwrap()["planning_locator"].is_null());
+    f.ok("set_chapter_selection", json!({"chapter_ids":["c"]}));
+    let mut s = f.state();
+    s.pending_chapter_id = Some("removed".into());
+    f.conductor
+        .conn
+        .execute(
+            "UPDATE books SET state=?1 WHERE book_id='book'",
+            [serde_json::to_string(&s).unwrap()],
+        )
+        .unwrap();
+    assert!(f.conductor.head("book", &[3], 4096).unwrap()["planning_locator"].is_null());
+}
+
+#[test]
+fn head_planning_locator_drops_invalidated_basis_ordinal_and_uses_pending_zero() {
+    let mut f = Fixture::new(3);
+    let prefix = f.fragment(0, 1);
+    let tail = f.fragment(2, 1);
+    f.adopt(prefix);
+    f.adopt(tail);
+    let take = f.prepare_take(0);
+    let id = f.state().utterances[0].logical_utterance_id.clone();
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":id,"take":take,"start_frame":0,"end_frame":100}),
+    );
+    let mut s = f.state();
+    assert_eq!(s.windows.as_ref().unwrap().waiting.as_ref().unwrap().1, 1);
+    s.windows
+        .as_mut()
+        .unwrap()
+        .chapters
+        .get_mut("c")
+        .unwrap()
+        .active = false;
+    f.conductor
+        .conn
+        .execute(
+            "UPDATE books SET state=?1 WHERE book_id='book'",
+            [serde_json::to_string(&s).unwrap()],
+        )
+        .unwrap();
+    f.restart();
+    assert_eq!(
+        f.conductor.head("book", &[3], 4096).unwrap()["planning_locator"],
+        json!({"chapter_id":"c","ordinal":0})
+    );
+    let mut s = f.state();
+    s.pending_chapter_id = None;
+    f.conductor
+        .conn
+        .execute(
+            "UPDATE books SET state=?1 WHERE book_id='book'",
+            [serde_json::to_string(&s).unwrap()],
+        )
+        .unwrap();
+    assert!(f.conductor.head("book", &[3], 4096).unwrap()["planning_locator"].is_null());
+}
+
+#[test]
+fn head_planning_locator_keeps_gap_after_far_seek_instead_of_prefix_frontier() {
+    let mut f = Fixture::new(8);
+    let prefix = f.fragment(0, 1);
+    let far = f.fragment(4, 1);
+    f.adopt(prefix);
+    f.adopt(far);
+    let take = f.prepare_take(1);
+    let id = f.state().utterances[1].logical_utterance_id.clone();
+    f.ok(
+        "set_listening_position",
+        json!({"logical_utterance_id":id,"sample_frame":0}),
+    );
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":id,"take":take,"start_frame":0,"end_frame":100}),
+    );
+    f.restart();
+    assert_eq!(
+        f.state().windows.as_ref().unwrap().chapters["c"].frontier(),
+        1
+    );
+    let head = f.conductor.head("book", &[3], 4096).unwrap();
+    assert!(head["playback_locator"].is_null());
+    assert_eq!(
+        head["planning_locator"],
+        json!({"chapter_id":"c","ordinal":5})
+    );
+    assert!(!f.state().utterances[0].heard_complete);
+}

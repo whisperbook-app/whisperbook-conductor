@@ -1,6 +1,6 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner, version 1.1.0.
+Independent Rust book authority and pure semantic script planner, version 1.1.1.
 It has no processor implementation dependencies, shared runtime, inference model
 or worker database access. Portable interfaces retain Whisperbook wire v1.1.0
 and add opt-in v1.2.0 Script windows.
@@ -51,6 +51,21 @@ budget-checked before the SQLite commit. Window books reject legacy full
 bytes. Known fragment-inner Scripts and whole replacements of window chapters
 must use manifest adoption. An unmarked Script with no known manifest retains
 legacy acceptance rules.
+
+The head's nullable `planning_locator {chapter_id,ordinal}` preserves the exact
+pending planning gap after restart, separately from covered `playback_locator`.
+It names an uncovered ordinal in a current selected window basis, or ordinal
+zero of a selected pending chapter. Invalidated bases fall back to pending
+chapter zero; covered resume and explicit covered seeks clear the planning wait.
+
+Only `conductor.plan_window` advertises `grants.dereferenced.v1`. The capability
+accepts and verifies the four direct planning artifacts once, without
+traversing their transitive source/Cast graph. Full references, hashes, byte
+lengths, JSON envelopes, canonical encoding and complete planner semantics are
+still checked. The pinned pure profile has no model assets. Full-closure grant
+supersets are accepted without reading unused objects. The capability token is
+never placed in `required_features`; `conductor.plan` retains its existing
+full-closure path.
 
 These bounds apply to delivered JSON and selected planner output. Native book
 state and required verified input artifacts may still grow with the book;

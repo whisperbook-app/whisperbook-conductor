@@ -132,6 +132,16 @@ pub(super) fn ordinal(s: &BookState, u: &Utterance) -> u64 {
                 .unwrap_or(0) as u64
         })
 }
+pub(super) fn planning_gap(s: &BookState) -> Option<(&str, u64)> {
+    let w = s.windows.as_ref()?;
+    let (chapter, ordinal) = w.waiting.as_ref()?;
+    let basis = w.chapters.get(chapter)?;
+    (basis.active
+        && Some(&basis.inputs.reading_book) == s.reading_book.as_ref()
+        && *ordinal < basis.total
+        && !basis.range_covered(*ordinal, ordinal + 1))
+    .then_some((chapter.as_str(), *ordinal))
+}
 impl Chapter {
     pub fn frontier(&self) -> u64 {
         if !self.active {

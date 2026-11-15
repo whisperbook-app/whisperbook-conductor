@@ -12,6 +12,7 @@ use std::sync::{
     Arc,
 };
 pub const WINDOW_FEATURE: &str = "conductor.script_windows.v1";
+pub const DEREFERENCED_FEATURE: &str = "grants.dereferenced.v1";
 pub const FEATURES: [&str; 3] = [
     "conductor.chapter_selection.v1",
     "conductor.undo_correction.v1",
@@ -96,10 +97,10 @@ pub fn describe() -> Value {
     let mut book_features = FEATURES.to_vec();
     book_features.push(WINDOW_FEATURE);
     let mut window_profile = profile.clone();
-    window_profile["features"] = json!([WINDOW_FEATURE]);
+    window_profile["features"] = json!([WINDOW_FEATURE, DEREFERENCED_FEATURE]);
     json!({"wire_version":"1.2.0","adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"diagnostic":false,"operations":[
         {"operation_id":"conductor.plan","operation_versions":[1],"input_schema_versions":inputs,"output_schema_versions":[schema("script")],"features":book_features,"languages":["en","fr"],"media_types":["application/json"],"profiles":[profile]},
-        {"operation_id":"conductor.plan_window","operation_versions":[1],"input_schema_versions":inputs,"output_schema_versions":[schema("script_fragment"),schema("script")],"features":[WINDOW_FEATURE],"languages":["en","fr"],"media_types":["application/json"],"profiles":[window_profile]}
+        {"operation_id":"conductor.plan_window","operation_versions":[1],"input_schema_versions":inputs,"output_schema_versions":[schema("script_fragment"),schema("script")],"features":[WINDOW_FEATURE,DEREFERENCED_FEATURE],"languages":["en","fr"],"media_types":["application/json"],"profiles":[window_profile]}
     ]})
 }
 pub fn execute(invocation: &Invocation, store: &Store) -> Vec<Value> {
@@ -196,8 +197,11 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
                 }
             }
             p.validate()?;
-            ctx.store
-                .verify_closure(&req.payload, &req.input_artifacts)?;
+            // This operation advertises dereferenced grants as a capability,
+            // never a required-feature selector. The pure window planner
+            // reads exactly these four JSON artifacts. Store::json verifies
+            // each complete grant/ref, digest, byte length, envelope and JCS
+            // once; nested references are semantic inputs, not extra reads.
             ctx.check(started)?;
             let planned = window_plan::plan_window(
                 &p,
@@ -288,3 +292,7 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
         }
     }
 }
+
+#[cfg(test)]
+#[path = "protocol_grants_tests.rs"]
+mod grants_tests;
