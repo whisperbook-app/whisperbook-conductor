@@ -5,7 +5,7 @@ use std::{
     process::{Command, Stdio},
 };
 use whisperbook_conductor::{
-    artifact::{digest, ArtifactRef, Store},
+    artifact::{digest, ArtifactRef, ReadLog, Store},
     authority::render_key,
     planner::{self, PlanPayload},
     BookCommand, CommandReceipt, Conductor,
@@ -14,6 +14,7 @@ use whisperbook_conductor::{
 struct Fixture {
     dir: tempfile::TempDir,
     store: Store,
+    reads: ReadLog,
     authority: Conductor,
     refs: Vec<ArtifactRef>,
     source: ArtifactRef,
@@ -22,8 +23,30 @@ struct Fixture {
 }
 impl Fixture {
     fn new(binary: bool) -> Self {
+        Self::sized(binary, 3)
+    }
+    /// One chapter of `sentences` one-sentence utterances; the first three are Alpha, Beta, Gamma.
+    fn sized(binary: bool, sentences: usize) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(dir.path().join("store"));
+        let (store, reads) = Store::with_read_log(dir.path().join("store"));
+        let words = (0..sentences)
+            .map(|i| match i {
+                0 => "Alpha.".to_string(),
+                1 => "Beta.".to_string(),
+                2 => "Gamma.".to_string(),
+                _ => format!("Word{i}."),
+            })
+            .collect::<Vec<_>>();
+        let text = words.join(" ");
+        let text = text.as_str();
+        let mut spans = vec![];
+        let mut decisions = vec![];
+        let mut at = 0;
+        for (i, word) in words.iter().enumerate() {
+            spans.push(json!({"span_id":format!("s{}",i+1),"block_id":"b1","range":{"start":at,"end":at+word.len()},"kind":"narration"}));
+            decisions.push(json!({"span_id":format!("s{}",i+1),"speaker_kind":"narrator","confidence":1.0,"alternatives":[]}));
+            at += word.len() + 1;
+        }
         let mut refs = vec![];
         let mut bytes = |data: &[u8], media: &str| {
             let r = ArtifactRef {
@@ -37,7 +60,6 @@ impl Fixture {
             refs.push(r.clone());
             r
         };
-        let text = "Alpha. Beta. Gamma.";
         let source_text = bytes(text.as_bytes(), "text/plain");
         let capture = if binary {
             bytes(b"PK\x03\x04\xffbinary EPUB fixture", "application/epub+zip")
@@ -57,12 +79,12 @@ impl Fixture {
         );
         let reading_doc = json!({"schema_id":"whisperbook.reading_book","schema_version":1,"raw_book":raw,"language":"en","chapters":[{"chapter_id":"c1","title":"Chapter 1","block_ids":["b1"]}],"blocks":[{"block_id":"b1","text":text,"role":"narration","source_ranges":[{"start":0,"end":text.len()}]}],"coverage":{"status":"complete"},"source_map":[{"block_id":"b1","reading_range":{"start":0,"end":text.len()},"raw_block_id":"b1","raw_range":{"start":0,"end":text.len()}}]});
         let reading = put(reading_doc.clone());
-        let segmentation_doc = json!({"schema_id":"whisperbook.segmentation","schema_version":1,"reading_book":reading,"chapter_id":"c1","spans":[{"span_id":"s1","block_id":"b1","range":{"start":0,"end":6},"kind":"narration"},{"span_id":"s2","block_id":"b1","range":{"start":7,"end":12},"kind":"narration"},{"span_id":"s3","block_id":"b1","range":{"start":13,"end":19},"kind":"narration"}]});
+        let segmentation_doc = json!({"schema_id":"whisperbook.segmentation","schema_version":1,"reading_book":reading,"chapter_id":"c1","spans":spans});
         let segmentation = put(segmentation_doc.clone());
         let cast = put(
             json!({"schema_id":"whisperbook.cast_candidates","schema_version":1,"mention_sets":[],"candidates":[],"base_cast":null}),
         );
-        let attribution_doc = json!({"schema_id":"whisperbook.attribution","schema_version":1,"reading_book":reading,"segmentation":segmentation,"cast_candidates":cast,"decisions":[{"span_id":"s1","speaker_kind":"narrator","confidence":1.0,"alternatives":[]},{"span_id":"s2","speaker_kind":"narrator","confidence":1.0,"alternatives":[]},{"span_id":"s3","speaker_kind":"narrator","confidence":1.0,"alternatives":[]}]});
+        let attribution_doc = json!({"schema_id":"whisperbook.attribution","schema_version":1,"reading_book":reading,"segmentation":segmentation,"cast_candidates":cast,"decisions":decisions});
         let attribution = put(attribution_doc.clone());
         let library = put(
             json!({"schema_id":"whisperbook.voice_library","schema_version":1,"voices":[{"voice_id":"v1","engine_id":"test-fixture","preset_id":"one","language":"en","license":"test-only","model_assets":[]},{"voice_id":"v2","engine_id":"test-fixture","preset_id":"two","language":"en","license":"test-only","model_assets":[]}]}),
@@ -83,6 +105,7 @@ impl Fixture {
         let mut f = Self {
             dir,
             store,
+            reads,
             authority,
             refs,
             source: source.clone(),
@@ -299,9 +322,11 @@ impl Fixture {
         let key = render_key(&render, &profile).unwrap();
         render["settings"]["effective_key"] = json!(key);
         let r = self.put(render);
+        let grants = self.grants();
+        self.reads.clear();
         self.ok(
             "accept_artifacts",
-            json!({"artifacts":[r],"input_artifacts":self.grants()}),
+            json!({"artifacts":[r],"input_artifacts":grants}),
         );
         (r, key)
     }
@@ -1993,4 +2018,167 @@ fn scheduler_bounds_slots_and_fences_out_of_order_completions() {
         .cancel_obsolete(&BTreeSet::from(["future".into()]), &mut fake)
         .unwrap();
     assert_eq!(fake.cancelled, vec!["now"]);
+}
+
+/// A fixed sequence of commands whose stored events must not change with the storage format.
+fn accept_sequence(f: &mut Fixture) {
+    let (r0, k0) = f.prepare(0);
+    let take = f.take(&r0, "first");
+    assert!(f.adopt(0, take, &k0).accepted);
+    f.prepare(1);
+    f.correction(1, "text", "Beta, corrected.");
+    f.prepare(1);
+    f.prepare(2);
+}
+
+#[test]
+fn accept_events_are_byte_identical_to_the_stored_form_before_compaction() {
+    let mut f = Fixture::new(false);
+    accept_sequence(&mut f);
+    let events = f.authority.observe("book", 0).unwrap().events;
+    assert_eq!(
+        serde_json::to_string(&events).unwrap(),
+        include_str!("fixtures/accept-sequence-events.json")
+    );
+}
+
+/// Reads of the voice_assignment during one operation on a book of `sentences` utterances.
+fn assignment_reads(sentences: usize) -> (usize, usize) {
+    let mut f = Fixture::sized(false, sentences);
+    let snap = f.snap();
+    let assignment = snap["script"]["voice_assignment"]["sha256"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    f.prepare(0);
+    let render_accept = f.reads.count(&assignment);
+    let script = snap["accepted_artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["schema_id"] == "whisperbook.script")
+        .unwrap()
+        .clone();
+    let grants = f.grants();
+    f.reads.clear();
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[script],"input_artifacts":grants}),
+    );
+    (render_accept, f.reads.count(&assignment))
+}
+
+#[test]
+fn voice_assignment_reads_do_not_grow_with_the_number_of_utterances() {
+    let small = assignment_reads(3);
+    let large = assignment_reads(60);
+    eprintln!("assignment reads (render accept, script accept): 3 utterances {small:?}, 60 utterances {large:?}");
+    assert_eq!(small, large, "reads must not depend on the book size");
+    assert!(small.0 <= 6 && small.1 <= 6, "{small:?}");
+}
+
+/// Accept one more cast_candidates artifact with a command whose id and payload the test keeps.
+fn accept_extra(f: &mut Fixture, tag: u64) -> (BookCommand, CommandReceipt) {
+    let extra = f.put(json!({"schema_id":"whisperbook.cast_candidates","schema_version":1,"mention_sets":[],"candidates":[{"candidate_id":format!("extra-{tag}"),"labels":[],"evidence":[]}],"base_cast":null}));
+    let command = BookCommand {
+        command_id: format!("extra-{tag}"),
+        book_id: "book".into(),
+        expected_revision: f.snap()["revision"].as_u64().unwrap(),
+        command_type: "accept_artifacts".into(),
+        payload: json!({"artifacts":[extra],"input_artifacts":f.grants()}),
+    };
+    let receipt = f.authority.command(command.clone()).unwrap();
+    assert!(receipt.accepted);
+    (command, receipt)
+}
+
+fn stored_rows(f: &Fixture) -> (Vec<String>, Vec<String>) {
+    let conn = rusqlite::Connection::open(f.dir.path().join("book.db")).unwrap();
+    let column = |sql: &str| {
+        conn.prepare(sql)
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect::<Vec<_>>()
+    };
+    (
+        column("SELECT event FROM book_events ORDER BY cursor"),
+        column("SELECT receipt FROM receipts ORDER BY rowid"),
+    )
+}
+
+#[test]
+fn replaying_an_early_accept_returns_the_list_it_returned_then_not_the_current_one() {
+    let mut f = Fixture::new(false);
+    let mut first = vec![];
+    for tag in 0..4 {
+        // The receipt the host got the first time.
+        let (command, receipt) = accept_extra(&mut f, tag);
+        first.push((command, serde_json::to_value(receipt).unwrap()));
+    }
+    let lengths = first
+        .iter()
+        .map(|(_, r)| r["result"]["accepted_artifacts"].as_array().unwrap().len())
+        .collect::<Vec<_>>();
+    assert!(lengths.windows(2).all(|w| w[0] + 1 == w[1]), "{lengths:?}");
+    let current = f.snap()["accepted_artifacts"].as_array().unwrap().len();
+    assert!(lengths[0] < current);
+    // The stored rows hold a length, not a list.
+    let (events, receipts) = stored_rows(&f);
+    assert!(events.iter().any(|e| e.contains("$prefix")));
+    assert!(receipts.iter().any(|r| r.contains("$prefix")));
+    let mut reopened =
+        Conductor::open_with_store(f.dir.path().join("book.db"), f.store.clone()).unwrap();
+    for (command, expected) in &first {
+        let again = serde_json::to_value(reopened.command(command.clone()).unwrap()).unwrap();
+        assert_eq!(&again, expected);
+        assert_eq!(
+            serde_json::to_string(&again).unwrap(),
+            serde_json::to_string(expected).unwrap()
+        );
+    }
+}
+
+#[test]
+fn rows_written_with_the_full_list_are_read_back_unchanged() {
+    let mut f = Fixture::new(false);
+    let (early, _) = accept_extra(&mut f, 0);
+    accept_extra(&mut f, 1);
+    let expected_events =
+        serde_json::to_string(&f.authority.observe("book", 0).unwrap().events).unwrap();
+    let expected_receipt =
+        serde_json::to_value(f.authority.command(early.clone()).unwrap()).unwrap();
+    // Rewrite every row the way earlier versions wrote it: the full list.
+    let events: Vec<Value> = serde_json::from_str(&expected_events).unwrap();
+    {
+        let conn = rusqlite::Connection::open(f.dir.path().join("book.db")).unwrap();
+        for event in &events {
+            conn.execute(
+                "UPDATE book_events SET event=?1 WHERE cursor=?2",
+                rusqlite::params![event.to_string(), event["cursor"].as_i64().unwrap()],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "UPDATE receipts SET receipt=?1 WHERE command_id=?2",
+            rusqlite::params![expected_receipt.to_string(), early.command_id],
+        )
+        .unwrap();
+    }
+    let (rows, receipts) = stored_rows(&f);
+    assert!(!rows.iter().any(|e| e.contains("$prefix")));
+    assert!(!receipts
+        .iter()
+        .any(|r| r.contains("$prefix") && r.contains("extra-0")));
+    let mut reopened =
+        Conductor::open_with_store(f.dir.path().join("book.db"), f.store.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_string(&reopened.observe("book", 0).unwrap().events).unwrap(),
+        expected_events
+    );
+    assert_eq!(
+        serde_json::to_value(reopened.command(early).unwrap()).unwrap(),
+        expected_receipt
+    );
 }

@@ -276,7 +276,16 @@ impl Conductor {
                     "command ID reused with changed payload or expected revision",
                 ));
             }
-            return Ok(serde_json::from_str(&old_receipt)?);
+            let mut receipt: CommandReceipt = serde_json::from_str(&old_receipt)?;
+            if is_compact(&receipt.result) {
+                let raw: String = tx.query_row(
+                    "SELECT state FROM books WHERE book_id=?1",
+                    [&command.book_id],
+                    |r| r.get(0),
+                )?;
+                expand_stored(&mut receipt.result, &serde_json::from_str(&raw)?)?;
+            }
+            return Ok(receipt);
         }
         let raw: Option<String> = tx
             .query_row(
@@ -303,8 +312,22 @@ impl Conductor {
                 format!("current revision {}", state.revision),
             ))
         } else {
-            apply(&mut candidate, &command, store.as_ref())
+            apply(&mut candidate, &command, store.as_ref()).and_then(|result| {
+                // The compact stored form below relies on this; see `compact_stored`.
+                if candidate
+                    .accepted_artifacts
+                    .starts_with(&state.accepted_artifacts)
+                {
+                    Ok(result)
+                } else {
+                    Err(Error::domain(
+                        "storage_invariant",
+                        "accepted_artifacts may only grow",
+                    ))
+                }
+            })
         };
+        let mut stored_result = Value::Null;
         let (accepted, result, error) = match outcome {
             Ok(mut result) => {
                 candidate.revision += 1;
@@ -317,8 +340,9 @@ impl Conductor {
                     cursor: state.event_cursor,
                     revision: state.revision,
                     event_type: command.command_type.clone(),
-                    payload: result.clone(),
+                    payload: compact_stored(&command.command_type, &result),
                 };
+                stored_result = event.payload.clone();
                 tx.execute(
                     "INSERT INTO book_events(book_id,cursor,event) VALUES(?1,?2,?3)",
                     params![
@@ -350,7 +374,14 @@ impl Conductor {
         };
         tx.execute(
             "INSERT INTO receipts(command_id,command_hash,receipt) VALUES(?1,?2,?3)",
-            params![receipt.command_id, hash, serde_json::to_string(&receipt)?],
+            params![
+                receipt.command_id,
+                hash,
+                serde_json::to_string(&CommandReceipt {
+                    result: stored_result,
+                    ..receipt.clone()
+                })?
+            ],
         )?;
         tx.commit()?;
         Ok(receipt)
@@ -370,7 +401,13 @@ impl Conductor {
                 stmt.query_map(params![book_id, cursor.min(i64::MAX as u64) as i64], |r| {
                     r.get::<_, String>(0)
                 })?
-                .map(|v| Ok(serde_json::from_str(&v?)?))
+                .map(|v| Ok(serde_json::from_str::<BookEvent>(&v?)?))
+                .collect::<Result<Vec<_>>>()?
+                .into_iter()
+                .map(|mut event| {
+                    expand_stored(&mut event.payload, &state)?;
+                    Ok(event)
+                })
                 .collect::<Result<Vec<_>>>()?
             };
             Ok(Observation {
@@ -399,6 +436,40 @@ impl Conductor {
     }
 }
 
+/// The `accept_artifacts` result lists every artifact accepted so far, so the
+/// stored event and receipt would each carry a copy that grows with the book.
+/// They store its length instead, `{"$prefix":N}`, and `expand_stored` restores
+/// the list on the way out, so the wire is unchanged.
+///
+/// This is exact because `BookState::accepted_artifacts` only grows: the one
+/// place that writes it after creation is the `push` in `accept_artifacts`
+/// (never a removal, a reorder or a replacement), and `command` refuses any
+/// result whose list does not start with the list it started from. The list at
+/// the time of an event is therefore always a prefix of the current list. Rows
+/// written before this form (a full array) are read back as they are.
+fn compact_stored(command_type: &str, result: &Value) -> Value {
+    match (command_type, result["accepted_artifacts"].as_array()) {
+        ("accept_artifacts", Some(list)) => {
+            let mut stored = result.clone();
+            stored["accepted_artifacts"] = json!({ "$prefix": list.len() });
+            stored
+        }
+        _ => result.clone(),
+    }
+}
+fn is_compact(payload: &Value) -> bool {
+    payload["accepted_artifacts"]["$prefix"].is_u64()
+}
+fn expand_stored(payload: &mut Value, state: &BookState) -> Result<()> {
+    if let Some(n) = payload["accepted_artifacts"]["$prefix"].as_u64() {
+        let list = usize::try_from(n)
+            .ok()
+            .and_then(|n| state.accepted_artifacts.get(..n))
+            .ok_or_else(|| Error::domain("storage_invariant", "stored history is inconsistent"))?;
+        payload["accepted_artifacts"] = serde_json::to_value(list)?;
+    }
+    Ok(())
+}
 fn decode<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T> {
     Ok(serde_json::from_value(value.clone())?)
 }
@@ -1043,7 +1114,13 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 register::ensure_fresh(state, store_required(store)?)?;
             }
             let placement = place(state, &p.correction.anchor, store_required(store)?)?;
-            let affected = apply_correction(state, &p.correction, &placement, store)?;
+            let affected = apply_correction(
+                state,
+                &p.correction,
+                &placement,
+                store,
+                &mut VoiceBindings::default(),
+            )?;
             let correction_id = p.correction.correction_id.clone();
             state.corrections.push(CorrectionRecord {
                 correction: p.correction,
@@ -1383,39 +1460,62 @@ fn find_u_mut<'a>(s: &'a mut BookState, id: &str) -> Result<&'a mut Utterance> {
         .find(|u| u.logical_utterance_id == id)
         .ok_or_else(|| Error::domain("unknown_utterance", id))
 }
+/// Voice bindings resolved within one pass (one command or one `rebuild_overlays`).
+/// Each distinct voice_assignment, and each (voice_assignment, voice) pair, is read
+/// from the store and verified once per pass, not once per utterance. The cache
+/// is dropped with the pass, so a later command verifies the store again.
+#[derive(Default)]
+struct VoiceBindings {
+    libraries: BTreeMap<String, Value>,
+    bindings: BTreeMap<(String, String), Value>,
+}
+impl VoiceBindings {
+    fn get(&mut self, script: &Value, voice_id: &str, store: &Store) -> Result<Value> {
+        let assignment_ref: ArtifactRef = decode(&script["voice_assignment"])?;
+        let key = (assignment_ref.sha256.clone(), voice_id.to_owned());
+        if let Some(binding) = self.bindings.get(&key) {
+            return Ok(binding.clone());
+        }
+        if !self.libraries.contains_key(&assignment_ref.sha256) {
+            let assignment = crate::validation::json(
+                store,
+                &assignment_ref,
+                "whisperbook.voice_assignment",
+                std::slice::from_ref(&assignment_ref),
+            )?;
+            let library_ref: ArtifactRef = decode(&assignment["voice_library"])?;
+            let library = crate::validation::json(
+                store,
+                &library_ref,
+                "whisperbook.voice_library",
+                std::slice::from_ref(&library_ref),
+            )?;
+            self.libraries
+                .insert(assignment_ref.sha256.clone(), library);
+        }
+        let library = &self.libraries[&assignment_ref.sha256];
+        let matches = arr(library, "voices")?
+            .iter()
+            .filter(|v| v["voice_id"] == voice_id)
+            .collect::<Vec<_>>();
+        if matches.len() != 1 {
+            return Err(Error::domain(
+                "unknown_voice",
+                "voice ID must select one immutable library entry",
+            ));
+        }
+        let voice = matches[0];
+        for field in ["engine_id", "preset_id", "language"] {
+            field_str(voice, field)?;
+        }
+        arr(voice, "model_assets")?;
+        let binding = json!({"engine_id":voice["engine_id"],"preset_id":voice["preset_id"],"language":voice["language"],"model_assets":voice["model_assets"]});
+        self.bindings.insert(key, binding.clone());
+        Ok(binding)
+    }
+}
 fn voice_binding(script: &Value, voice_id: &str, store: &Store) -> Result<Value> {
-    let assignment_ref: ArtifactRef = decode(&script["voice_assignment"])?;
-    let assignment = crate::validation::json(
-        store,
-        &assignment_ref,
-        "whisperbook.voice_assignment",
-        std::slice::from_ref(&assignment_ref),
-    )?;
-    let library_ref: ArtifactRef = decode(&assignment["voice_library"])?;
-    let library = crate::validation::json(
-        store,
-        &library_ref,
-        "whisperbook.voice_library",
-        std::slice::from_ref(&library_ref),
-    )?;
-    let matches = arr(&library, "voices")?
-        .iter()
-        .filter(|v| v["voice_id"] == voice_id)
-        .collect::<Vec<_>>();
-    if matches.len() != 1 {
-        return Err(Error::domain(
-            "unknown_voice",
-            "voice ID must select one immutable library entry",
-        ));
-    }
-    let voice = matches[0];
-    for field in ["engine_id", "preset_id", "language"] {
-        field_str(voice, field)?;
-    }
-    arr(voice, "model_assets")?;
-    Ok(
-        json!({"engine_id":voice["engine_id"],"preset_id":voice["preset_id"],"language":voice["language"],"model_assets":voice["model_assets"]}),
-    )
+    VoiceBindings::default().get(script, voice_id, store)
 }
 fn frozen_speaker_voice(
     s: &BookState,
@@ -1647,6 +1747,7 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
         ));
     }
     let rule = read_as_rule(s)?;
+    let mut voices = VoiceBindings::default();
     let previous = s.utterances.clone();
     if Some(decode::<ArtifactRef>(&doc["reading_book"])?) != s.reading_book {
         return Err(Error::domain(
@@ -1711,7 +1812,7 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
         let voice = register::character_voice(s, &logical_character_id)
             .unwrap_or(field_str(item, "voice_id")?.to_owned());
         let binding = crate::language::utterance_binding(
-            voice_binding(&doc, &voice, store)?,
+            voices.get(&doc, &voice, store)?,
             &doc,
             &script_id,
             rule.as_ref(),
@@ -1810,7 +1911,13 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
     s.script_ref = Some(r);
     let records = s.corrections.clone();
     for record in records.iter().filter(|r| r.active) {
-        apply_correction(s, &record.correction, &record.placement, Some(store))?;
+        apply_correction(
+            s,
+            &record.correction,
+            &record.placement,
+            Some(store),
+            &mut voices,
+        )?;
     }
     apply_chapter_selection(s);
     // Reapplying base input plus durable overlays may pass through intermediate
@@ -1978,6 +2085,7 @@ fn apply_correction(
     c: &Correction,
     p: &Placement,
     store: Option<&Store>,
+    voices: &mut VoiceBindings,
 ) -> Result<Vec<String>> {
     if p.status != "attached" {
         return Ok(vec![]);
@@ -2109,7 +2217,7 @@ fn apply_correction(
                 .get(&u.chapter_id)
                 .ok_or_else(|| Error::domain("script_required", "missing chapter"))?;
             u.voice_binding = crate::language::utterance_binding(
-                voice_binding(script, &u.voice_id, store_required(store)?)?,
+                voices.get(script, &u.voice_id, store_required(store)?)?,
                 script,
                 &u.script_utterance_id,
                 rule.as_ref(),
@@ -2160,6 +2268,7 @@ fn rebuild_overlays(s: &mut BookState, store: &Store) -> Result<()> {
     register::ensure_fresh(s, store)?;
     let previous = s.utterances.clone();
     let rule = read_as_rule(s)?;
+    let mut voices = VoiceBindings::default();
     let speakers = s
         .utterances
         .iter()
@@ -2195,7 +2304,7 @@ fn rebuild_overlays(s: &mut BookState, store: &Store) -> Result<()> {
         u.logical_character_id = speaker;
         u.voice_id = voice.unwrap_or(field_str(item, "voice_id")?.into());
         u.voice_binding = crate::language::utterance_binding(
-            voice_binding(script, &u.voice_id, store)?,
+            voices.get(script, &u.voice_id, store)?,
             script,
             &u.script_utterance_id,
             rule.as_ref(),
@@ -2209,7 +2318,7 @@ fn rebuild_overlays(s: &mut BookState, store: &Store) -> Result<()> {
         refresh_wanted(u, &s.profile)?;
     }
     for r in s.corrections.clone().iter().filter(|r| r.active) {
-        apply_correction(s, &r.correction, &r.placement, Some(store))?;
+        apply_correction(s, &r.correction, &r.placement, Some(store), &mut voices)?;
     }
     apply_chapter_selection(s);
     for u in &mut s.utterances {

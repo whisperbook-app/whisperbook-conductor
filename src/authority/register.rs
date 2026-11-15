@@ -542,12 +542,18 @@ fn resolve_uncached(
         if !binds {
             return Ok(None);
         }
-        let reading = docs
-            .json
-            .borrow()
-            .get(&reading_ref.sha256)
-            .cloned()
-            .unwrap_or_else(|| Rc::new(current.clone()));
+        let cached = docs.json.borrow().get(&reading_ref.sha256).cloned();
+        let reading = match cached {
+            Some(reading) => reading,
+            None => {
+                // The accepted reading is copied once per pass, not once per mention.
+                let reading = Rc::new(current.clone());
+                docs.json
+                    .borrow_mut()
+                    .insert(reading_ref.sha256.clone(), reading.clone());
+                reading
+            }
+        };
         docs.reading(&reading_ref.sha256, reading)?
     } else {
         let reading_ref: ArtifactRef = decode(&mentions["reading_book"])?;

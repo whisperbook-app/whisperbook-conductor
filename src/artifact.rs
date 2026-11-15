@@ -86,10 +86,44 @@ impl ArtifactRef {
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
+    /// Present only on a store made by `Store::with_read_log`.
+    reads: Option<ReadLog>,
+}
+/// The digests a `Store` has read, in order. Shared by the clones of the store
+/// that made it; for tests that bound how often an operation reads an artifact.
+#[derive(Debug, Clone, Default)]
+pub struct ReadLog(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+impl ReadLog {
+    /// How many times the artifact with this digest was read.
+    pub fn count(&self, sha256: &str) -> usize {
+        self.0
+            .lock()
+            .map(|log| log.iter().filter(|s| s.as_str() == sha256).count())
+            .unwrap_or(0)
+    }
+    pub fn clear(&self) {
+        if let Ok(mut log) = self.0.lock() {
+            log.clear();
+        }
+    }
 }
 impl Store {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            reads: None,
+        }
+    }
+    /// A store that also records every artifact read in the returned log.
+    pub fn with_read_log(root: impl Into<PathBuf>) -> (Self, ReadLog) {
+        let log = ReadLog::default();
+        (
+            Self {
+                root: root.into(),
+                reads: Some(log.clone()),
+            },
+            log,
+        )
     }
     pub fn root(&self) -> &Path {
         &self.root
@@ -101,6 +135,11 @@ impl Store {
                 "artifact_not_granted",
                 artifact.sha256.clone(),
             ));
+        }
+        if let Some(log) = &self.reads {
+            if let Ok(mut log) = log.0.lock() {
+                log.push(artifact.sha256.clone());
+            }
         }
         let bytes = fs::read(self.root.join("objects").join(&artifact.sha256))?;
         if bytes.len() as u64 != artifact.byte_length || digest(&bytes) != artifact.sha256 {
