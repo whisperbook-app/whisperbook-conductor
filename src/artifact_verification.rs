@@ -19,9 +19,19 @@ pub(crate) struct VerificationSession<'a> {
     order: VecDeque<ArtifactRef>,
     cached_bytes: usize,
     limit: usize,
+    seed: Option<(&'a ArtifactRef, &'a Value)>,
 }
 impl<'a> VerificationSession<'a> {
+    #[cfg(test)]
     pub(crate) fn new(store: &'a Store, grants: &'a [ArtifactRef], roots: &[ArtifactRef]) -> Self {
+        Self::seeded(store, grants, roots, None)
+    }
+    pub(crate) fn seeded(
+        store: &'a Store,
+        grants: &'a [ArtifactRef],
+        roots: &[ArtifactRef],
+        seed: Option<(&'a ArtifactRef, &'a Value)>,
+    ) -> Self {
         Self {
             store,
             grants,
@@ -32,6 +42,7 @@ impl<'a> VerificationSession<'a> {
             order: VecDeque::new(),
             cached_bytes: 0,
             limit: ROOT_CACHE_BYTES,
+            seed,
         }
     }
     pub(crate) fn root(&mut self, reference: &ArtifactRef) -> Result<Value> {
@@ -84,10 +95,10 @@ impl<'a> VerificationSession<'a> {
         self.visiting.insert(reference.clone());
         let outcome: Result<()> = (|| {
             if reference.media_type == "application/json" {
-                let value = self.store.json(reference, self.grants)?;
+                let value = self.store.json_seeded(reference, self.grants, self.seed)?;
                 self.value(&value)?;
                 if self.future_roots.contains(reference) {
-                    self.cache(reference.clone(), value);
+                    self.cache(reference.clone(), &value);
                 }
             } else {
                 self.store.read(reference, self.grants)?;
@@ -99,8 +110,8 @@ impl<'a> VerificationSession<'a> {
         self.verified.insert(reference.clone());
         Ok(())
     }
-    fn cache(&mut self, reference: ArtifactRef, value: Value) {
-        let bytes = owned_value_bytes(&value).saturating_add(
+    fn cache(&mut self, reference: ArtifactRef, value: &Value) {
+        let bytes = owned_value_bytes(value).saturating_add(
             2 * (std::mem::size_of::<ArtifactRef>()
                 + reference.schema_id.capacity()
                 + reference.sha256.capacity()
@@ -120,7 +131,13 @@ impl<'a> VerificationSession<'a> {
         }
         self.cached_bytes += bytes;
         self.order.push_back(reference.clone());
-        self.roots.insert(reference, CachedRoot { value, bytes });
+        self.roots.insert(
+            reference,
+            CachedRoot {
+                value: value.clone(),
+                bytes,
+            },
+        );
     }
     #[cfg(test)]
     fn set_limit(&mut self, limit: usize) {

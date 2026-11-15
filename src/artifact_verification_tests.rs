@@ -248,3 +248,42 @@ fn canonical_header_failure_and_new_session_after_mutation_are_not_cached() {
         "artifact_integrity"
     );
 }
+
+#[test]
+fn exact_reading_seed_still_verifies_every_transitive_grant_and_fresh_dependency_byte() {
+    let _scope = crate::artifact::DecodeCacheScope::new(0);
+    let f = Fixture::new();
+    let reading = f.store.json(&f.reading, &f.grants).unwrap();
+    let roots = &f.roots[..1];
+    take_read_counts();
+    crate::artifact::take_decode_counts();
+    let mut session =
+        VerificationSession::seeded(&f.store, &f.grants, roots, Some((&f.reading, &reading)));
+    session.root(&roots[0]).unwrap();
+    assert_eq!(take_read_counts()[&f.reading], 1);
+    assert!(!crate::artifact::take_decode_counts().contains_key(&f.reading));
+    drop(session);
+    let grants = f
+        .grants
+        .iter()
+        .filter(|r| *r != &f.source)
+        .cloned()
+        .collect::<Vec<_>>();
+    let old = f.session(roots, &grants).unwrap_err();
+    let new = VerificationSession::seeded(&f.store, &grants, roots, Some((&f.reading, &reading)))
+        .root(&roots[0])
+        .unwrap_err();
+    assert_eq!(old.json(), new.json());
+    assert_eq!(new.code(), "artifact_not_granted");
+    std::fs::write(
+        f.store.root().join("objects").join(&f.source.sha256),
+        b"corrupt transitive source",
+    )
+    .unwrap();
+    let old = f.session(roots, &f.grants).unwrap_err();
+    let new = VerificationSession::seeded(&f.store, &f.grants, roots, Some((&f.reading, &reading)))
+        .root(&roots[0])
+        .unwrap_err();
+    assert_eq!(old.json(), new.json());
+    assert_eq!(new.code(), "artifact_integrity");
+}

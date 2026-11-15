@@ -149,9 +149,16 @@ pub(super) fn accept_cast(
     p: Cast,
     doc: &Value,
     candidates: &BTreeSet<&str>,
-    docs: &register::Docs,
     store: &Store,
 ) -> Result<Value> {
+    // One command-local cache of verified inputs, borrowing the loaded reading
+    // instead of reading it again.
+    let mut anchor_inputs = AnchorInputs::seeded(
+        store,
+        state.reading_book.as_ref().zip(state.reading.as_ref()),
+    );
+    let docs = register::Docs::new(&mut anchor_inputs);
+    let docs = &docs;
     let mut seen = BTreeSet::new();
     for binding in p.characters {
         if binding.confirmed_merge.is_some() {
@@ -443,24 +450,32 @@ fn verified_inputs(
     manifest: &Value,
     grants: &[ArtifactRef],
     keep: &BTreeSet<ArtifactRef>,
-) -> Result<BTreeMap<ArtifactRef, Value>> {
+    seed: Option<(&ArtifactRef, &Value)>,
+) -> Result<BTreeMap<ArtifactRef, std::sync::Arc<Value>>> {
     fn walk(
         store: &Store,
         v: &Value,
         grants: &[ArtifactRef],
         keep: &BTreeSet<ArtifactRef>,
         seen: &mut BTreeSet<ArtifactRef>,
-        out: &mut BTreeMap<ArtifactRef, Value>,
+        out: &mut BTreeMap<ArtifactRef, std::sync::Arc<Value>>,
+        seed: Option<(&ArtifactRef, &Value)>,
     ) -> Result<()> {
         match v {
             Value::Object(m) if m.contains_key("sha256") && m.contains_key("schema_id") => {
                 let r: ArtifactRef = decode(v)?;
                 if seen.insert(r.clone()) {
                     if r.media_type == "application/json" {
-                        let doc = store.json(&r, grants)?;
-                        walk(store, &doc, grants, keep, seen, out)?;
+                        let doc = store.json_seeded(&r, grants, seed)?;
+                        walk(store, &doc, grants, keep, seen, out, seed)?;
                         if keep.contains(&r) {
-                            out.insert(r, doc);
+                            let value = match doc {
+                                crate::artifact::VerifiedJson::Shared(value) => value,
+                                crate::artifact::VerifiedJson::Borrowed(value) => {
+                                    std::sync::Arc::new(value.clone())
+                                }
+                            };
+                            out.insert(r, value);
                         }
                     } else {
                         store.read(&r, grants)?;
@@ -469,12 +484,12 @@ fn verified_inputs(
             }
             Value::Object(m) => {
                 for v in m.values() {
-                    walk(store, v, grants, keep, seen, out)?;
+                    walk(store, v, grants, keep, seen, out, seed)?;
                 }
             }
             Value::Array(a) => {
                 for v in a {
-                    walk(store, v, grants, keep, seen, out)?;
+                    walk(store, v, grants, keep, seen, out, seed)?;
                 }
             }
             _ => {}
@@ -489,6 +504,7 @@ fn verified_inputs(
         keep,
         &mut BTreeSet::new(),
         &mut out,
+        seed,
     )?;
     Ok(out)
 }
@@ -619,10 +635,17 @@ pub(super) fn adopt(
         m.inputs.attribution.clone(),
         m.inputs.voice_assignment.clone(),
     ]);
-    let mut docs = verified_inputs(store, &doc, &p.input_artifacts, &keep)?;
+    let mut docs = verified_inputs(
+        store,
+        &doc,
+        &p.input_artifacts,
+        &keep,
+        s.reading_book.as_ref().zip(s.reading.as_ref()),
+    )?;
     let script = docs
         .remove(&m.script)
         .ok_or_else(|| Error::domain("invalid_window", "missing Script"))?;
+    let script = std::sync::Arc::try_unwrap(script).unwrap_or_else(|script| (*script).clone());
     crate::validation::reference(&m.script, "whisperbook.script", "application/json")?;
     crate::validation::script(&script)?;
     if m.script.byte_length > 131072 {

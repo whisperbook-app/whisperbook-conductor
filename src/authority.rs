@@ -792,8 +792,12 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             grants.extend(p.artifacts.clone());
             let s = store_required(store)?;
             let mut documents = vec![];
-            let mut verification =
-                crate::artifact::VerificationSession::new(s, &grants, &p.artifacts);
+            let mut verification = crate::artifact::VerificationSession::seeded(
+                s,
+                &grants,
+                &p.artifacts,
+                state.reading_book.as_ref().zip(state.reading.as_ref()),
+            );
             for r in &p.artifacts {
                 let doc = if let Some((_, doc)) = documents.iter().find(|(known, _)| *known == r) {
                     Value::clone(doc)
@@ -929,7 +933,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     "accept proposal artifact first",
                 ));
             }
-            let doc = store_required(store)?.json(&p.proposal, &state.accepted_artifacts)?;
+            let doc = store_required(store)?.json_shared(&p.proposal, &state.accepted_artifacts)?;
             let expected_base = if state.cast_revision == 0 {
                 Value::Null
             } else {
@@ -943,14 +947,16 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 .map(|v| field_str(v, "candidate_id"))
                 .collect::<Result<BTreeSet<_>>>()?;
             let st = store_required(store)?;
-            // One command-local cache of verified inputs serves the placer and
-            // every candidate's evidence.
-            let mut anchor_inputs = AnchorInputs::new(st);
-            let docs = register::Docs::new(&mut anchor_inputs);
             // A book that is not switched binds by candidate id, as under 1.1.0.
             if !state.character_identity {
-                return windows::accept_cast(state, p, &doc, &candidates, &docs, st);
+                return windows::accept_cast(state, p, &doc, &candidates, st);
             }
+            // One command-local cache of verified inputs serves the placer and
+            // every candidate's evidence. It is not seeded with the loaded
+            // reading, as a book that is not switched is: the register is
+            // updated between candidates, which needs the whole state.
+            let mut anchor_inputs = AnchorInputs::seeded(st, None);
+            let docs = register::Docs::new(&mut anchor_inputs);
             let placer = state
                 .reading
                 .as_ref()
@@ -1875,7 +1881,7 @@ fn accept_reading(
     grants: &[ArtifactRef],
 ) -> Result<()> {
     let raw_ref: ArtifactRef = decode(&doc["raw_book"])?;
-    let raw = store.json(&raw_ref, grants)?;
+    let raw = store.json_shared(&raw_ref, grants)?;
     let source_text: ArtifactRef = decode(&raw["source_text"])?;
     if source_text.schema_id != "whisperbook.source_bytes" || source_text.media_type != "text/plain"
     {
@@ -2211,7 +2217,7 @@ fn place(s: &BookState, a: &Anchor, store: &Store) -> Result<Placement> {
     let mut direct_matches = vec![];
     let mut quote_matches = vec![];
     let raw_ref: ArtifactRef = decode(&reading["raw_book"])?;
-    let raw = store.json(&raw_ref, std::slice::from_ref(&raw_ref))?;
+    let raw = store.json_shared(&raw_ref, std::slice::from_ref(&raw_ref))?;
     let raw_blocks = arr(&raw, "blocks")?;
     for block in arr(reading, "blocks")? {
         let text = field_str(block, "text")?;
@@ -3152,8 +3158,12 @@ fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
     }
     let take = crate::validation::json(store, &p.take, "whisperbook.take", &p.input_artifacts)?;
     crate::validation::take(&take)?;
-    let mut verification =
-        crate::artifact::VerificationSession::new(store, &p.input_artifacts, &[]);
+    let mut verification = crate::artifact::VerificationSession::seeded(
+        store,
+        &p.input_artifacts,
+        &[],
+        s.reading_book.as_ref().zip(s.reading.as_ref()),
+    );
     verification.closure(&take)?;
     let render_ref: ArtifactRef = decode(&take["render_request"])?;
     let render = crate::validation::json(

@@ -275,7 +275,7 @@ struct ResolvedMentions {
 pub(super) struct Docs<'i, 'a> {
     inputs: RefCell<&'i mut AnchorInputs<'a>>,
     /// The accepted reading held in state, indexed once: (digest, index).
-    accepted: RefCell<Option<(String, Arc<IndexedJson>)>>,
+    accepted: RefCell<Option<(String, Arc<IndexedJson<'static>>)>>,
     candidates: RefCell<HashMap<String, Rc<HashMap<String, usize>>>>,
     binds: RefCell<HashMap<String, bool>>,
     resolved: RefCell<HashMap<String, ResolvedMentions>>,
@@ -290,7 +290,7 @@ impl<'i, 'a> Docs<'i, 'a> {
             resolved: RefCell::default(),
         }
     }
-    pub fn json(&self, r: &ArtifactRef) -> Result<Arc<IndexedJson>> {
+    pub fn json(&self, r: &ArtifactRef) -> Result<Arc<IndexedJson<'_>>> {
         self.inputs.borrow_mut().json(r)
     }
     /// A verified UTF-8 artifact; `code` and `message` name the failure when
@@ -302,12 +302,18 @@ impl<'i, 'a> Docs<'i, 'a> {
     /// names a chapter slice of it and no reading_book artifact, so it is
     /// copied and indexed once per pass, not once per mention, and never
     /// stands in for an artifact that evidence names in the store.
-    fn accepted_reading(&self, reference: &ArtifactRef, current: &Value) -> Arc<IndexedJson> {
+    fn accepted_reading(
+        &self,
+        reference: &ArtifactRef,
+        current: &Value,
+    ) -> Arc<IndexedJson<'static>> {
         let mut accepted = self.accepted.borrow_mut();
         match &*accepted {
             Some((sha, reading)) if *sha == reference.sha256 => reading.clone(),
             _ => {
-                let reading = Arc::new(IndexedJson::new(current.clone()));
+                let reading = Arc::new(IndexedJson::new(crate::artifact::VerifiedJson::Shared(
+                    Arc::new(current.clone()),
+                )));
                 *accepted = Some((reference.sha256.clone(), reading.clone()));
                 reading
             }
@@ -878,7 +884,7 @@ pub(super) fn convert(s: &mut BookState, store: Option<&Store>) -> Result<()> {
         .filter(|c| !c.anchors.is_empty())
         .collect::<Vec<_>>();
     if let Some(reading) = s.reading.as_ref().filter(|_| accepted.len() > 1) {
-        let mut inputs = AnchorInputs::new(super::store_required(store)?);
+        let mut inputs = AnchorInputs::seeded(super::store_required(store)?, None);
         let docs = Docs::new(&mut inputs);
         let placer = Placer::new(reading, &docs)?;
         let lines = accepted
@@ -1016,7 +1022,7 @@ fn pair_bindings(s: &mut BookState) {
 /// Script lines that resolved through an id-only binding to another analysis
 /// than the one it was accepted from keep that speaker, unpublished.
 fn inherit_bindings(s: &mut BookState, store: &Store) {
-    let mut inputs = AnchorInputs::new(store);
+    let mut inputs = AnchorInputs::seeded(store, None);
     let docs = Docs::new(&mut inputs);
     for script in s.scripts.values() {
         let Some(artifact) = script_candidates(script, &docs) else {
@@ -1054,7 +1060,7 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
         s.identity.proposals.clear();
         return Ok(());
     };
-    let mut inputs = AnchorInputs::new(store);
+    let mut inputs = AnchorInputs::seeded(store, None);
     let docs = Docs::new(&mut inputs);
     let placer = Placer::new(&reading, &docs)?;
     let mut anchors_by_span: HashMap<Span, Anchor> = HashMap::new();
@@ -1815,7 +1821,7 @@ pub(super) fn promote(s: &mut BookState, id: &str, reason: &str, store: &Store) 
         .reading
         .clone()
         .ok_or_else(|| Error::domain("reading_required", "accept a reading first"))?;
-    let mut inputs = AnchorInputs::new(store);
+    let mut inputs = AnchorInputs::seeded(store, None);
     let docs = Docs::new(&mut inputs);
     let placer = Placer::new(&reading, &docs)?;
     let reached = horizon(s, &placer.order);
