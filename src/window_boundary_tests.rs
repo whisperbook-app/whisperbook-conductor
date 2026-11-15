@@ -1,7 +1,8 @@
 //! Where Script windows meet cast analysis, Script version 2, the voice
 //! language policy and character identity. A window book keeps the rules of
-//! 1.1.0; a book without windows keeps those features; and the compact stored
-//! form holds together with bounded acknowledgements.
+//! 1.1.0 and cannot be switched to character identity; a book without windows
+//! keeps those features, and a switched one cannot become a window book; and
+//! the compact stored form holds together with bounded acknowledgements.
 use super::*;
 use crate::window_plan::{plan_window, PlanWindowPayload};
 
@@ -232,6 +233,7 @@ fn a_window_book_refuses_the_commands_and_artifacts_of_whole_script_features() {
         "set_voice_capabilities",
         "merge_characters",
         "separate_characters",
+        "enable_character_identity",
     ] {
         f.refused(command, json!({}), "unsupported", NOT_AVAILABLE);
     }
@@ -313,6 +315,20 @@ fn a_book_that_uses_a_whole_script_feature_cannot_adopt_a_fragment() {
         f.refused("adopt_script_fragment", payload, "unsupported", feature);
         assert!(f.state().windows.is_none());
     }
+    // A book switched to character identity is refused its first fragment:
+    // it stays a whole-Script book, and switched.
+    let mut f = Book::new();
+    let switched = f.ok("enable_character_identity", json!({}));
+    assert_eq!(switched.result, json!({"changed":true}));
+    let payload = f.adopt_payload(0, 4);
+    f.refused(
+        "adopt_script_fragment",
+        payload,
+        "unsupported",
+        "switched to character identity",
+    );
+    assert!(f.state().windows.is_none());
+    assert!(f.state().character_identity);
     // Without any of them the same fragment is adopted.
     let mut f = Book::new();
     let payload = f.adopt_payload(0, 4);
@@ -322,9 +338,11 @@ fn a_book_that_uses_a_whole_script_feature_cannot_adopt_a_fragment() {
 
 #[test]
 fn a_window_book_binds_and_voices_speakers_by_candidate_id_without_identity_rules() {
-    // Without windows the identity rules hold: a candidate that shares no
-    // anchored line with an accepted character maps onto it only when confirmed.
+    // Without windows, in a book switched to character identity, the identity
+    // rules hold: a candidate that shares no anchored line with an accepted
+    // character maps onto it only when confirmed.
     let mut whole = Book::new();
+    whole.ok("enable_character_identity", json!({}));
     let cast = whole.later_cast();
     let revision = whole.state().revision;
     let mapping = |cast: &ArtifactRef, revision: u64| json!({"proposal":cast,"base_revision":revision,"characters":[{"candidate_id":"carol","logical_character_id":"c-alice","aliases":["Carol"]}]});

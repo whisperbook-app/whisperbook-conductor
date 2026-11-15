@@ -28,9 +28,12 @@ pub const FEATURES: [&str; 9] = [
     "conductor.cast_analysis.v1",
     // set_voice_capabilities, voice_language_policy and read_as in effective Scripts.
     "conductor.voice_languages.v1",
-    // Local extension: identity by anchored lines, derived candidates until heard,
-    // accept_cast confirmed_merge, merge_characters, separate_characters and
-    // snapshot identity_proposals (docs/adr/0006).
+    // Capability only: enable_character_identity switches a book to identity by
+    // anchored lines (docs/adr/0006, 0018). The token says a book can be
+    // switched, not that any is. On a switched book only: derived candidates
+    // until heard, accept_cast confirmed_merge, merge_characters,
+    // separate_characters, snapshot and head character_identity, snapshot
+    // identity_proposals and one reconcile per chapter prefix.
     "conductor.character_identity.v1",
 ];
 

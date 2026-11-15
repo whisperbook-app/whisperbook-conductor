@@ -346,15 +346,44 @@ impl AnalysisPlan {
     }
 }
 
-/// Wanted analysis of the accepted reading: per chapter segment then mentions;
-/// then, per chapter N in reading order, one reconcile over the mention sets of
-/// chapters 1..=N and the attribution of N with those candidates. Chapter N's
-/// attribution therefore uses nothing from beyond chapter N (the spoiler rule),
-/// and an edit in a later chapter changes no earlier chapter's key. A request
-/// is wanted once its inputs are adopted; chapter N's reconcile waits for the
-/// mentions of every chapter up to N. Keys are computed from current inputs
-/// only, so an unchanged chapter of a new revision finds its earlier results.
+/// Which reconcile a book wants (docs/conductor-api.md#cast-analysis).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reconcile {
+    /// A book switched to character identity: for each chapter N in reading
+    /// order, one reconcile over the mention sets of chapters 1..=N, and N is
+    /// attributed against it.
+    ChapterPrefix,
+    /// A book that is not switched: one reconcile over every chapter's
+    /// mention set once all exist, and every chapter is attributed against it.
+    BookWide,
+}
+
+/// Wanted analysis of a book switched to character identity: `plan_reconciled`
+/// with one reconcile per chapter prefix.
 pub fn plan(input: &AnalysisInputs<'_>) -> Result<AnalysisPlan> {
+    plan_reconciled(input, Reconcile::ChapterPrefix)
+}
+
+/// Wanted analysis of the accepted reading: per chapter segment then mentions;
+/// then reconcile and, per chapter, attribute.
+///
+/// `Reconcile::ChapterPrefix`: per chapter N in reading order, one reconcile
+/// over the mention sets of chapters 1..=N and the attribution of N with those
+/// candidates. Chapter N's attribution therefore uses nothing from beyond
+/// chapter N (the spoiler rule), and an edit in a later chapter changes no
+/// earlier chapter's key. Chapter N's reconcile waits for the mentions of
+/// every chapter up to N.
+///
+/// `Reconcile::BookWide`: one reconcile (`chapter_id` null) over the mention
+/// sets of every chapter, in reading order, once all exist; every chapter is
+/// attributed with its candidates, so an edit in any chapter changes every
+/// attribution key.
+///
+/// A request is wanted once its inputs are adopted. Keys are computed from
+/// current inputs only, so an unchanged chapter of a new revision finds its
+/// earlier results, and a result adopted under one reconcile stays adopted
+/// under the other when its key is still wanted.
+pub fn plan_reconciled(input: &AnalysisInputs<'_>, reconcile: Reconcile) -> Result<AnalysisPlan> {
     let mut plan = AnalysisPlan {
         mode: input.mode,
         wanted: vec![],
@@ -415,7 +444,12 @@ pub fn plan(input: &AnalysisInputs<'_>) -> Result<AnalysisPlan> {
         if let Some(mention_set) = mention_set {
             analysed.insert(
                 *chapter,
-                (basis_field, basis, segmentation.output, mention_set.output),
+                Analysed {
+                    basis_field,
+                    basis,
+                    segmentation: segmentation.output,
+                    mentions: mention_set.output,
+                },
             );
         }
     }
@@ -423,32 +457,17 @@ pub fn plan(input: &AnalysisInputs<'_>) -> Result<AnalysisPlan> {
         .corrections
         .iter()
         .any(|c| c.correction["kind"] == "speaker");
-    let mut prefix = vec![];
-    for chapter in &chapters {
-        // Chapters up to and including this one, in reading order; a chapter
-        // whose mentions are missing holds back every later chapter.
-        let Some((basis_field, basis, segmentation, mentions)) = analysed.remove(chapter) else {
-            break;
-        };
-        prefix.push(mentions.clone());
-        let reconcile = request(
-            "cast.reconcile",
-            Some(chapter),
-            json!({"mention_sets":prefix}),
-            &[],
-            profile,
-        )?;
-        let candidates = input.adopted.get(&reconcile.derivation_key).cloned();
-        plan.wanted.push(reconcile);
-        let Some(candidates) = candidates else {
-            continue;
-        };
-        let mut payload = json!({basis_field:basis,"segmentation":segmentation,"cast_candidates":candidates.output});
+    // The attribution of one chapter with the candidates of an adopted reconcile.
+    let attribute = |plan: &mut AnalysisPlan,
+                     chapter: &str,
+                     a: &Analysed,
+                     candidates: &ArtifactRef| {
+        let mut payload = json!({a.basis_field:a.basis,"segmentation":a.segmentation,"cast_candidates":candidates});
         // Slice mode only: this chapter's speaker corrections, each placed on
         // the one span that governs it (docs/protocol.md). A chapter with none
         // passes no constraints; whole-book requests never carry them.
         if slice_mode && has_speaker {
-            let constraints = span_constraints(&(input.load)(&segmentation)?, input.corrections);
+            let constraints = span_constraints(&(input.load)(&a.segmentation)?, input.corrections);
             if !constraints.is_empty() {
                 let constraints = json!({"schema_id":"whisperbook.corrections","schema_version":1,"corrections":constraints});
                 payload["constraints"] = json!(reference(&constraints)?);
@@ -458,16 +477,75 @@ pub fn plan(input: &AnalysisInputs<'_>) -> Result<AnalysisPlan> {
         let attribute = request("cast.attribute", Some(chapter), payload, &features, profile)?;
         if let Some(attribution) = input.adopted.get(&attribute.derivation_key) {
             plan.ready.push(ChapterAnalysis {
-                chapter_id: (*chapter).into(),
-                segmentation: segmentation.clone(),
-                mentions: mentions.clone(),
-                cast_candidates: candidates.output.clone(),
+                chapter_id: chapter.into(),
+                segmentation: a.segmentation.clone(),
+                mentions: a.mentions.clone(),
+                cast_candidates: candidates.clone(),
                 attribution: attribution.output.clone(),
             });
         }
         plan.wanted.push(attribute);
+        Ok::<(), Error>(())
+    };
+    match reconcile {
+        Reconcile::ChapterPrefix => {
+            let mut prefix = vec![];
+            for chapter in &chapters {
+                // Chapters up to and including this one, in reading order; a chapter
+                // whose mentions are missing holds back every later chapter.
+                let Some(a) = analysed.remove(chapter) else {
+                    break;
+                };
+                prefix.push(a.mentions.clone());
+                let reconcile = request(
+                    "cast.reconcile",
+                    Some(chapter),
+                    json!({"mention_sets":prefix}),
+                    &[],
+                    profile,
+                )?;
+                let candidates = input.adopted.get(&reconcile.derivation_key).cloned();
+                plan.wanted.push(reconcile);
+                let Some(candidates) = candidates else {
+                    continue;
+                };
+                attribute(&mut plan, chapter, &a, &candidates.output)?;
+            }
+        }
+        Reconcile::BookWide => {
+            // Every chapter's mentions, or no reconcile yet.
+            if chapters.is_empty() || analysed.len() != chapters.len() {
+                return Ok(plan);
+            }
+            let sets = chapters
+                .iter()
+                .map(|chapter| &analysed[chapter].mentions)
+                .collect::<Vec<_>>();
+            let reconcile = request(
+                "cast.reconcile",
+                None,
+                json!({"mention_sets":sets}),
+                &[],
+                profile,
+            )?;
+            let candidates = input.adopted.get(&reconcile.derivation_key).cloned();
+            plan.wanted.push(reconcile);
+            let Some(candidates) = candidates else {
+                return Ok(plan);
+            };
+            for chapter in &chapters {
+                attribute(&mut plan, chapter, &analysed[chapter], &candidates.output)?;
+            }
+        }
     }
     Ok(plan)
+}
+/// One chapter whose segmentation and mentions are adopted.
+struct Analysed {
+    basis_field: &'static str,
+    basis: ArtifactRef,
+    segmentation: ArtifactRef,
+    mentions: ArtifactRef,
 }
 
 /// Slice-mode constraints of one chapter: its speaker corrections only, each

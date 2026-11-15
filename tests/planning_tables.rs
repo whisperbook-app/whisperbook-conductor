@@ -432,6 +432,13 @@ impl Book {
         book.read(|_, text| text.to_owned());
         book
     }
+    /// A book switched to character identity, for the tables that exercise it
+    /// (speakers nobody accepted, heard voices, the listening horizon).
+    fn switched() -> Self {
+        let mut book = Self::open();
+        book.ok("enable_character_identity", json!({}));
+        book
+    }
     /// Accept a reading whose block texts are `edit(chapter, original)`.
     fn read(&mut self, edit: impl Fn(&str, &str) -> String) {
         let (mut blocks, mut map, mut chapters) = (vec![], vec![], vec![]);
@@ -760,7 +767,7 @@ fn narrator_voices(book: &Book) -> BTreeSet<String> {
 }
 
 fn heard_voices(event: Event) -> (Vec<String>, Vec<String>, BTreeSet<String>) {
-    let mut book = Book::open();
+    let mut book = Book::switched();
     let maries = two_maries(&mut book);
     for line in ["c1#0", "c1#1", "c2#0"] {
         book.hear(line);
@@ -878,7 +885,7 @@ fn unknown_dialogue(b: &mut Book, narrator: &str) {
 #[test]
 fn narrator_voice_table() {
     for (name, act, expected) in NARRATOR {
-        let mut book = Book::open();
+        let mut book = Book::switched();
         let maries = two_maries(&mut book);
         act(&mut book, &maries);
         let voices = book
@@ -952,7 +959,7 @@ const SPOILERS: &[SpoilerRow] = &[
 #[test]
 fn spoiler_table() {
     for (name, setup, proposals, labels, ahead) in SPOILERS {
-        let mut book = Book::open();
+        let mut book = Book::switched();
         two_maries(&mut book);
         setup(&mut book);
         let reach = horizon(&book);
@@ -1086,7 +1093,7 @@ const BLOCKED: &[BlockedRow] = &[
 #[test]
 fn blocked_and_withheld_table() {
     for (name, act, expected) in BLOCKED {
-        let mut book = Book::open();
+        let mut book = Book::switched();
         two_maries(&mut book);
         act(&mut book);
         assert_eq!(plan_of(&book), expected(), "{name}");
@@ -1099,7 +1106,7 @@ fn blocked_and_withheld_table() {
 #[test]
 fn network_flag_changes_no_plan() {
     let plans = [false, true].map(|network| {
-        let mut book = Book::open();
+        let mut book = Book::switched();
         two_maries(&mut book);
         book.ok(
             "set_conditions",
@@ -1147,7 +1154,7 @@ fn unavailable_analysis_names_what_is_missing() {
 /// listener skipped.
 #[test]
 fn waiting_for_a_chapter_orders_from_it() {
-    let mut book = Book::open();
+    let mut book = Book::switched();
     let maries = two_maries(&mut book);
     let m4 = book.mentions("c4", "Marie", &[0, 1]);
     let e4 = ids(&[(&m4, "c4-Marie-0"), (&m4, "c4-Marie-1")]);
@@ -1169,6 +1176,56 @@ fn waiting_for_a_chapter_orders_from_it() {
     assert_eq!(
         book.work_lines(),
         ["c3#0", "c3#1", "c4#0", "c4#1", "c1#0", "c1#1", "c1#2"]
+    );
+}
+
+/// The bounded reader's work page is the work view of the same revision: the
+/// same rows in the same order, also while playback waits for a chapter and
+/// the order starts there.
+#[test]
+fn page_work_follows_work_while_waiting_for_a_chapter() {
+    let mut book = Book::switched();
+    let maries = two_maries(&mut book);
+    let m4 = book.mentions("c4", "Marie", &[0, 1]);
+    let e4 = ids(&[(&m4, "c4-Marie-0"), (&m4, "c4-Marie-1")]);
+    let cast4 = book.candidates(&[&maries.m1, &m4], &[("marie-4", &["Marie"], e4)]);
+    book.script("c4", &cast4, "marie-4", "v3", "v1");
+    let page = |book: &Book| {
+        let (mut rows, mut cursor) = (vec![], None);
+        loop {
+            let page = book
+                .conductor
+                .page(whisperbook_conductor::authority::PageQuery {
+                    book_id: "book".into(),
+                    revision: book.snap()["revision"].as_u64().unwrap(),
+                    collection: "work".into(),
+                    chapter_id: None,
+                    cursor,
+                    max_items: 2,
+                    max_bytes: 131072,
+                })
+                .unwrap();
+            rows.extend(page["items"].as_array().unwrap().iter().cloned());
+            if page["has_more"] == false {
+                return rows;
+            }
+            cursor = Some(serde_json::from_value(page["next_cursor"].clone()).unwrap());
+        }
+    };
+    assert_eq!(&page(&book), book.work()["work"].as_array().unwrap());
+    book.seek("c2#0");
+    book.hear("c2#0");
+    book.hear("c2#1");
+    // Chapter 3 has no Script: playback waits there, and the order starts after it.
+    assert_eq!(book.snap()["playback"]["logical_utterance_id"], Value::Null);
+    assert_eq!(book.work_lines(), ["c4#0", "c4#1", "c1#0", "c1#1", "c1#2"]);
+    let rows = page(&book);
+    assert_eq!(&rows, book.work()["work"].as_array().unwrap());
+    assert_eq!(
+        rows.iter()
+            .map(|w| book.name_of(&w["logical_utterance_id"]))
+            .collect::<Vec<_>>(),
+        ["c4#0", "c4#1", "c1#0", "c1#1", "c1#2"]
     );
 }
 
@@ -1289,7 +1346,7 @@ const RETAINED: &[RetainRow] = &[
 #[test]
 fn obsolete_takes_are_retained_table() {
     for (name, event, prior, current, wanted) in RETAINED {
-        let mut book = Book::open();
+        let mut book = Book::switched();
         two_maries(&mut book);
         book.adopt("c1#0");
         event(&mut book);

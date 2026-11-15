@@ -84,6 +84,60 @@ fn readiness(s: &BookState, u: &Utterance) -> Value {
         .filter(|t| t.wanted_key == u.wanted_key && placement_current(s, u));
     json!({"logical_utterance_id":u.logical_utterance_id,"status":if !u.included{"skipped"}else if take.is_some(){"ready"}else{"missing_audio"},"timing_ready":take.is_some_and(|t|t.timing.is_some()),"heard_complete":u.heard_complete,"wanted_key":u.wanted_key,"placement_epoch":u.placement_epoch})
 }
+/// The voice work rows of a book, as (priority, utterance index), in page
+/// order. A book without windows has the rows of `work`, in its order and
+/// none while the voice language policy withholds voice work; a chapter
+/// filter keeps the rows of that chapter. A window book keeps `work_indices`.
+fn work_rows(s: &BookState, chapter: Option<&str>) -> Result<Vec<(u64, usize)>> {
+    if s.windows.is_some() {
+        return work_indices(s, chapter);
+    }
+    if book_voice_policy(s)?.is_some_and(|policy| policy.blocks_voice_work()) {
+        return Ok(vec![]);
+    }
+    Ok(voice_work_order(s)?
+        .into_iter()
+        .filter(|wanted| chapter.is_none_or(|id| id == s.utterances[wanted.index].chapter_id))
+        .map(|wanted| (wanted.priority, wanted.index))
+        .collect())
+}
+/// The pending analysis requests and the ready chapters of the work view, in
+/// its order; a chapter filter keeps the rows of that chapter (never the
+/// book-wide reconcile, which names none). Empty for a window book.
+fn analysis_rows<'a>(
+    s: &'a BookState,
+    analysis: Option<&'a AnalysisView>,
+    chapter: Option<&str>,
+) -> (
+    Vec<&'a crate::analysis::AnalysisRequest>,
+    Vec<&'a crate::analysis::ChapterAnalysis>,
+) {
+    let Some(analysis) = analysis else {
+        return (vec![], vec![]);
+    };
+    (
+        analysis
+            .plan
+            .pending(&s.analyses)
+            .filter(|r| chapter.is_none_or(|id| r.chapter_id.as_deref() == Some(id)))
+            .collect(),
+        analysis
+            .plan
+            .ready
+            .iter()
+            .filter(|r| chapter.is_none_or(|id| r.chapter_id == id))
+            .collect(),
+    )
+}
+/// The reached merge proposals of a switched book, in the snapshot's order;
+/// none for a book that is not switched.
+fn identity_proposals(s: &BookState) -> Vec<Value> {
+    if s.character_identity {
+        register::visible_proposals(s)
+    } else {
+        vec![]
+    }
+}
 fn work_indices(s: &BookState, chapter: Option<&str>) -> Result<Vec<(u64, usize)>> {
     let scope: Scope = decode(&s.requested_scope)?;
     let current = s.playback.logical_utterance_id.as_ref();
@@ -129,21 +183,6 @@ fn work_indices(s: &BookState, chapter: Option<&str>) -> Result<Vec<(u64, usize)
     });
     Ok(out)
 }
-fn work_item(s: &BookState, priority: u64, index: usize) -> Result<Value> {
-    let u = &s.utterances[index];
-    let profile = work_profile(&s.profile, &u.variant_id);
-    let (operation, payload) = if let Some(render) = &u.render_request {
-        ("voice.synthesize", json!({"render_request":render}))
-    } else {
-        (
-            "voice.prepare",
-            json!({"script":windows::effective(s,u)?,"utterance_id":u.script_utterance_id}),
-        )
-    };
-    Ok(
-        json!({"logical_utterance_id":u.logical_utterance_id,"script_utterance_id":u.script_utterance_id,"wanted_key":u.wanted_key,"semantic_key":u.semantic_key,"key_phase":if u.render_request.is_some(){"realized"}else{"semantic"},"placement_epoch":u.placement_epoch,"priority":priority,"operation_id":operation,"operation_version":1,"payload":payload,"execution_profile":profile,"dependency_scope":{"text":u.text,"logical_character_id":u.logical_character_id,"voice_id":u.voice_id,"variant_id":u.variant_id}}),
-    )
-}
 fn collection_count(s: &BookState, collection: &str, chapter: Option<&str>) -> Result<u64> {
     Ok(match collection {
         "chapters" => s
@@ -169,7 +208,6 @@ fn collection_count(s: &BookState, collection: &str, chapter: Option<&str>) -> R
             .filter(|u| windows::covered(s, u) && chapter.is_none_or(|id| id == u.chapter_id))
             .count() as u64,
         "characters" => s.characters.len() as u64,
-        "candidate_bindings" => s.candidate_bindings.len() as u64,
         "corrections" => s.corrections.len() as u64,
         "accepted_artifacts" => s.accepted_artifacts.len() as u64,
         "fragments" => s
@@ -183,8 +221,9 @@ fn collection_count(s: &BookState, collection: &str, chapter: Option<&str>) -> R
                     .sum::<usize>()
             })
             .unwrap_or(0) as u64,
-        "work" => work_indices(s, chapter)?.len() as u64,
         "events" => s.event_cursor - s.compacted_through,
+        // work, candidate_bindings, identity_proposals, analysis_requests and
+        // analysis_ready are counted from their rows, in `page`.
         _ => 0,
     })
 }
@@ -339,10 +378,26 @@ impl Conductor {
             .flatten()
             .map(|c| c["block_ids"].as_array().map(Vec::len).unwrap_or(0))
             .sum::<usize>();
-        enforce(
-            json!({"schema_version":3,"view_type":"conductor.book_head","book_id":s.book_id,"revision":s.revision,"event_cursor":s.event_cursor,"compacted_through":s.compacted_through,"script_mode":if s.windows.is_some(){"windowed"}else{"whole"},"source_snapshot":s.source_snapshot,"reading_book":s.reading_book,"cast_snapshot_ref":cast,"cast_revision":s.cast_revision,"playback_locator":locator,"planning_locator":planning_locator(&s),"profile":s.profile,"playback":playback,"conditions":s.conditions,"chapter_selection_mode":if s.chapter_selection.is_some(){"explicit"}else{"all"},"counts":{"chapters":chapters.map(Vec::len).unwrap_or(0),"utterances":count,"readiness":count,"characters":s.characters.len(),"candidate_bindings":s.candidate_bindings.len(),"corrections":s.corrections.len(),"events":s.event_cursor-s.compacted_through,"work":work_indices(&s,None)?.len(),"fragments":fragments,"accepted_artifacts":s.accepted_artifacts.len(),"identity_proposals":0,"reading_blocks":blocks,"analysis_requests":0,"analysis_ready":0},"contiguous_ready_utterances":contiguous(&s),"language":s.reading.as_ref().and_then(|r|r["language"].as_str()).unwrap_or("und")}),
-            max_bytes,
-        )
+        // The analysis part of the work view, counted without storing its inputs.
+        let analysis = if s.windows.is_some() {
+            None
+        } else {
+            analysis_plan(&s, self.store.as_ref())?
+        };
+        let (analysis_requests, analysis_ready) = analysis
+            .as_ref()
+            .map(|(plan, _)| (plan.pending(&s.analyses).count(), plan.ready.len()))
+            .unwrap_or((0, 0));
+        let mut head = json!({"schema_version":3,"view_type":"conductor.book_head","book_id":s.book_id,"revision":s.revision,"event_cursor":s.event_cursor,"compacted_through":s.compacted_through,"script_mode":if s.windows.is_some(){"windowed"}else{"whole"},"source_snapshot":s.source_snapshot,"reading_book":s.reading_book,"cast_snapshot_ref":cast,"cast_revision":s.cast_revision,"playback_locator":locator,"planning_locator":planning_locator(&s),"profile":s.profile,"playback":playback,"conditions":s.conditions,"chapter_selection_mode":if s.chapter_selection.is_some(){"explicit"}else{"all"},"counts":{"chapters":chapters.map(Vec::len).unwrap_or(0),"utterances":count,"readiness":count,"characters":s.characters.len(),"candidate_bindings":cast_bindings(&s).len(),"corrections":s.corrections.len(),"events":s.event_cursor-s.compacted_through,"work":work_rows(&s,None)?.len(),"fragments":fragments,"accepted_artifacts":s.accepted_artifacts.len(),"identity_proposals":identity_proposals(&s).len(),"reading_blocks":blocks,"analysis_requests":analysis_requests,"analysis_ready":analysis_ready},"contiguous_ready_utterances":contiguous(&s),"language":s.reading.as_ref().and_then(|r|r["language"].as_str()).unwrap_or("und")});
+        // Optional fields: the policy of a book that has one (never a window
+        // book), and the flag of a book switched to character identity.
+        if let Some(policy) = book_voice_policy(&s)? {
+            head["voice_language_policy"] = json!(policy);
+        }
+        if s.character_identity {
+            head["character_identity"] = json!(true);
+        }
+        enforce(head, max_bytes)
     }
     pub fn page(&self, q: PageQuery) -> Result<Value> {
         budget(q.max_bytes)?;
@@ -417,7 +472,38 @@ impl Conductor {
             if q.collection == "events" && offset > s.event_cursor {
                 return enforce(envelope(vec![], None, Some("cursor_ahead")), q.max_bytes);
             }
-            let total = collection_count(&s, &q.collection, q.chapter_id.as_deref())?;
+            let chapter = q.chapter_id.as_deref();
+            // Collections that follow from the work view or the identity
+            // rules are derived once, then counted and paged from their rows.
+            let work = if q.collection == "work" {
+                work_rows(&s, chapter)?
+            } else {
+                vec![]
+            };
+            let analysis = if q.collection.starts_with("analysis_") {
+                AnalysisView::of(&s, self.store.as_ref())?
+            } else {
+                None
+            };
+            let (analysis_requests, analysis_ready) = analysis_rows(&s, analysis.as_ref(), chapter);
+            let proposals = if q.collection == "identity_proposals" {
+                identity_proposals(&s)
+            } else {
+                vec![]
+            };
+            let bindings = if q.collection == "candidate_bindings" {
+                cast_bindings(&s)
+            } else {
+                vec![]
+            };
+            let total = match q.collection.as_str() {
+                "work" => work.len() as u64,
+                "analysis_requests" => analysis_requests.len() as u64,
+                "analysis_ready" => analysis_ready.len() as u64,
+                "identity_proposals" => proposals.len() as u64,
+                "candidate_bindings" => bindings.len() as u64,
+                _ => collection_count(&s, &q.collection, chapter)?,
+            };
             if q.collection != "events" && offset > total {
                 return enforce(envelope(vec![], None, Some("cursor_ahead")), q.max_bytes);
             }
@@ -460,7 +546,6 @@ impl Conductor {
                 last = row_offset;
                 Ok(true)
             };
-            let chapter = q.chapter_id.as_deref();
             match q.collection.as_str() {
                 "chapters" => {
                     if let Some(reading) = &s.reading {
@@ -527,12 +612,38 @@ impl Conductor {
                         }
                     }
                 }
+                // The exact cast_snapshot.bindings rows: by candidate id in a
+                // book that is not switched, by candidate and analysis in a
+                // switched one.
                 "candidate_bindings" => {
-                    for (candidate, id) in &s.candidate_bindings {
-                        if !push(
-                            json!({"candidate_id":candidate,"logical_character_id":id,"cast_candidates":s.candidate_proposals.get(candidate)}),
-                            None,
-                        )? {
+                    for binding in bindings {
+                        if !push(binding, None)? {
+                            break;
+                        }
+                    }
+                }
+                "identity_proposals" => {
+                    for proposal in proposals {
+                        if !push(proposal, None)? {
+                            break;
+                        }
+                    }
+                }
+                // The rows of the work view's analysis.requests, each complete
+                // with its grants, and of analysis.ready.
+                "analysis_requests" => {
+                    if let Some(analysis) = &analysis {
+                        for request in analysis_requests {
+                            if !push(json!(analysis.request(request, self.store.as_ref())?), None)?
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+                "analysis_ready" => {
+                    for ready in analysis_ready {
+                        if !push(json!(ready), None)? {
                             break;
                         }
                     }
@@ -566,8 +677,8 @@ impl Conductor {
                     }
                 }
                 "work" => {
-                    for (priority, index) in work_indices(&s, chapter)? {
-                        if !push(work_item(&s, priority, index)?, None)? {
+                    for (priority, index) in work {
+                        if !push(voice_work_item(&s, priority, index)?, None)? {
                             break;
                         }
                     }

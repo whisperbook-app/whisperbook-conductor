@@ -49,6 +49,7 @@ impl Error {
         } else if domain.starts_with("stale_")
             || domain.ends_with("conflict")
             || domain == "book_exists"
+            || domain == "cast_not_convertible"
         {
             "conflict"
         } else {

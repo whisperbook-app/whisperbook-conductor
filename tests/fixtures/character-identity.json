@@ -1,14 +1,15 @@
 {
   "wire_version": "1.2.0",
   "feature": "conductor.character_identity.v1",
-  "rules": "docs/conductor-api.md#character-identity (I1-I12)",
+  "rules": "docs/conductor-api.md#character-identity (I1-I12; switching a book)",
   "conventions": {
     "line": "{chapter, offset, text, kind?}: chapter is the index in reading order; the line's source range is [1000*chapter+offset, 1000*chapter+offset+len(utf8 text)); its position is (chapter, block 0, offset) and its end (chapter, 0, offset+len). kind is the mention kind; an anchor has none.",
     "horizon": "{chapter, offset} in block 0, or null before anything is heard.",
     "candidate": "analysis is the cast_candidates artifact; used_by lists the chapters whose accepted Script names the candidate (an empty list: not yet used, as in accept_cast).",
     "identity_decisions": "bound | explicit (to character), derived (its own derived identity), split (from character; its own derived identity), merged (into the derived identity of ~analysis/candidate), description_scoped (its own identity in that chapter). chapter is the using chapter, or null for a candidate of a book-wide analysis used by several chapters.",
     "publication": "publication_cases: timelines of steps; each step gives the horizon, committed (the instances the character was accepted with: their counted lines recognise it), bound (candidates bound to it later: their counted lines are only shown), host (accept_cast: its labels as given and the candidate it accepted, whose lines are published at once), and the expected labels, published anchors and recognition lines. Timelines of one case publish the same labels and anchors at every step.",
-    "proposal_parties": "an accepted logical_character_id, or ~analysis/candidate for the derived identity whose root is that candidate; sorted. reached says whether it may be shown at the horizon."
+    "proposal_parties": "an accepted logical_character_id, or ~analysis/candidate for the derived identity whose root is that candidate; sorted. reached says whether it may be shown at the horizon.",
+    "book": "book_cases: one book and commands sent to it in order, each carrying the current revision; the ordinary revision guard and every 1.1.0 refusal are outside the table. book gives the conductor.plan features of its Conductor, character_identity (whether the book is switched), fragments (adopted script fragments; a window book has at least one) and its accepted characters. Commands are in vector terms: enable_character_identity has the empty payload; accept_cast gives one candidate and its mapping as in accept_cast_cases; merge_characters and separate_characters name accepted characters; adopt_script_fragment stands for a valid fragment. A repeated command_id is a retry of that command. expected gives accepted, changed (enable_character_identity only), on a refusal the error code and reason, and the book afterwards: character_identity, fragments and events, the book events recorded since the case began. reason is the table's name for the refusing rule; only unconfirmed_merge is named on the wire. The table does not model what an accepted accept_cast, merge_characters or separate_characters stores."
   },
   "thresholds": {
     "holds": {
@@ -4388,6 +4389,1343 @@
         "error": "invalid_input",
         "reason": "lines_of_accepted_character"
       }
+    }
+  ],
+  "book_cases": [
+    {
+      "id": "conductor-without-the-token",
+      "rules": [
+        "switching"
+      ],
+      "description": "A Conductor that does not advertise the token refuses the command, and the commands of a switched book, as for any unadvertised command.",
+      "book": {
+        "features": [],
+        "character_identity": false,
+        "fragments": 0,
+        "characters": [
+          {
+            "logical_character_id": "marie",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              }
+            ],
+            "heard": true
+          },
+          {
+            "logical_character_id": "anna",
+            "labels": [
+              "Anna"
+            ],
+            "anchors": [
+              {
+                "chapter": 2,
+                "offset": 0,
+                "text": "Anna"
+              },
+              {
+                "chapter": 2,
+                "offset": 26,
+                "text": "Anna"
+              }
+            ],
+            "heard": false
+          }
+        ]
+      },
+      "commands": [
+        {
+          "command_id": "enable-1",
+          "type": "enable_character_identity",
+          "expected": {
+            "accepted": false,
+            "error": "unsupported",
+            "reason": "not_advertised",
+            "book": {
+              "character_identity": false,
+              "fragments": 0,
+              "events": 0
+            }
+          }
+        },
+        {
+          "command_id": "merge-1",
+          "type": "merge_characters",
+          "logical_character_id": "anna",
+          "into_logical_character_id": "marie",
+          "expected": {
+            "accepted": false,
+            "error": "unsupported",
+            "reason": "not_advertised",
+            "book": {
+              "character_identity": false,
+              "fragments": 0,
+              "events": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "switched-once-then-already-switched",
+      "rules": [
+        "switching"
+      ],
+      "description": "The command switches the book once (changed true). Retrying the same command id returns the first receipt and records no event. A new command id on the switched book is accepted, records its event and changes nothing else (changed false).",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1"
+        ],
+        "character_identity": false,
+        "fragments": 0,
+        "characters": [
+          {
+            "logical_character_id": "marie",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              }
+            ],
+            "heard": true
+          }
+        ]
+      },
+      "commands": [
+        {
+          "command_id": "enable-1",
+          "type": "enable_character_identity",
+          "expected": {
+            "accepted": true,
+            "changed": true,
+            "book": {
+              "character_identity": true,
+              "fragments": 0,
+              "events": 1
+            }
+          }
+        },
+        {
+          "command_id": "enable-1",
+          "type": "enable_character_identity",
+          "expected": {
+            "accepted": true,
+            "changed": true,
+            "book": {
+              "character_identity": true,
+              "fragments": 0,
+              "events": 1
+            }
+          }
+        },
+        {
+          "command_id": "enable-2",
+          "type": "enable_character_identity",
+          "expected": {
+            "accepted": true,
+            "changed": false,
+            "book": {
+              "character_identity": true,
+              "fragments": 0,
+              "events": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "not-switched-new-id-for-accepted-lines",
+      "rules": [
+        "not_switched",
+        "I4"
+      ],
+      "description": "A book that is not switched binds by candidate id as under 1.1.0: a new id for a candidate whose lines are an accepted character's is not refused by I4.",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1"
+        ],
+        "character_identity": false,
+        "fragments": 0,
+        "characters": [
+          {
+            "logical_character_id": "marie",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              }
+            ],
+            "heard": true
+          }
+        ]
+      },
+      "commands": [
+        {
+          "command_id": "accept-1",
+          "type": "accept_cast",
+          "candidate": {
+            "analysis": "p9",
+            "candidate_id": "x",
+            "used_by": [],
+            "labels": [
+              "Marie"
+            ],
+            "evidence": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie",
+                "kind": "name"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie",
+                "kind": "name"
+              }
+            ]
+          },
+          "mapping": {
+            "logical_character_id": "someone-else"
+          },
+          "expected": {
+            "accepted": true,
+            "book": {
+              "character_identity": false,
+              "fragments": 0,
+              "events": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "switched-new-id-for-accepted-lines",
+      "rules": [
+        "I4"
+      ],
+      "description": "The same mapping on the same cast once the book is switched: refused (accept_cast_cases new-id-for-accepted-lines).",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1"
+        ],
+        "character_identity": true,
+        "fragments": 0,
+        "characters": [
+          {
+            "logical_character_id": "marie",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              }
+            ],
+            "heard": true
+          }
+        ]
+      },
+      "commands": [
+        {
+          "command_id": "accept-1",
+          "type": "accept_cast",
+          "candidate": {
+            "analysis": "p9",
+            "candidate_id": "x",
+            "used_by": [],
+            "labels": [
+              "Marie"
+            ],
+            "evidence": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie",
+                "kind": "name"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie",
+                "kind": "name"
+              }
+            ]
+          },
+          "mapping": {
+            "logical_character_id": "someone-else"
+          },
+          "expected": {
+            "accepted": false,
+            "error": "invalid_input",
+            "reason": "lines_of_accepted_character",
+            "book": {
+              "character_identity": true,
+              "fragments": 0,
+              "events": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "not-switched-existing-id-without-shared-line",
+      "rules": [
+        "not_switched",
+        "I4"
+      ],
+      "description": "A book that is not switched maps chapter 2's Marie onto the accepted Marie by id; no shared line and no confirmation is asked.",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1"
+        ],
+        "character_identity": false,
+        "fragments": 0,
+        "characters": [
+          {
+            "logical_character_id": "marie",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              }
+            ],
+            "heard": true
+          }
+        ]
+      },
+      "commands": [
+        {
+          "command_id": "accept-1",
+          "type": "accept_cast",
+          "candidate": {
+            "analysis": "p2",
+            "candidate_id": "marie-2",
+            "used_by": [],
+            "labels": [
+              "Marie"
+            ],
+            "evidence": [
+              {
+                "chapter": 2,
+                "offset": 0,
+                "text": "Marie",
+                "kind": "name"
+              },
+              {
+                "chapter": 2,
+                "offset": 26,
+                "text": "Marie",
+                "kind": "name"
+              }
+            ]
+          },
+          "mapping": {
+            "logical_character_id": "marie"
+          },
+          "expected": {
+            "accepted": true,
+            "book": {
+              "character_identity": false,
+              "fragments": 0,
+              "events": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "switched-existing-id-without-shared-line",
+      "rules": [
+        "I4"
+      ],
+      "description": "The same mapping on a switched book is refused without confirmed_merge and accepted with it.",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1"
+        ],
+        "character_identity": true,
+        "fragments": 0,
+        "characters": [
+          {
+            "logical_character_id": "marie",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              }
+            ],
+            "heard": true
+          }
+        ]
+      },
+      "commands": [
+        {
+          "command_id": "accept-1",
+          "type": "accept_cast",
+          "candidate": {
+            "analysis": "p2",
+            "candidate_id": "marie-2",
+            "used_by": [],
+            "labels": [
+              "Marie"
+            ],
+            "evidence": [
+              {
+                "chapter": 2,
+                "offset": 0,
+                "text": "Marie",
+                "kind": "name"
+              },
+              {
+                "chapter": 2,
+                "offset": 26,
+                "text": "Marie",
+                "kind": "name"
+              }
+            ]
+          },
+          "mapping": {
+            "logical_character_id": "marie"
+          },
+          "expected": {
+            "accepted": false,
+            "error": "invalid_input",
+            "reason": "unconfirmed_merge",
+            "book": {
+              "character_identity": true,
+              "fragments": 0,
+              "events": 0
+            }
+          }
+        },
+        {
+          "command_id": "accept-2",
+          "type": "accept_cast",
+          "candidate": {
+            "analysis": "p2",
+            "candidate_id": "marie-2",
+            "used_by": [],
+            "labels": [
+              "Marie"
+            ],
+            "evidence": [
+              {
+                "chapter": 2,
+                "offset": 0,
+                "text": "Marie",
+                "kind": "name"
+              },
+              {
+                "chapter": 2,
+                "offset": 26,
+                "text": "Marie",
+                "kind": "name"
+              }
+            ]
+          },
+          "mapping": {
+            "logical_character_id": "marie",
+            "confirmed_merge": true
+          },
+          "expected": {
+            "accepted": true,
+            "book": {
+              "character_identity": true,
+              "fragments": 0,
+              "events": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "not-switched-refuses-confirmed-merge",
+      "rules": [
+        "not_switched"
+      ],
+      "description": "A book that is not switched refuses an accept_cast entry carrying confirmed_merge, whatever its value, and accepts the same entry without the field.",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1"
+        ],
+        "character_identity": false,
+        "fragments": 0,
+        "characters": [
+          {
+            "logical_character_id": "marie",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              }
+            ],
+            "heard": true
+          }
+        ]
+      },
+      "commands": [
+        {
+          "command_id": "accept-1",
+          "type": "accept_cast",
+          "candidate": {
+            "analysis": "p2",
+            "candidate_id": "marie-2",
+            "used_by": [],
+            "labels": [
+              "Marie"
+            ],
+            "evidence": [
+              {
+                "chapter": 2,
+                "offset": 0,
+                "text": "Marie",
+                "kind": "name"
+              },
+              {
+                "chapter": 2,
+                "offset": 26,
+                "text": "Marie",
+                "kind": "name"
+              }
+            ]
+          },
+          "mapping": {
+            "logical_character_id": "marie",
+            "confirmed_merge": true
+          },
+          "expected": {
+            "accepted": false,
+            "error": "unsupported",
+            "reason": "not_switched",
+            "book": {
+              "character_identity": false,
+              "fragments": 0,
+              "events": 0
+            }
+          }
+        },
+        {
+          "command_id": "accept-2",
+          "type": "accept_cast",
+          "candidate": {
+            "analysis": "p2",
+            "candidate_id": "marie-2",
+            "used_by": [],
+            "labels": [
+              "Marie"
+            ],
+            "evidence": [
+              {
+                "chapter": 2,
+                "offset": 0,
+                "text": "Marie",
+                "kind": "name"
+              },
+              {
+                "chapter": 2,
+                "offset": 26,
+                "text": "Marie",
+                "kind": "name"
+              }
+            ]
+          },
+          "mapping": {
+            "logical_character_id": "marie",
+            "confirmed_merge": false
+          },
+          "expected": {
+            "accepted": false,
+            "error": "unsupported",
+            "reason": "not_switched",
+            "book": {
+              "character_identity": false,
+              "fragments": 0,
+              "events": 0
+            }
+          }
+        },
+        {
+          "command_id": "accept-3",
+          "type": "accept_cast",
+          "candidate": {
+            "analysis": "p2",
+            "candidate_id": "marie-2",
+            "used_by": [],
+            "labels": [
+              "Marie"
+            ],
+            "evidence": [
+              {
+                "chapter": 2,
+                "offset": 0,
+                "text": "Marie",
+                "kind": "name"
+              },
+              {
+                "chapter": 2,
+                "offset": 26,
+                "text": "Marie",
+                "kind": "name"
+              }
+            ]
+          },
+          "mapping": {
+            "logical_character_id": "marie"
+          },
+          "expected": {
+            "accepted": true,
+            "book": {
+              "character_identity": false,
+              "fragments": 0,
+              "events": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "not-switched-refuses-merge-and-separate",
+      "rules": [
+        "not_switched"
+      ],
+      "description": "merge_characters and separate_characters are refused on a book that is not switched, although its Conductor advertises the token.",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1"
+        ],
+        "character_identity": false,
+        "fragments": 0,
+        "characters": [
+          {
+            "logical_character_id": "marie",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              }
+            ],
+            "heard": true
+          },
+          {
+            "logical_character_id": "anna",
+            "labels": [
+              "Anna"
+            ],
+            "anchors": [
+              {
+                "chapter": 2,
+                "offset": 0,
+                "text": "Anna"
+              },
+              {
+                "chapter": 2,
+                "offset": 26,
+                "text": "Anna"
+              }
+            ],
+            "heard": false
+          }
+        ]
+      },
+      "commands": [
+        {
+          "command_id": "merge-1",
+          "type": "merge_characters",
+          "logical_character_id": "anna",
+          "into_logical_character_id": "marie",
+          "expected": {
+            "accepted": false,
+            "error": "unsupported",
+            "reason": "not_switched",
+            "book": {
+              "character_identity": false,
+              "fragments": 0,
+              "events": 0
+            }
+          }
+        },
+        {
+          "command_id": "separate-1",
+          "type": "separate_characters",
+          "logical_character_ids": [
+            "marie",
+            "anna"
+          ],
+          "expected": {
+            "accepted": false,
+            "error": "unsupported",
+            "reason": "not_switched",
+            "book": {
+              "character_identity": false,
+              "fragments": 0,
+              "events": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "switched-accepts-separate-and-merge",
+      "rules": [
+        "switching"
+      ],
+      "description": "The same two commands on the same cast once the book is switched.",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1"
+        ],
+        "character_identity": true,
+        "fragments": 0,
+        "characters": [
+          {
+            "logical_character_id": "marie",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              }
+            ],
+            "heard": true
+          },
+          {
+            "logical_character_id": "anna",
+            "labels": [
+              "Anna"
+            ],
+            "anchors": [
+              {
+                "chapter": 2,
+                "offset": 0,
+                "text": "Anna"
+              },
+              {
+                "chapter": 2,
+                "offset": 26,
+                "text": "Anna"
+              }
+            ],
+            "heard": false
+          }
+        ]
+      },
+      "commands": [
+        {
+          "command_id": "separate-1",
+          "type": "separate_characters",
+          "logical_character_ids": [
+            "marie",
+            "anna"
+          ],
+          "expected": {
+            "accepted": true,
+            "book": {
+              "character_identity": true,
+              "fragments": 0,
+              "events": 1
+            }
+          }
+        },
+        {
+          "command_id": "merge-1",
+          "type": "merge_characters",
+          "logical_character_id": "anna",
+          "into_logical_character_id": "marie",
+          "expected": {
+            "accepted": true,
+            "book": {
+              "character_identity": true,
+              "fragments": 0,
+              "events": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-book-refuses-the-switch",
+      "rules": [
+        "switching"
+      ],
+      "description": "A book that has adopted a script fragment refuses the command.",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1",
+          "conductor.script_windows.v1"
+        ],
+        "character_identity": false,
+        "fragments": 1,
+        "characters": []
+      },
+      "commands": [
+        {
+          "command_id": "enable-1",
+          "type": "enable_character_identity",
+          "expected": {
+            "accepted": false,
+            "error": "unsupported",
+            "reason": "window_book",
+            "book": {
+              "character_identity": false,
+              "fragments": 1,
+              "events": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-book-with-a-cast-that-cannot-be-converted",
+      "rules": [
+        "switching"
+      ],
+      "description": "A window book is refused as unsupported whatever its cast: the window refusal comes before the conversion.",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1",
+          "conductor.script_windows.v1"
+        ],
+        "character_identity": false,
+        "fragments": 1,
+        "characters": [
+          {
+            "logical_character_id": "marie",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              }
+            ],
+            "heard": true
+          },
+          {
+            "logical_character_id": "someone-else",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              }
+            ],
+            "heard": false
+          }
+        ]
+      },
+      "commands": [
+        {
+          "command_id": "enable-1",
+          "type": "enable_character_identity",
+          "expected": {
+            "accepted": false,
+            "error": "unsupported",
+            "reason": "window_book",
+            "book": {
+              "character_identity": false,
+              "fragments": 1,
+              "events": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "first-fragment-then-the-switch",
+      "rules": [
+        "switching"
+      ],
+      "description": "A book that is not switched adopts its first fragment and is a window book from then on.",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1",
+          "conductor.script_windows.v1"
+        ],
+        "character_identity": false,
+        "fragments": 0,
+        "characters": []
+      },
+      "commands": [
+        {
+          "command_id": "adopt-1",
+          "type": "adopt_script_fragment",
+          "expected": {
+            "accepted": true,
+            "book": {
+              "character_identity": false,
+              "fragments": 1,
+              "events": 1
+            }
+          }
+        },
+        {
+          "command_id": "enable-1",
+          "type": "enable_character_identity",
+          "expected": {
+            "accepted": false,
+            "error": "unsupported",
+            "reason": "window_book",
+            "book": {
+              "character_identity": false,
+              "fragments": 1,
+              "events": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "switched-book-refuses-its-first-fragment",
+      "rules": [
+        "switching"
+      ],
+      "description": "A switched book refuses adopt_script_fragment, so it never becomes a window book.",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1",
+          "conductor.script_windows.v1"
+        ],
+        "character_identity": false,
+        "fragments": 0,
+        "characters": []
+      },
+      "commands": [
+        {
+          "command_id": "enable-1",
+          "type": "enable_character_identity",
+          "expected": {
+            "accepted": true,
+            "changed": true,
+            "book": {
+              "character_identity": true,
+              "fragments": 0,
+              "events": 1
+            }
+          }
+        },
+        {
+          "command_id": "adopt-1",
+          "type": "adopt_script_fragment",
+          "expected": {
+            "accepted": false,
+            "error": "unsupported",
+            "reason": "switched_book",
+            "book": {
+              "character_identity": true,
+              "fragments": 0,
+              "events": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "conversion-keeps-the-cast",
+      "rules": [
+        "conversion"
+      ],
+      "description": "Characters whose anchors share no line, one of them without anchors, are converted as they are.",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1"
+        ],
+        "character_identity": false,
+        "fragments": 0,
+        "characters": [
+          {
+            "logical_character_id": "marie",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              }
+            ],
+            "heard": true
+          },
+          {
+            "logical_character_id": "anna",
+            "labels": [
+              "Anna"
+            ],
+            "anchors": [
+              {
+                "chapter": 2,
+                "offset": 0,
+                "text": "Anna"
+              },
+              {
+                "chapter": 2,
+                "offset": 26,
+                "text": "Anna"
+              }
+            ],
+            "heard": false
+          },
+          {
+            "logical_character_id": "manual",
+            "labels": [
+              "Le facteur"
+            ],
+            "anchors": [],
+            "heard": false
+          }
+        ]
+      },
+      "commands": [
+        {
+          "command_id": "enable-1",
+          "type": "enable_character_identity",
+          "expected": {
+            "accepted": true,
+            "changed": true,
+            "book": {
+              "character_identity": true,
+              "fragments": 0,
+              "events": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "conversion-refused-two-characters-share-their-lines",
+      "rules": [
+        "conversion",
+        "I4"
+      ],
+      "description": "Two accepted characters with the same anchored lines (accepted by id, as in not-switched-new-id-for-accepted-lines): the command is refused as a whole, also when sent again.",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1"
+        ],
+        "character_identity": false,
+        "fragments": 0,
+        "characters": [
+          {
+            "logical_character_id": "marie",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              }
+            ],
+            "heard": true
+          },
+          {
+            "logical_character_id": "someone-else",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              }
+            ],
+            "heard": false
+          }
+        ]
+      },
+      "commands": [
+        {
+          "command_id": "enable-1",
+          "type": "enable_character_identity",
+          "expected": {
+            "accepted": false,
+            "error": "conflict",
+            "reason": "cast_not_convertible",
+            "book": {
+              "character_identity": false,
+              "fragments": 0,
+              "events": 0
+            }
+          }
+        },
+        {
+          "command_id": "enable-2",
+          "type": "enable_character_identity",
+          "expected": {
+            "accepted": false,
+            "error": "conflict",
+            "reason": "cast_not_convertible",
+            "book": {
+              "character_identity": false,
+              "fragments": 0,
+              "events": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "conversion-refused-at-the-holds-threshold",
+      "rules": [
+        "conversion",
+        "I4"
+      ],
+      "description": "Each character shares one of its two lines with the other: the anchors of one hold the other's (2a' >= a and 2b' >= b), so the cast cannot be converted.",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1"
+        ],
+        "character_identity": false,
+        "fragments": 0,
+        "characters": [
+          {
+            "logical_character_id": "marie",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              }
+            ],
+            "heard": true
+          },
+          {
+            "logical_character_id": "half",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 45,
+                "text": "Marie"
+              }
+            ],
+            "heard": false
+          }
+        ]
+      },
+      "commands": [
+        {
+          "command_id": "enable-1",
+          "type": "enable_character_identity",
+          "expected": {
+            "accepted": false,
+            "error": "conflict",
+            "reason": "cast_not_convertible",
+            "book": {
+              "character_identity": false,
+              "fragments": 0,
+              "events": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "conversion-below-the-holds-threshold",
+      "rules": [
+        "conversion",
+        "I4"
+      ],
+      "description": "Each character shares one of its three lines with the other: neither holds the other, I4 would have accepted both, and the cast is converted.",
+      "book": {
+        "features": [
+          "conductor.character_identity.v1"
+        ],
+        "character_identity": false,
+        "fragments": 0,
+        "characters": [
+          {
+            "logical_character_id": "marie",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 0,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 27,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 45,
+                "text": "Marie"
+              }
+            ],
+            "heard": true
+          },
+          {
+            "logical_character_id": "third",
+            "labels": [
+              "Marie"
+            ],
+            "anchors": [
+              {
+                "chapter": 1,
+                "offset": 45,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 60,
+                "text": "Marie"
+              },
+              {
+                "chapter": 1,
+                "offset": 80,
+                "text": "Marie"
+              }
+            ],
+            "heard": false
+          }
+        ]
+      },
+      "commands": [
+        {
+          "command_id": "enable-1",
+          "type": "enable_character_identity",
+          "expected": {
+            "accepted": true,
+            "changed": true,
+            "book": {
+              "character_identity": true,
+              "fragments": 0,
+              "events": 1
+            }
+          }
+        }
+      ]
     }
   ],
   "publication_cases": [

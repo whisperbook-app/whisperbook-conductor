@@ -1,0 +1,3830 @@
+{
+  "event_rows": [
+    [
+      3,
+      "{\"cursor\":3,\"revision\":3,\"type\":\"accept_artifacts\",\"payload\":{\"accepted_artifacts\":[{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"},{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"}],\"utterance_count\":0}}"
+    ],
+    [
+      4,
+      "{\"cursor\":4,\"revision\":4,\"type\":\"accept_cast\",\"payload\":{\"cast_snapshot\":{\"bindings\":[{\"candidate_id\":\"anna\",\"cast_candidates\":{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},\"logical_character_id\":\"lc-anna\"},{\"candidate_id\":\"marie\",\"cast_candidates\":{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},\"logical_character_id\":\"lc-marie\"}],\"characters\":[{\"anchors\":[{\"prefix\":\", said Marie. Fine, said Marie.\\n\",\"quote\":\"Anna\",\"range\":{\"end\":56,\"start\":52},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\" came back. Hi, said Anna. Well,\"},{\"prefix\":\"Marie.\\nAnna came back. Hi, said \",\"quote\":\"Anna\",\"range\":{\"end\":81,\"start\":77},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\". Well, said Marie.\"}],\"labels\":[\"Anna\"],\"logical_character_id\":\"lc-anna\"},{\"anchors\":[{\"prefix\":\"\",\"quote\":\"Marie\",\"range\":{\"end\":5,\"start\":0},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\" came in. Hello, said Marie. Fin\"},{\"prefix\":\"Marie came in. Hello, said \",\"quote\":\"Marie\",\"range\":{\"end\":32,\"start\":27},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\". Fine, said Marie.\\nAnna came ba\"},{\"prefix\":\". Hello, said Marie. Fine, said \",\"quote\":\"Marie\",\"range\":{\"end\":50,\"start\":45},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\".\\nAnna came back. Hi, said Anna.\"}],\"labels\":[\"Marie\"],\"logical_character_id\":\"lc-marie\"}],\"redirects\":[],\"revision_id\":\"book:cast:1\",\"schema_id\":\"whisperbook.cast_snapshot\",\"schema_version\":1}}}"
+    ],
+    [
+      5,
+      "{\"cursor\":5,\"revision\":5,\"type\":\"accept_artifacts\",\"payload\":{\"accepted_artifacts\":[{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"},{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},{\"byte_length\":1487,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df\"}],\"utterance_count\":3}}"
+    ],
+    [
+      6,
+      "{\"cursor\":6,\"revision\":6,\"type\":\"accept_artifacts\",\"payload\":{\"accepted_artifacts\":[{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"},{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},{\"byte_length\":1487,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df\"},{\"byte_length\":1482,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842\"}],\"utterance_count\":6}}"
+    ],
+    [
+      7,
+      "{\"cursor\":7,\"revision\":7,\"type\":\"accept_artifacts\",\"payload\":{\"accepted_artifacts\":[{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"},{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},{\"byte_length\":1487,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df\"},{\"byte_length\":1482,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842\"},{\"byte_length\":1642,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b\"}],\"utterance_count\":6}}"
+    ],
+    [
+      8,
+      "{\"cursor\":8,\"revision\":8,\"type\":\"accept_cast\",\"payload\":{\"cast_snapshot\":{\"bindings\":[{\"candidate_id\":\"anna\",\"cast_candidates\":{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},\"logical_character_id\":\"lc-anna\"},{\"candidate_id\":\"marie\",\"cast_candidates\":{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},\"logical_character_id\":\"lc-marie\"},{\"candidate_id\":\"marie-2\",\"cast_candidates\":{\"byte_length\":1642,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b\"},\"logical_character_id\":\"lc-marie\"},{\"candidate_id\":\"x\",\"cast_candidates\":{\"byte_length\":1642,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b\"},\"logical_character_id\":\"someone-else\"}],\"characters\":[{\"anchors\":[{\"prefix\":\", said Marie. Fine, said Marie.\\n\",\"quote\":\"Anna\",\"range\":{\"end\":56,\"start\":52},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\" came back. Hi, said Anna. Well,\"},{\"prefix\":\"Marie.\\nAnna came back. Hi, said \",\"quote\":\"Anna\",\"range\":{\"end\":81,\"start\":77},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\". Well, said Marie.\"}],\"labels\":[\"Anna\"],\"logical_character_id\":\"lc-anna\"},{\"anchors\":[{\"prefix\":\"\",\"quote\":\"Marie\",\"range\":{\"end\":5,\"start\":0},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\" came in. Hello, said Marie. Fin\"},{\"prefix\":\"Marie came in. Hello, said \",\"quote\":\"Marie\",\"range\":{\"end\":32,\"start\":27},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\". Fine, said Marie.\\nAnna came ba\"},{\"prefix\":\". Hello, said Marie. Fine, said \",\"quote\":\"Marie\",\"range\":{\"end\":50,\"start\":45},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\".\\nAnna came back. Hi, said Anna.\"},{\"prefix\":\"back. Hi, said Anna. Well, said \",\"quote\":\"Marie\",\"range\":{\"end\":99,\"start\":94},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\".\"}],\"labels\":[\"Marie\",\"Marie R.\"],\"logical_character_id\":\"lc-marie\"},{\"anchors\":[{\"prefix\":\"\",\"quote\":\"Marie\",\"range\":{\"end\":5,\"start\":0},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\" came in. Hello, said Marie. Fin\"},{\"prefix\":\"Marie came in. Hello, said \",\"quote\":\"Marie\",\"range\":{\"end\":32,\"start\":27},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\". Fine, said Marie.\\nAnna came ba\"},{\"prefix\":\". Hello, said Marie. Fine, said \",\"quote\":\"Marie\",\"range\":{\"end\":50,\"start\":45},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\".\\nAnna came back. Hi, said Anna.\"}],\"labels\":[\"Marie\"],\"logical_character_id\":\"someone-else\"}],\"redirects\":[],\"revision_id\":\"book:cast:2\",\"schema_id\":\"whisperbook.cast_snapshot\",\"schema_version\":1}}}"
+    ],
+    [
+      9,
+      "{\"cursor\":9,\"revision\":9,\"type\":\"set_voice\",\"payload\":{\"affected_utterance_ids\":[\"lu-4b8e4e65c4ba3ed4304165e6\",\"lu-0ded7eb3e53c82f3bcec6998\"],\"finish_current_utterance\":false}}"
+    ],
+    [
+      10,
+      "{\"cursor\":10,\"revision\":10,\"type\":\"set_voice\",\"payload\":{\"affected_utterance_ids\":[\"lu-33cd29f84c565138034af0a4\",\"lu-7c3d494fedd7d113e104cce2\"],\"finish_current_utterance\":false}}"
+    ],
+    [
+      11,
+      "{\"cursor\":11,\"revision\":11,\"type\":\"correct\",\"payload\":{\"affected_utterance_ids\":[\"lu-6f0b86205739ef05d8b31941\"],\"correction_id\":\"speaker-1\",\"placement\":{\"block_id\":\"b2\",\"range\":{\"end\":48,\"start\":31},\"status\":\"attached\"},\"regeneration_pending\":true}}"
+    ],
+    [
+      12,
+      "{\"cursor\":12,\"revision\":12,\"type\":\"accept_artifacts\",\"payload\":{\"accepted_artifacts\":[{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"},{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},{\"byte_length\":1487,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df\"},{\"byte_length\":1482,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842\"},{\"byte_length\":1642,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b\"},{\"byte_length\":894,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.render_request\",\"schema_version\":1,\"sha256\":\"e0c117afd4020932fa19cd1070825be4f5b30e713dd70032c497ff03a2caefcb\"}],\"utterance_count\":6}}"
+    ],
+    [
+      13,
+      "{\"cursor\":13,\"revision\":13,\"type\":\"adopt_take\",\"payload\":{\"autoplay_requested\":false,\"logical_utterance_id\":\"lu-33cd29f84c565138034af0a4\",\"playback_intent\":\"paused\",\"take\":{\"byte_length\":563,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.take\",\"schema_version\":1,\"sha256\":\"47b6a9ddd2a9b7abf11dcd3ecdbc59f641d96cfcc20ef7389d167250e74388e0\"}}}"
+    ],
+    [
+      14,
+      "{\"cursor\":14,\"revision\":14,\"type\":\"set_listening_position\",\"payload\":{\"heard_ranges_changed\":false,\"position\":{\"active_take\":null,\"intent\":\"paused\",\"logical_utterance_id\":\"lu-33cd29f84c565138034af0a4\",\"sample_frame\":0}}}"
+    ],
+    [
+      15,
+      "{\"cursor\":15,\"revision\":15,\"type\":\"set_playback\",\"payload\":{\"playback\":{\"active_take\":{\"audio\":{\"byte_length\":200,\"media_type\":\"audio/pcm\",\"schema_id\":\"whisperbook.audio_bytes\",\"schema_version\":1,\"sha256\":\"6d9c54dee5660c46886f32d80e57e9dd0ffa57ee0cd2a762b036d9c8e0c3a33a\"},\"channels\":1,\"sample_frames\":100,\"sample_rate\":16000,\"semantic_text_sha256\":\"738d6d33147f35ab1fb23fa3d1e39b2a250db6d9faeee5e8fb3d168d6e7b37c3\",\"take\":{\"byte_length\":563,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.take\",\"schema_version\":1,\"sha256\":\"47b6a9ddd2a9b7abf11dcd3ecdbc59f641d96cfcc20ef7389d167250e74388e0\"},\"timing\":null,\"wanted_key\":\"c7e8029b4f74508162687e9746a29a574da99911085afc04a0ccdb5c0eac924a\"},\"intent\":\"playing\",\"logical_utterance_id\":\"lu-33cd29f84c565138034af0a4\",\"sample_frame\":0}}}"
+    ],
+    [
+      16,
+      "{\"cursor\":16,\"revision\":16,\"type\":\"record_playback\",\"payload\":{\"heard_complete\":true,\"logical_utterance_id\":\"lu-33cd29f84c565138034af0a4\",\"playback\":{\"active_take\":null,\"intent\":\"playing\",\"logical_utterance_id\":\"lu-7c3d494fedd7d113e104cce2\",\"sample_frame\":0}}}"
+    ],
+    [
+      17,
+      "{\"cursor\":17,\"revision\":17,\"type\":\"set_playback\",\"payload\":{\"playback\":{\"active_take\":null,\"intent\":\"paused\",\"logical_utterance_id\":\"lu-7c3d494fedd7d113e104cce2\",\"sample_frame\":0}}}"
+    ],
+    [
+      18,
+      "{\"cursor\":18,\"revision\":18,\"type\":\"accept_artifacts\",\"payload\":{\"accepted_artifacts\":[{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"},{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},{\"byte_length\":1487,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df\"},{\"byte_length\":1482,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842\"},{\"byte_length\":1642,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b\"},{\"byte_length\":894,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.render_request\",\"schema_version\":1,\"sha256\":\"e0c117afd4020932fa19cd1070825be4f5b30e713dd70032c497ff03a2caefcb\"},{\"byte_length\":1479,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"e343c660e98752d1e07df4bde6e468717f629759c44cc971c129fab571b2f406\"}],\"utterance_count\":6}}"
+    ],
+    [
+      19,
+      "{\"cursor\":19,\"revision\":19,\"type\":\"request_work\",\"payload\":{\"book_id\":\"book\",\"note\":\"Canonical render identity is fixed only after voice.prepare realization; wanted_key scopes book adoption.\",\"render_dependency_order\":[\"voice.prepare\",\"voice.synthesize\",\"voice.timing\"],\"revision\":19,\"runnable\":true,\"schema_version\":1,\"work\":[{\"dependency_scope\":{\"logical_character_id\":\"someone-else\",\"text\":\"Fine, said Marie.\",\"variant_id\":\"initial\",\"voice_id\":\"v2\"},\"execution_profile\":{\"adapter_id\":\"whisperbook-voice\",\"adapter_version\":\"0.1.0\",\"model_assets\":[],\"profile_id\":\"external-native-v1\",\"settings\":{}},\"key_phase\":\"semantic\",\"logical_utterance_id\":\"lu-7c3d494fedd7d113e104cce2\",\"operation_id\":\"voice.prepare\",\"operation_version\":1,\"payload\":{\"script\":{\"byte_length\":1479,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5\"},\"utterance_id\":\"u-1e1dda30d132682dbf3d32cb\"},\"placement_epoch\":1,\"priority\":0,\"script_utterance_id\":\"u-1e1dda30d132682dbf3d32cb\",\"semantic_key\":\"25e6c1e6dcdd2af28cc4dc7ba95df2eea1f4019a52d86ad0c8758a5bf952e407\",\"wanted_key\":\"25e6c1e6dcdd2af28cc4dc7ba95df2eea1f4019a52d86ad0c8758a5bf952e407\"},{\"dependency_scope\":{\"logical_character_id\":\"narrator\",\"text\":\"Anna came back.\",\"variant_id\":\"initial\",\"voice_id\":\"v3\"},\"execution_profile\":{\"adapter_id\":\"whisperbook-voice\",\"adapter_version\":\"0.1.0\",\"model_assets\":[],\"profile_id\":\"external-native-v1\",\"settings\":{}},\"key_phase\":\"semantic\",\"logical_utterance_id\":\"lu-0ded7eb3e53c82f3bcec6998\",\"operation_id\":\"voice.prepare\",\"operation_version\":1,\"payload\":{\"script\":{\"byte_length\":1483,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"4de1538dcbd584b02b5c8d95d47922b7eaa5581372cba5dd963d30bb75657091\"},\"utterance_id\":\"u-650e709ffe10a276e5be5d16\"},\"placement_epoch\":1,\"priority\":2,\"script_utterance_id\":\"u-650e709ffe10a276e5be5d16\",\"semantic_key\":\"6c106f5615bf292bd77b2b9cff05a9739435370edff82978d787f02e3b8f891e\",\"wanted_key\":\"6c106f5615bf292bd77b2b9cff05a9739435370edff82978d787f02e3b8f891e\"},{\"dependency_scope\":{\"logical_character_id\":\"lc-anna\",\"text\":\"Hi, said Anna.\",\"variant_id\":\"initial\",\"voice_id\":\"v2\"},\"execution_profile\":{\"adapter_id\":\"whisperbook-voice\",\"adapter_version\":\"0.1.0\",\"model_assets\":[],\"profile_id\":\"external-native-v1\",\"settings\":{}},\"key_phase\":\"semantic\",\"logical_utterance_id\":\"lu-a83711c256287707b71e3409\",\"operation_id\":\"voice.prepare\",\"operation_version\":1,\"payload\":{\"script\":{\"byte_length\":1483,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"4de1538dcbd584b02b5c8d95d47922b7eaa5581372cba5dd963d30bb75657091\"},\"utterance_id\":\"u-d050cfa92821813717cc13ca\"},\"placement_epoch\":1,\"priority\":3,\"script_utterance_id\":\"u-d050cfa92821813717cc13ca\",\"semantic_key\":\"815053131e1a50fce249fb8130edf2718b725fb38a92d548d64ccfb8751f3234\",\"wanted_key\":\"815053131e1a50fce249fb8130edf2718b725fb38a92d548d64ccfb8751f3234\"},{\"dependency_scope\":{\"logical_character_id\":\"lc-marie\",\"text\":\"Well, said Marie.\",\"variant_id\":\"initial\",\"voice_id\":\"v3\"},\"execution_profile\":{\"adapter_id\":\"whisperbook-voice\",\"adapter_version\":\"0.1.0\",\"model_assets\":[],\"profile_id\":\"external-native-v1\",\"settings\":{}},\"key_phase\":\"semantic\",\"logical_utterance_id\":\"lu-6f0b86205739ef05d8b31941\",\"operation_id\":\"voice.prepare\",\"operation_version\":1,\"payload\":{\"script\":{\"byte_length\":1483,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"4de1538dcbd584b02b5c8d95d47922b7eaa5581372cba5dd963d30bb75657091\"},\"utterance_id\":\"u-cf8d9610eb73354a52a4f07e\"},\"placement_epoch\":1,\"priority\":4,\"script_utterance_id\":\"u-cf8d9610eb73354a52a4f07e\",\"semantic_key\":\"a7b1d5c44886297d0c68f63442f6ac3c0ef130a6191f30316f6b9ca19891842e\",\"wanted_key\":\"a7b1d5c44886297d0c68f63442f6ac3c0ef130a6191f30316f6b9ca19891842e\"},{\"dependency_scope\":{\"logical_character_id\":\"narrator\",\"text\":\"Marie came in.\",\"variant_id\":\"initial\",\"voice_id\":\"v3\"},\"execution_profile\":{\"adapter_id\":\"whisperbook-voice\",\"adapter_version\":\"0.1.0\",\"model_assets\":[],\"profile_id\":\"external-native-v1\",\"settings\":{}},\"key_phase\":\"semantic\",\"logical_utterance_id\":\"lu-4b8e4e65c4ba3ed4304165e6\",\"operation_id\":\"voice.prepare\",\"operation_version\":1,\"payload\":{\"script\":{\"byte_length\":1479,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5\"},\"utterance_id\":\"u-aaf9922818f2792f2c02f408\"},\"placement_epoch\":1,\"priority\":6,\"script_utterance_id\":\"u-aaf9922818f2792f2c02f408\",\"semantic_key\":\"70a6b9f99ab3f8d2263cc7d21df33c1ed4ddddfa89ecd124d5a991162e860549\",\"wanted_key\":\"70a6b9f99ab3f8d2263cc7d21df33c1ed4ddddfa89ecd124d5a991162e860549\"},{\"dependency_scope\":{\"logical_character_id\":\"someone-else\",\"text\":\"Hello, said Marie.\",\"variant_id\":\"initial\",\"voice_id\":\"v2\"},\"execution_profile\":{\"adapter_id\":\"whisperbook-voice\",\"adapter_version\":\"0.1.0\",\"model_assets\":[],\"profile_id\":\"external-native-v1\",\"settings\":{}},\"key_phase\":\"semantic\",\"logical_utterance_id\":\"lu-33cd29f84c565138034af0a4\",\"operation_id\":\"voice.prepare\",\"operation_version\":1,\"payload\":{\"script\":{\"byte_length\":1479,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5\"},\"utterance_id\":\"u-8d7fe3db43cf0f1521b78168\"},\"placement_epoch\":1,\"priority\":13,\"script_utterance_id\":\"u-8d7fe3db43cf0f1521b78168\",\"semantic_key\":\"d09121ccadbb687bd375ba64f46affb8ffa3cc3c2e8804f9284535473e82fc00\",\"wanted_key\":\"d09121ccadbb687bd375ba64f46affb8ffa3cc3c2e8804f9284535473e82fc00\"}]}}"
+    ],
+    [
+      20,
+      "{\"cursor\":20,\"revision\":20,\"type\":\"set_chapter_selection\",\"payload\":{\"affected_utterance_ids\":[\"lu-0ded7eb3e53c82f3bcec6998\",\"lu-a83711c256287707b71e3409\",\"lu-6f0b86205739ef05d8b31941\"],\"chapter_ids\":[\"c1\"],\"finish_current_utterance\":false}}"
+    ],
+    [
+      21,
+      "{\"cursor\":21,\"revision\":21,\"type\":\"undo_correction\",\"payload\":{\"affected_utterance_ids\":[\"lu-6f0b86205739ef05d8b31941\"],\"correction_id\":\"speaker-1\",\"regeneration_pending\":false}}"
+    ],
+    [
+      22,
+      "{\"cursor\":22,\"revision\":22,\"type\":\"set_chapter_selection\",\"payload\":{\"affected_utterance_ids\":[\"lu-0ded7eb3e53c82f3bcec6998\",\"lu-a83711c256287707b71e3409\",\"lu-6f0b86205739ef05d8b31941\"],\"chapter_ids\":[\"c1\",\"c2\"],\"finish_current_utterance\":false}}"
+    ],
+    [
+      23,
+      "{\"cursor\":23,\"revision\":23,\"type\":\"compact_events\",\"payload\":{\"compacted_through\":2}}"
+    ]
+  ],
+  "events": [
+    {
+      "cursor": 3,
+      "payload": {
+        "accepted_artifacts": [
+          {
+            "byte_length": 947,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 1,
+            "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+          },
+          {
+            "byte_length": 1675,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+          }
+        ],
+        "utterance_count": 0
+      },
+      "revision": 3,
+      "type": "accept_artifacts"
+    },
+    {
+      "cursor": 4,
+      "payload": {
+        "cast_snapshot": {
+          "bindings": [
+            {
+              "candidate_id": "anna",
+              "cast_candidates": {
+                "byte_length": 1675,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.cast_candidates",
+                "schema_version": 1,
+                "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+              },
+              "logical_character_id": "lc-anna"
+            },
+            {
+              "candidate_id": "marie",
+              "cast_candidates": {
+                "byte_length": 1675,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.cast_candidates",
+                "schema_version": 1,
+                "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+              },
+              "logical_character_id": "lc-marie"
+            }
+          ],
+          "characters": [
+            {
+              "anchors": [
+                {
+                  "prefix": ", said Marie. Fine, said Marie.\n",
+                  "quote": "Anna",
+                  "range": {
+                    "end": 56,
+                    "start": 52
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": " came back. Hi, said Anna. Well,"
+                },
+                {
+                  "prefix": "Marie.\nAnna came back. Hi, said ",
+                  "quote": "Anna",
+                  "range": {
+                    "end": 81,
+                    "start": 77
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ". Well, said Marie."
+                }
+              ],
+              "labels": [
+                "Anna"
+              ],
+              "logical_character_id": "lc-anna"
+            },
+            {
+              "anchors": [
+                {
+                  "prefix": "",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 5,
+                    "start": 0
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": " came in. Hello, said Marie. Fin"
+                },
+                {
+                  "prefix": "Marie came in. Hello, said ",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 32,
+                    "start": 27
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ". Fine, said Marie.\nAnna came ba"
+                },
+                {
+                  "prefix": ". Hello, said Marie. Fine, said ",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 50,
+                    "start": 45
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ".\nAnna came back. Hi, said Anna."
+                }
+              ],
+              "labels": [
+                "Marie"
+              ],
+              "logical_character_id": "lc-marie"
+            }
+          ],
+          "redirects": [],
+          "revision_id": "book:cast:1",
+          "schema_id": "whisperbook.cast_snapshot",
+          "schema_version": 1
+        }
+      },
+      "revision": 4,
+      "type": "accept_cast"
+    },
+    {
+      "cursor": 5,
+      "payload": {
+        "accepted_artifacts": [
+          {
+            "byte_length": 947,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 1,
+            "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+          },
+          {
+            "byte_length": 1675,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+          },
+          {
+            "byte_length": 1487,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df"
+          }
+        ],
+        "utterance_count": 3
+      },
+      "revision": 5,
+      "type": "accept_artifacts"
+    },
+    {
+      "cursor": 6,
+      "payload": {
+        "accepted_artifacts": [
+          {
+            "byte_length": 947,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 1,
+            "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+          },
+          {
+            "byte_length": 1675,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+          },
+          {
+            "byte_length": 1487,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df"
+          },
+          {
+            "byte_length": 1482,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842"
+          }
+        ],
+        "utterance_count": 6
+      },
+      "revision": 6,
+      "type": "accept_artifacts"
+    },
+    {
+      "cursor": 7,
+      "payload": {
+        "accepted_artifacts": [
+          {
+            "byte_length": 947,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 1,
+            "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+          },
+          {
+            "byte_length": 1675,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+          },
+          {
+            "byte_length": 1487,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df"
+          },
+          {
+            "byte_length": 1482,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842"
+          },
+          {
+            "byte_length": 1642,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+          }
+        ],
+        "utterance_count": 6
+      },
+      "revision": 7,
+      "type": "accept_artifacts"
+    },
+    {
+      "cursor": 8,
+      "payload": {
+        "cast_snapshot": {
+          "bindings": [
+            {
+              "candidate_id": "anna",
+              "cast_candidates": {
+                "byte_length": 1675,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.cast_candidates",
+                "schema_version": 1,
+                "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+              },
+              "logical_character_id": "lc-anna"
+            },
+            {
+              "candidate_id": "marie",
+              "cast_candidates": {
+                "byte_length": 1675,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.cast_candidates",
+                "schema_version": 1,
+                "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+              },
+              "logical_character_id": "lc-marie"
+            },
+            {
+              "candidate_id": "marie-2",
+              "cast_candidates": {
+                "byte_length": 1642,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.cast_candidates",
+                "schema_version": 1,
+                "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+              },
+              "logical_character_id": "lc-marie"
+            },
+            {
+              "candidate_id": "x",
+              "cast_candidates": {
+                "byte_length": 1642,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.cast_candidates",
+                "schema_version": 1,
+                "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+              },
+              "logical_character_id": "someone-else"
+            }
+          ],
+          "characters": [
+            {
+              "anchors": [
+                {
+                  "prefix": ", said Marie. Fine, said Marie.\n",
+                  "quote": "Anna",
+                  "range": {
+                    "end": 56,
+                    "start": 52
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": " came back. Hi, said Anna. Well,"
+                },
+                {
+                  "prefix": "Marie.\nAnna came back. Hi, said ",
+                  "quote": "Anna",
+                  "range": {
+                    "end": 81,
+                    "start": 77
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ". Well, said Marie."
+                }
+              ],
+              "labels": [
+                "Anna"
+              ],
+              "logical_character_id": "lc-anna"
+            },
+            {
+              "anchors": [
+                {
+                  "prefix": "",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 5,
+                    "start": 0
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": " came in. Hello, said Marie. Fin"
+                },
+                {
+                  "prefix": "Marie came in. Hello, said ",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 32,
+                    "start": 27
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ". Fine, said Marie.\nAnna came ba"
+                },
+                {
+                  "prefix": ". Hello, said Marie. Fine, said ",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 50,
+                    "start": 45
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ".\nAnna came back. Hi, said Anna."
+                },
+                {
+                  "prefix": "back. Hi, said Anna. Well, said ",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 99,
+                    "start": 94
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": "."
+                }
+              ],
+              "labels": [
+                "Marie",
+                "Marie R."
+              ],
+              "logical_character_id": "lc-marie"
+            },
+            {
+              "anchors": [
+                {
+                  "prefix": "",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 5,
+                    "start": 0
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": " came in. Hello, said Marie. Fin"
+                },
+                {
+                  "prefix": "Marie came in. Hello, said ",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 32,
+                    "start": 27
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ". Fine, said Marie.\nAnna came ba"
+                },
+                {
+                  "prefix": ". Hello, said Marie. Fine, said ",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 50,
+                    "start": 45
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ".\nAnna came back. Hi, said Anna."
+                }
+              ],
+              "labels": [
+                "Marie"
+              ],
+              "logical_character_id": "someone-else"
+            }
+          ],
+          "redirects": [],
+          "revision_id": "book:cast:2",
+          "schema_id": "whisperbook.cast_snapshot",
+          "schema_version": 1
+        }
+      },
+      "revision": 8,
+      "type": "accept_cast"
+    },
+    {
+      "cursor": 9,
+      "payload": {
+        "affected_utterance_ids": [
+          "lu-4b8e4e65c4ba3ed4304165e6",
+          "lu-0ded7eb3e53c82f3bcec6998"
+        ],
+        "finish_current_utterance": false
+      },
+      "revision": 9,
+      "type": "set_voice"
+    },
+    {
+      "cursor": 10,
+      "payload": {
+        "affected_utterance_ids": [
+          "lu-33cd29f84c565138034af0a4",
+          "lu-7c3d494fedd7d113e104cce2"
+        ],
+        "finish_current_utterance": false
+      },
+      "revision": 10,
+      "type": "set_voice"
+    },
+    {
+      "cursor": 11,
+      "payload": {
+        "affected_utterance_ids": [
+          "lu-6f0b86205739ef05d8b31941"
+        ],
+        "correction_id": "speaker-1",
+        "placement": {
+          "block_id": "b2",
+          "range": {
+            "end": 48,
+            "start": 31
+          },
+          "status": "attached"
+        },
+        "regeneration_pending": true
+      },
+      "revision": 11,
+      "type": "correct"
+    },
+    {
+      "cursor": 12,
+      "payload": {
+        "accepted_artifacts": [
+          {
+            "byte_length": 947,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 1,
+            "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+          },
+          {
+            "byte_length": 1675,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+          },
+          {
+            "byte_length": 1487,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df"
+          },
+          {
+            "byte_length": 1482,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842"
+          },
+          {
+            "byte_length": 1642,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+          },
+          {
+            "byte_length": 894,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.render_request",
+            "schema_version": 1,
+            "sha256": "e0c117afd4020932fa19cd1070825be4f5b30e713dd70032c497ff03a2caefcb"
+          }
+        ],
+        "utterance_count": 6
+      },
+      "revision": 12,
+      "type": "accept_artifacts"
+    },
+    {
+      "cursor": 13,
+      "payload": {
+        "autoplay_requested": false,
+        "logical_utterance_id": "lu-33cd29f84c565138034af0a4",
+        "playback_intent": "paused",
+        "take": {
+          "byte_length": 563,
+          "media_type": "application/json",
+          "schema_id": "whisperbook.take",
+          "schema_version": 1,
+          "sha256": "47b6a9ddd2a9b7abf11dcd3ecdbc59f641d96cfcc20ef7389d167250e74388e0"
+        }
+      },
+      "revision": 13,
+      "type": "adopt_take"
+    },
+    {
+      "cursor": 14,
+      "payload": {
+        "heard_ranges_changed": false,
+        "position": {
+          "active_take": null,
+          "intent": "paused",
+          "logical_utterance_id": "lu-33cd29f84c565138034af0a4",
+          "sample_frame": 0
+        }
+      },
+      "revision": 14,
+      "type": "set_listening_position"
+    },
+    {
+      "cursor": 15,
+      "payload": {
+        "playback": {
+          "active_take": {
+            "audio": {
+              "byte_length": 200,
+              "media_type": "audio/pcm",
+              "schema_id": "whisperbook.audio_bytes",
+              "schema_version": 1,
+              "sha256": "6d9c54dee5660c46886f32d80e57e9dd0ffa57ee0cd2a762b036d9c8e0c3a33a"
+            },
+            "channels": 1,
+            "sample_frames": 100,
+            "sample_rate": 16000,
+            "semantic_text_sha256": "738d6d33147f35ab1fb23fa3d1e39b2a250db6d9faeee5e8fb3d168d6e7b37c3",
+            "take": {
+              "byte_length": 563,
+              "media_type": "application/json",
+              "schema_id": "whisperbook.take",
+              "schema_version": 1,
+              "sha256": "47b6a9ddd2a9b7abf11dcd3ecdbc59f641d96cfcc20ef7389d167250e74388e0"
+            },
+            "timing": null,
+            "wanted_key": "c7e8029b4f74508162687e9746a29a574da99911085afc04a0ccdb5c0eac924a"
+          },
+          "intent": "playing",
+          "logical_utterance_id": "lu-33cd29f84c565138034af0a4",
+          "sample_frame": 0
+        }
+      },
+      "revision": 15,
+      "type": "set_playback"
+    },
+    {
+      "cursor": 16,
+      "payload": {
+        "heard_complete": true,
+        "logical_utterance_id": "lu-33cd29f84c565138034af0a4",
+        "playback": {
+          "active_take": null,
+          "intent": "playing",
+          "logical_utterance_id": "lu-7c3d494fedd7d113e104cce2",
+          "sample_frame": 0
+        }
+      },
+      "revision": 16,
+      "type": "record_playback"
+    },
+    {
+      "cursor": 17,
+      "payload": {
+        "playback": {
+          "active_take": null,
+          "intent": "paused",
+          "logical_utterance_id": "lu-7c3d494fedd7d113e104cce2",
+          "sample_frame": 0
+        }
+      },
+      "revision": 17,
+      "type": "set_playback"
+    },
+    {
+      "cursor": 18,
+      "payload": {
+        "accepted_artifacts": [
+          {
+            "byte_length": 947,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 1,
+            "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+          },
+          {
+            "byte_length": 1675,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+          },
+          {
+            "byte_length": 1487,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df"
+          },
+          {
+            "byte_length": 1482,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842"
+          },
+          {
+            "byte_length": 1642,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+          },
+          {
+            "byte_length": 894,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.render_request",
+            "schema_version": 1,
+            "sha256": "e0c117afd4020932fa19cd1070825be4f5b30e713dd70032c497ff03a2caefcb"
+          },
+          {
+            "byte_length": 1479,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "e343c660e98752d1e07df4bde6e468717f629759c44cc971c129fab571b2f406"
+          }
+        ],
+        "utterance_count": 6
+      },
+      "revision": 18,
+      "type": "accept_artifacts"
+    },
+    {
+      "cursor": 19,
+      "payload": {
+        "book_id": "book",
+        "note": "Canonical render identity is fixed only after voice.prepare realization; wanted_key scopes book adoption.",
+        "render_dependency_order": [
+          "voice.prepare",
+          "voice.synthesize",
+          "voice.timing"
+        ],
+        "revision": 19,
+        "runnable": true,
+        "schema_version": 1,
+        "work": [
+          {
+            "dependency_scope": {
+              "logical_character_id": "someone-else",
+              "text": "Fine, said Marie.",
+              "variant_id": "initial",
+              "voice_id": "v2"
+            },
+            "execution_profile": {
+              "adapter_id": "whisperbook-voice",
+              "adapter_version": "0.1.0",
+              "model_assets": [],
+              "profile_id": "external-native-v1",
+              "settings": {}
+            },
+            "key_phase": "semantic",
+            "logical_utterance_id": "lu-7c3d494fedd7d113e104cce2",
+            "operation_id": "voice.prepare",
+            "operation_version": 1,
+            "payload": {
+              "script": {
+                "byte_length": 1479,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.script",
+                "schema_version": 1,
+                "sha256": "ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5"
+              },
+              "utterance_id": "u-1e1dda30d132682dbf3d32cb"
+            },
+            "placement_epoch": 1,
+            "priority": 0,
+            "script_utterance_id": "u-1e1dda30d132682dbf3d32cb",
+            "semantic_key": "25e6c1e6dcdd2af28cc4dc7ba95df2eea1f4019a52d86ad0c8758a5bf952e407",
+            "wanted_key": "25e6c1e6dcdd2af28cc4dc7ba95df2eea1f4019a52d86ad0c8758a5bf952e407"
+          },
+          {
+            "dependency_scope": {
+              "logical_character_id": "narrator",
+              "text": "Anna came back.",
+              "variant_id": "initial",
+              "voice_id": "v3"
+            },
+            "execution_profile": {
+              "adapter_id": "whisperbook-voice",
+              "adapter_version": "0.1.0",
+              "model_assets": [],
+              "profile_id": "external-native-v1",
+              "settings": {}
+            },
+            "key_phase": "semantic",
+            "logical_utterance_id": "lu-0ded7eb3e53c82f3bcec6998",
+            "operation_id": "voice.prepare",
+            "operation_version": 1,
+            "payload": {
+              "script": {
+                "byte_length": 1483,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.script",
+                "schema_version": 1,
+                "sha256": "4de1538dcbd584b02b5c8d95d47922b7eaa5581372cba5dd963d30bb75657091"
+              },
+              "utterance_id": "u-650e709ffe10a276e5be5d16"
+            },
+            "placement_epoch": 1,
+            "priority": 2,
+            "script_utterance_id": "u-650e709ffe10a276e5be5d16",
+            "semantic_key": "6c106f5615bf292bd77b2b9cff05a9739435370edff82978d787f02e3b8f891e",
+            "wanted_key": "6c106f5615bf292bd77b2b9cff05a9739435370edff82978d787f02e3b8f891e"
+          },
+          {
+            "dependency_scope": {
+              "logical_character_id": "lc-anna",
+              "text": "Hi, said Anna.",
+              "variant_id": "initial",
+              "voice_id": "v2"
+            },
+            "execution_profile": {
+              "adapter_id": "whisperbook-voice",
+              "adapter_version": "0.1.0",
+              "model_assets": [],
+              "profile_id": "external-native-v1",
+              "settings": {}
+            },
+            "key_phase": "semantic",
+            "logical_utterance_id": "lu-a83711c256287707b71e3409",
+            "operation_id": "voice.prepare",
+            "operation_version": 1,
+            "payload": {
+              "script": {
+                "byte_length": 1483,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.script",
+                "schema_version": 1,
+                "sha256": "4de1538dcbd584b02b5c8d95d47922b7eaa5581372cba5dd963d30bb75657091"
+              },
+              "utterance_id": "u-d050cfa92821813717cc13ca"
+            },
+            "placement_epoch": 1,
+            "priority": 3,
+            "script_utterance_id": "u-d050cfa92821813717cc13ca",
+            "semantic_key": "815053131e1a50fce249fb8130edf2718b725fb38a92d548d64ccfb8751f3234",
+            "wanted_key": "815053131e1a50fce249fb8130edf2718b725fb38a92d548d64ccfb8751f3234"
+          },
+          {
+            "dependency_scope": {
+              "logical_character_id": "lc-marie",
+              "text": "Well, said Marie.",
+              "variant_id": "initial",
+              "voice_id": "v3"
+            },
+            "execution_profile": {
+              "adapter_id": "whisperbook-voice",
+              "adapter_version": "0.1.0",
+              "model_assets": [],
+              "profile_id": "external-native-v1",
+              "settings": {}
+            },
+            "key_phase": "semantic",
+            "logical_utterance_id": "lu-6f0b86205739ef05d8b31941",
+            "operation_id": "voice.prepare",
+            "operation_version": 1,
+            "payload": {
+              "script": {
+                "byte_length": 1483,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.script",
+                "schema_version": 1,
+                "sha256": "4de1538dcbd584b02b5c8d95d47922b7eaa5581372cba5dd963d30bb75657091"
+              },
+              "utterance_id": "u-cf8d9610eb73354a52a4f07e"
+            },
+            "placement_epoch": 1,
+            "priority": 4,
+            "script_utterance_id": "u-cf8d9610eb73354a52a4f07e",
+            "semantic_key": "a7b1d5c44886297d0c68f63442f6ac3c0ef130a6191f30316f6b9ca19891842e",
+            "wanted_key": "a7b1d5c44886297d0c68f63442f6ac3c0ef130a6191f30316f6b9ca19891842e"
+          },
+          {
+            "dependency_scope": {
+              "logical_character_id": "narrator",
+              "text": "Marie came in.",
+              "variant_id": "initial",
+              "voice_id": "v3"
+            },
+            "execution_profile": {
+              "adapter_id": "whisperbook-voice",
+              "adapter_version": "0.1.0",
+              "model_assets": [],
+              "profile_id": "external-native-v1",
+              "settings": {}
+            },
+            "key_phase": "semantic",
+            "logical_utterance_id": "lu-4b8e4e65c4ba3ed4304165e6",
+            "operation_id": "voice.prepare",
+            "operation_version": 1,
+            "payload": {
+              "script": {
+                "byte_length": 1479,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.script",
+                "schema_version": 1,
+                "sha256": "ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5"
+              },
+              "utterance_id": "u-aaf9922818f2792f2c02f408"
+            },
+            "placement_epoch": 1,
+            "priority": 6,
+            "script_utterance_id": "u-aaf9922818f2792f2c02f408",
+            "semantic_key": "70a6b9f99ab3f8d2263cc7d21df33c1ed4ddddfa89ecd124d5a991162e860549",
+            "wanted_key": "70a6b9f99ab3f8d2263cc7d21df33c1ed4ddddfa89ecd124d5a991162e860549"
+          },
+          {
+            "dependency_scope": {
+              "logical_character_id": "someone-else",
+              "text": "Hello, said Marie.",
+              "variant_id": "initial",
+              "voice_id": "v2"
+            },
+            "execution_profile": {
+              "adapter_id": "whisperbook-voice",
+              "adapter_version": "0.1.0",
+              "model_assets": [],
+              "profile_id": "external-native-v1",
+              "settings": {}
+            },
+            "key_phase": "semantic",
+            "logical_utterance_id": "lu-33cd29f84c565138034af0a4",
+            "operation_id": "voice.prepare",
+            "operation_version": 1,
+            "payload": {
+              "script": {
+                "byte_length": 1479,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.script",
+                "schema_version": 1,
+                "sha256": "ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5"
+              },
+              "utterance_id": "u-8d7fe3db43cf0f1521b78168"
+            },
+            "placement_epoch": 1,
+            "priority": 13,
+            "script_utterance_id": "u-8d7fe3db43cf0f1521b78168",
+            "semantic_key": "d09121ccadbb687bd375ba64f46affb8ffa3cc3c2e8804f9284535473e82fc00",
+            "wanted_key": "d09121ccadbb687bd375ba64f46affb8ffa3cc3c2e8804f9284535473e82fc00"
+          }
+        ]
+      },
+      "revision": 19,
+      "type": "request_work"
+    },
+    {
+      "cursor": 20,
+      "payload": {
+        "affected_utterance_ids": [
+          "lu-0ded7eb3e53c82f3bcec6998",
+          "lu-a83711c256287707b71e3409",
+          "lu-6f0b86205739ef05d8b31941"
+        ],
+        "chapter_ids": [
+          "c1"
+        ],
+        "finish_current_utterance": false
+      },
+      "revision": 20,
+      "type": "set_chapter_selection"
+    },
+    {
+      "cursor": 21,
+      "payload": {
+        "affected_utterance_ids": [
+          "lu-6f0b86205739ef05d8b31941"
+        ],
+        "correction_id": "speaker-1",
+        "regeneration_pending": false
+      },
+      "revision": 21,
+      "type": "undo_correction"
+    },
+    {
+      "cursor": 22,
+      "payload": {
+        "affected_utterance_ids": [
+          "lu-0ded7eb3e53c82f3bcec6998",
+          "lu-a83711c256287707b71e3409",
+          "lu-6f0b86205739ef05d8b31941"
+        ],
+        "chapter_ids": [
+          "c1",
+          "c2"
+        ],
+        "finish_current_utterance": false
+      },
+      "revision": 22,
+      "type": "set_chapter_selection"
+    },
+    {
+      "cursor": 23,
+      "payload": {
+        "compacted_through": 2
+      },
+      "revision": 23,
+      "type": "compact_events"
+    }
+  ],
+  "receipt_rows": [
+    [
+      "cmd-1",
+      "8a54b3b6ff03ad237cc378c0863276be03f4179aa2c7d9e3869200bb66991153",
+      "{\"schema_version\":1,\"command_id\":\"cmd-1\",\"book_id\":\"book\",\"accepted\":true,\"revision\":1,\"event_cursor\":1,\"result\":{\"opened\":true,\"profile_pinned\":true}}"
+    ],
+    [
+      "cmd-2",
+      "cde4ecf16d6b895810f3593e53c658800179068ce86429989ccaeae43fbdc0e1",
+      "{\"schema_version\":1,\"command_id\":\"cmd-2\",\"book_id\":\"book\",\"accepted\":true,\"revision\":2,\"event_cursor\":2,\"result\":{\"accepted_artifacts\":[{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"}],\"utterance_count\":0}}"
+    ],
+    [
+      "cmd-3",
+      "54e80c1e66fff931479c6d424e25754bcb8cf5aa1a30a7d83b7d2f1512f143fc",
+      "{\"schema_version\":1,\"command_id\":\"cmd-3\",\"book_id\":\"book\",\"accepted\":true,\"revision\":3,\"event_cursor\":3,\"result\":{\"accepted_artifacts\":[{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"},{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"}],\"utterance_count\":0}}"
+    ],
+    [
+      "cmd-4",
+      "78febb38f32f961b82ca257764d04cb014e560d4f11531588ab01888575891d7",
+      "{\"schema_version\":1,\"command_id\":\"cmd-4\",\"book_id\":\"book\",\"accepted\":true,\"revision\":4,\"event_cursor\":4,\"result\":{\"cast_snapshot\":{\"bindings\":[{\"candidate_id\":\"anna\",\"cast_candidates\":{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},\"logical_character_id\":\"lc-anna\"},{\"candidate_id\":\"marie\",\"cast_candidates\":{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},\"logical_character_id\":\"lc-marie\"}],\"characters\":[{\"anchors\":[{\"prefix\":\", said Marie. Fine, said Marie.\\n\",\"quote\":\"Anna\",\"range\":{\"end\":56,\"start\":52},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\" came back. Hi, said Anna. Well,\"},{\"prefix\":\"Marie.\\nAnna came back. Hi, said \",\"quote\":\"Anna\",\"range\":{\"end\":81,\"start\":77},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\". Well, said Marie.\"}],\"labels\":[\"Anna\"],\"logical_character_id\":\"lc-anna\"},{\"anchors\":[{\"prefix\":\"\",\"quote\":\"Marie\",\"range\":{\"end\":5,\"start\":0},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\" came in. Hello, said Marie. Fin\"},{\"prefix\":\"Marie came in. Hello, said \",\"quote\":\"Marie\",\"range\":{\"end\":32,\"start\":27},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\". Fine, said Marie.\\nAnna came ba\"},{\"prefix\":\". Hello, said Marie. Fine, said \",\"quote\":\"Marie\",\"range\":{\"end\":50,\"start\":45},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\".\\nAnna came back. Hi, said Anna.\"}],\"labels\":[\"Marie\"],\"logical_character_id\":\"lc-marie\"}],\"redirects\":[],\"revision_id\":\"book:cast:1\",\"schema_id\":\"whisperbook.cast_snapshot\",\"schema_version\":1}}}"
+    ],
+    [
+      "cmd-5",
+      "a5fd1ad04534f988557e6c2cc1eb65a344002132def9c2e3e0bff591ce3daef6",
+      "{\"schema_version\":1,\"command_id\":\"cmd-5\",\"book_id\":\"book\",\"accepted\":true,\"revision\":5,\"event_cursor\":5,\"result\":{\"accepted_artifacts\":[{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"},{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},{\"byte_length\":1487,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df\"}],\"utterance_count\":3}}"
+    ],
+    [
+      "cmd-6",
+      "eef3565aa771e26d8291f2a701dd0fb852dbce980ec72e07797a1296a8d78187",
+      "{\"schema_version\":1,\"command_id\":\"cmd-6\",\"book_id\":\"book\",\"accepted\":true,\"revision\":6,\"event_cursor\":6,\"result\":{\"accepted_artifacts\":[{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"},{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},{\"byte_length\":1487,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df\"},{\"byte_length\":1482,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842\"}],\"utterance_count\":6}}"
+    ],
+    [
+      "cmd-7",
+      "c22994a0ed5515909ced7358c4cb01ee2b29e7d721cdafb4d5b19257e4f13bb1",
+      "{\"schema_version\":1,\"command_id\":\"cmd-7\",\"book_id\":\"book\",\"accepted\":true,\"revision\":7,\"event_cursor\":7,\"result\":{\"accepted_artifacts\":[{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"},{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},{\"byte_length\":1487,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df\"},{\"byte_length\":1482,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842\"},{\"byte_length\":1642,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b\"}],\"utterance_count\":6}}"
+    ],
+    [
+      "cmd-8",
+      "6b7f799c0532d1fa91db91fc67dfa3f4f805e164b046b669e3a2b472a41ac0e8",
+      "{\"schema_version\":1,\"command_id\":\"cmd-8\",\"book_id\":\"book\",\"accepted\":true,\"revision\":8,\"event_cursor\":8,\"result\":{\"cast_snapshot\":{\"bindings\":[{\"candidate_id\":\"anna\",\"cast_candidates\":{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},\"logical_character_id\":\"lc-anna\"},{\"candidate_id\":\"marie\",\"cast_candidates\":{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},\"logical_character_id\":\"lc-marie\"},{\"candidate_id\":\"marie-2\",\"cast_candidates\":{\"byte_length\":1642,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b\"},\"logical_character_id\":\"lc-marie\"},{\"candidate_id\":\"x\",\"cast_candidates\":{\"byte_length\":1642,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b\"},\"logical_character_id\":\"someone-else\"}],\"characters\":[{\"anchors\":[{\"prefix\":\", said Marie. Fine, said Marie.\\n\",\"quote\":\"Anna\",\"range\":{\"end\":56,\"start\":52},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\" came back. Hi, said Anna. Well,\"},{\"prefix\":\"Marie.\\nAnna came back. Hi, said \",\"quote\":\"Anna\",\"range\":{\"end\":81,\"start\":77},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\". Well, said Marie.\"}],\"labels\":[\"Anna\"],\"logical_character_id\":\"lc-anna\"},{\"anchors\":[{\"prefix\":\"\",\"quote\":\"Marie\",\"range\":{\"end\":5,\"start\":0},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\" came in. Hello, said Marie. Fin\"},{\"prefix\":\"Marie came in. Hello, said \",\"quote\":\"Marie\",\"range\":{\"end\":32,\"start\":27},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\". Fine, said Marie.\\nAnna came ba\"},{\"prefix\":\". Hello, said Marie. Fine, said \",\"quote\":\"Marie\",\"range\":{\"end\":50,\"start\":45},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\".\\nAnna came back. Hi, said Anna.\"},{\"prefix\":\"back. Hi, said Anna. Well, said \",\"quote\":\"Marie\",\"range\":{\"end\":99,\"start\":94},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\".\"}],\"labels\":[\"Marie\",\"Marie R.\"],\"logical_character_id\":\"lc-marie\"},{\"anchors\":[{\"prefix\":\"\",\"quote\":\"Marie\",\"range\":{\"end\":5,\"start\":0},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\" came in. Hello, said Marie. Fin\"},{\"prefix\":\"Marie came in. Hello, said \",\"quote\":\"Marie\",\"range\":{\"end\":32,\"start\":27},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\". Fine, said Marie.\\nAnna came ba\"},{\"prefix\":\". Hello, said Marie. Fine, said \",\"quote\":\"Marie\",\"range\":{\"end\":50,\"start\":45},\"source_snapshot\":{\"byte_length\":319,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\"},\"suffix\":\".\\nAnna came back. Hi, said Anna.\"}],\"labels\":[\"Marie\"],\"logical_character_id\":\"someone-else\"}],\"redirects\":[],\"revision_id\":\"book:cast:2\",\"schema_id\":\"whisperbook.cast_snapshot\",\"schema_version\":1}}}"
+    ],
+    [
+      "cmd-9",
+      "40650a28712088dfb69abf0222b907ab608bd0f665884229b94b18efea126021",
+      "{\"schema_version\":1,\"command_id\":\"cmd-9\",\"book_id\":\"book\",\"accepted\":true,\"revision\":9,\"event_cursor\":9,\"result\":{\"affected_utterance_ids\":[\"lu-4b8e4e65c4ba3ed4304165e6\",\"lu-0ded7eb3e53c82f3bcec6998\"],\"finish_current_utterance\":false}}"
+    ],
+    [
+      "cmd-10",
+      "17ca2b702394f28b56cc00655fff5f524015e2426beef926d19be40ebae379fc",
+      "{\"schema_version\":1,\"command_id\":\"cmd-10\",\"book_id\":\"book\",\"accepted\":true,\"revision\":10,\"event_cursor\":10,\"result\":{\"affected_utterance_ids\":[\"lu-33cd29f84c565138034af0a4\",\"lu-7c3d494fedd7d113e104cce2\"],\"finish_current_utterance\":false}}"
+    ],
+    [
+      "cmd-11",
+      "2d9351788f3a519ec2f5f99960453094001a1dc1d8d05c0af060f4f25b4e9003",
+      "{\"schema_version\":1,\"command_id\":\"cmd-11\",\"book_id\":\"book\",\"accepted\":true,\"revision\":11,\"event_cursor\":11,\"result\":{\"affected_utterance_ids\":[\"lu-6f0b86205739ef05d8b31941\"],\"correction_id\":\"speaker-1\",\"placement\":{\"block_id\":\"b2\",\"range\":{\"end\":48,\"start\":31},\"status\":\"attached\"},\"regeneration_pending\":true}}"
+    ],
+    [
+      "cmd-12",
+      "eb21ca3fb26777f64be78d4963f3578c6e3a256c5ae3da1c8d09702b91681ed1",
+      "{\"schema_version\":1,\"command_id\":\"cmd-12\",\"book_id\":\"book\",\"accepted\":true,\"revision\":12,\"event_cursor\":12,\"result\":{\"accepted_artifacts\":[{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"},{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},{\"byte_length\":1487,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df\"},{\"byte_length\":1482,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842\"},{\"byte_length\":1642,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b\"},{\"byte_length\":894,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.render_request\",\"schema_version\":1,\"sha256\":\"e0c117afd4020932fa19cd1070825be4f5b30e713dd70032c497ff03a2caefcb\"}],\"utterance_count\":6}}"
+    ],
+    [
+      "cmd-13",
+      "dc1cbab610c8205c950edc70d96e19bc14fee3e7c1a0147e473eb2b1a5bb7517",
+      "{\"schema_version\":1,\"command_id\":\"cmd-13\",\"book_id\":\"book\",\"accepted\":true,\"revision\":13,\"event_cursor\":13,\"result\":{\"autoplay_requested\":false,\"logical_utterance_id\":\"lu-33cd29f84c565138034af0a4\",\"playback_intent\":\"paused\",\"take\":{\"byte_length\":563,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.take\",\"schema_version\":1,\"sha256\":\"47b6a9ddd2a9b7abf11dcd3ecdbc59f641d96cfcc20ef7389d167250e74388e0\"}}}"
+    ],
+    [
+      "cmd-14",
+      "c250d37592629d01fcbad1bafa9e7594d3de7adddbdd90b285568cb37583e014",
+      "{\"schema_version\":1,\"command_id\":\"cmd-14\",\"book_id\":\"book\",\"accepted\":true,\"revision\":14,\"event_cursor\":14,\"result\":{\"heard_ranges_changed\":false,\"position\":{\"active_take\":null,\"intent\":\"paused\",\"logical_utterance_id\":\"lu-33cd29f84c565138034af0a4\",\"sample_frame\":0}}}"
+    ],
+    [
+      "cmd-15",
+      "718221a9d70e1d16a35f17c44ba9840930149403adb9063e279fbb41e110fd88",
+      "{\"schema_version\":1,\"command_id\":\"cmd-15\",\"book_id\":\"book\",\"accepted\":true,\"revision\":15,\"event_cursor\":15,\"result\":{\"playback\":{\"active_take\":{\"audio\":{\"byte_length\":200,\"media_type\":\"audio/pcm\",\"schema_id\":\"whisperbook.audio_bytes\",\"schema_version\":1,\"sha256\":\"6d9c54dee5660c46886f32d80e57e9dd0ffa57ee0cd2a762b036d9c8e0c3a33a\"},\"channels\":1,\"sample_frames\":100,\"sample_rate\":16000,\"semantic_text_sha256\":\"738d6d33147f35ab1fb23fa3d1e39b2a250db6d9faeee5e8fb3d168d6e7b37c3\",\"take\":{\"byte_length\":563,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.take\",\"schema_version\":1,\"sha256\":\"47b6a9ddd2a9b7abf11dcd3ecdbc59f641d96cfcc20ef7389d167250e74388e0\"},\"timing\":null,\"wanted_key\":\"c7e8029b4f74508162687e9746a29a574da99911085afc04a0ccdb5c0eac924a\"},\"intent\":\"playing\",\"logical_utterance_id\":\"lu-33cd29f84c565138034af0a4\",\"sample_frame\":0}}}"
+    ],
+    [
+      "cmd-16",
+      "fa58a1b440101370396a8165fdfdd92a15fba0da4ab8c9bf71b90a8fd35cdf6c",
+      "{\"schema_version\":1,\"command_id\":\"cmd-16\",\"book_id\":\"book\",\"accepted\":true,\"revision\":16,\"event_cursor\":16,\"result\":{\"heard_complete\":true,\"logical_utterance_id\":\"lu-33cd29f84c565138034af0a4\",\"playback\":{\"active_take\":null,\"intent\":\"playing\",\"logical_utterance_id\":\"lu-7c3d494fedd7d113e104cce2\",\"sample_frame\":0}}}"
+    ],
+    [
+      "cmd-17",
+      "941777ac258234b72f62238a7041f98dca7b0b0d8bd7b5f7ffe35ff00da7b9a7",
+      "{\"schema_version\":1,\"command_id\":\"cmd-17\",\"book_id\":\"book\",\"accepted\":true,\"revision\":17,\"event_cursor\":17,\"result\":{\"playback\":{\"active_take\":null,\"intent\":\"paused\",\"logical_utterance_id\":\"lu-7c3d494fedd7d113e104cce2\",\"sample_frame\":0}}}"
+    ],
+    [
+      "cmd-18",
+      "35dfe9f91d491629abf5a5b782ea7f72776bcee4fabd32dc709e5ce32dc467c9",
+      "{\"schema_version\":1,\"command_id\":\"cmd-18\",\"book_id\":\"book\",\"accepted\":true,\"revision\":18,\"event_cursor\":18,\"result\":{\"accepted_artifacts\":[{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"},{\"byte_length\":1675,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\"},{\"byte_length\":1487,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df\"},{\"byte_length\":1482,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842\"},{\"byte_length\":1642,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b\"},{\"byte_length\":894,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.render_request\",\"schema_version\":1,\"sha256\":\"e0c117afd4020932fa19cd1070825be4f5b30e713dd70032c497ff03a2caefcb\"},{\"byte_length\":1479,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"e343c660e98752d1e07df4bde6e468717f629759c44cc971c129fab571b2f406\"}],\"utterance_count\":6}}"
+    ],
+    [
+      "cmd-19",
+      "1261ef22a362bdf09e230f65d71c2b3d93cb39843d479fce94d7e5d2a48c14f1",
+      "{\"schema_version\":1,\"command_id\":\"cmd-19\",\"book_id\":\"book\",\"accepted\":true,\"revision\":19,\"event_cursor\":19,\"result\":{\"book_id\":\"book\",\"note\":\"Canonical render identity is fixed only after voice.prepare realization; wanted_key scopes book adoption.\",\"render_dependency_order\":[\"voice.prepare\",\"voice.synthesize\",\"voice.timing\"],\"revision\":19,\"runnable\":true,\"schema_version\":1,\"work\":[{\"dependency_scope\":{\"logical_character_id\":\"someone-else\",\"text\":\"Fine, said Marie.\",\"variant_id\":\"initial\",\"voice_id\":\"v2\"},\"execution_profile\":{\"adapter_id\":\"whisperbook-voice\",\"adapter_version\":\"0.1.0\",\"model_assets\":[],\"profile_id\":\"external-native-v1\",\"settings\":{}},\"key_phase\":\"semantic\",\"logical_utterance_id\":\"lu-7c3d494fedd7d113e104cce2\",\"operation_id\":\"voice.prepare\",\"operation_version\":1,\"payload\":{\"script\":{\"byte_length\":1479,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5\"},\"utterance_id\":\"u-1e1dda30d132682dbf3d32cb\"},\"placement_epoch\":1,\"priority\":0,\"script_utterance_id\":\"u-1e1dda30d132682dbf3d32cb\",\"semantic_key\":\"25e6c1e6dcdd2af28cc4dc7ba95df2eea1f4019a52d86ad0c8758a5bf952e407\",\"wanted_key\":\"25e6c1e6dcdd2af28cc4dc7ba95df2eea1f4019a52d86ad0c8758a5bf952e407\"},{\"dependency_scope\":{\"logical_character_id\":\"narrator\",\"text\":\"Anna came back.\",\"variant_id\":\"initial\",\"voice_id\":\"v3\"},\"execution_profile\":{\"adapter_id\":\"whisperbook-voice\",\"adapter_version\":\"0.1.0\",\"model_assets\":[],\"profile_id\":\"external-native-v1\",\"settings\":{}},\"key_phase\":\"semantic\",\"logical_utterance_id\":\"lu-0ded7eb3e53c82f3bcec6998\",\"operation_id\":\"voice.prepare\",\"operation_version\":1,\"payload\":{\"script\":{\"byte_length\":1483,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"4de1538dcbd584b02b5c8d95d47922b7eaa5581372cba5dd963d30bb75657091\"},\"utterance_id\":\"u-650e709ffe10a276e5be5d16\"},\"placement_epoch\":1,\"priority\":2,\"script_utterance_id\":\"u-650e709ffe10a276e5be5d16\",\"semantic_key\":\"6c106f5615bf292bd77b2b9cff05a9739435370edff82978d787f02e3b8f891e\",\"wanted_key\":\"6c106f5615bf292bd77b2b9cff05a9739435370edff82978d787f02e3b8f891e\"},{\"dependency_scope\":{\"logical_character_id\":\"lc-anna\",\"text\":\"Hi, said Anna.\",\"variant_id\":\"initial\",\"voice_id\":\"v2\"},\"execution_profile\":{\"adapter_id\":\"whisperbook-voice\",\"adapter_version\":\"0.1.0\",\"model_assets\":[],\"profile_id\":\"external-native-v1\",\"settings\":{}},\"key_phase\":\"semantic\",\"logical_utterance_id\":\"lu-a83711c256287707b71e3409\",\"operation_id\":\"voice.prepare\",\"operation_version\":1,\"payload\":{\"script\":{\"byte_length\":1483,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"4de1538dcbd584b02b5c8d95d47922b7eaa5581372cba5dd963d30bb75657091\"},\"utterance_id\":\"u-d050cfa92821813717cc13ca\"},\"placement_epoch\":1,\"priority\":3,\"script_utterance_id\":\"u-d050cfa92821813717cc13ca\",\"semantic_key\":\"815053131e1a50fce249fb8130edf2718b725fb38a92d548d64ccfb8751f3234\",\"wanted_key\":\"815053131e1a50fce249fb8130edf2718b725fb38a92d548d64ccfb8751f3234\"},{\"dependency_scope\":{\"logical_character_id\":\"lc-marie\",\"text\":\"Well, said Marie.\",\"variant_id\":\"initial\",\"voice_id\":\"v3\"},\"execution_profile\":{\"adapter_id\":\"whisperbook-voice\",\"adapter_version\":\"0.1.0\",\"model_assets\":[],\"profile_id\":\"external-native-v1\",\"settings\":{}},\"key_phase\":\"semantic\",\"logical_utterance_id\":\"lu-6f0b86205739ef05d8b31941\",\"operation_id\":\"voice.prepare\",\"operation_version\":1,\"payload\":{\"script\":{\"byte_length\":1483,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"4de1538dcbd584b02b5c8d95d47922b7eaa5581372cba5dd963d30bb75657091\"},\"utterance_id\":\"u-cf8d9610eb73354a52a4f07e\"},\"placement_epoch\":1,\"priority\":4,\"script_utterance_id\":\"u-cf8d9610eb73354a52a4f07e\",\"semantic_key\":\"a7b1d5c44886297d0c68f63442f6ac3c0ef130a6191f30316f6b9ca19891842e\",\"wanted_key\":\"a7b1d5c44886297d0c68f63442f6ac3c0ef130a6191f30316f6b9ca19891842e\"},{\"dependency_scope\":{\"logical_character_id\":\"narrator\",\"text\":\"Marie came in.\",\"variant_id\":\"initial\",\"voice_id\":\"v3\"},\"execution_profile\":{\"adapter_id\":\"whisperbook-voice\",\"adapter_version\":\"0.1.0\",\"model_assets\":[],\"profile_id\":\"external-native-v1\",\"settings\":{}},\"key_phase\":\"semantic\",\"logical_utterance_id\":\"lu-4b8e4e65c4ba3ed4304165e6\",\"operation_id\":\"voice.prepare\",\"operation_version\":1,\"payload\":{\"script\":{\"byte_length\":1479,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5\"},\"utterance_id\":\"u-aaf9922818f2792f2c02f408\"},\"placement_epoch\":1,\"priority\":6,\"script_utterance_id\":\"u-aaf9922818f2792f2c02f408\",\"semantic_key\":\"70a6b9f99ab3f8d2263cc7d21df33c1ed4ddddfa89ecd124d5a991162e860549\",\"wanted_key\":\"70a6b9f99ab3f8d2263cc7d21df33c1ed4ddddfa89ecd124d5a991162e860549\"},{\"dependency_scope\":{\"logical_character_id\":\"someone-else\",\"text\":\"Hello, said Marie.\",\"variant_id\":\"initial\",\"voice_id\":\"v2\"},\"execution_profile\":{\"adapter_id\":\"whisperbook-voice\",\"adapter_version\":\"0.1.0\",\"model_assets\":[],\"profile_id\":\"external-native-v1\",\"settings\":{}},\"key_phase\":\"semantic\",\"logical_utterance_id\":\"lu-33cd29f84c565138034af0a4\",\"operation_id\":\"voice.prepare\",\"operation_version\":1,\"payload\":{\"script\":{\"byte_length\":1479,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5\"},\"utterance_id\":\"u-8d7fe3db43cf0f1521b78168\"},\"placement_epoch\":1,\"priority\":13,\"script_utterance_id\":\"u-8d7fe3db43cf0f1521b78168\",\"semantic_key\":\"d09121ccadbb687bd375ba64f46affb8ffa3cc3c2e8804f9284535473e82fc00\",\"wanted_key\":\"d09121ccadbb687bd375ba64f46affb8ffa3cc3c2e8804f9284535473e82fc00\"}]}}"
+    ],
+    [
+      "cmd-20",
+      "1d0f4bb243dc65c35659b6ba93e23d99adaa2206b85c214a2cec10138b2fa2eb",
+      "{\"schema_version\":1,\"command_id\":\"cmd-20\",\"book_id\":\"book\",\"accepted\":true,\"revision\":20,\"event_cursor\":20,\"result\":{\"affected_utterance_ids\":[\"lu-0ded7eb3e53c82f3bcec6998\",\"lu-a83711c256287707b71e3409\",\"lu-6f0b86205739ef05d8b31941\"],\"chapter_ids\":[\"c1\"],\"finish_current_utterance\":false}}"
+    ],
+    [
+      "cmd-21",
+      "11932cc5ceb6b1c2b7aed3ea5c18877f1d8ed1dd3b56c5c6a3d82925098f509d",
+      "{\"schema_version\":1,\"command_id\":\"cmd-21\",\"book_id\":\"book\",\"accepted\":true,\"revision\":21,\"event_cursor\":21,\"result\":{\"affected_utterance_ids\":[\"lu-6f0b86205739ef05d8b31941\"],\"correction_id\":\"speaker-1\",\"regeneration_pending\":false}}"
+    ],
+    [
+      "cmd-22",
+      "3f9b5521d63f367fed8910d551e3d97f6615a19f9dae573795ec953f9b03559c",
+      "{\"schema_version\":1,\"command_id\":\"cmd-22\",\"book_id\":\"book\",\"accepted\":true,\"revision\":22,\"event_cursor\":22,\"result\":{\"affected_utterance_ids\":[\"lu-0ded7eb3e53c82f3bcec6998\",\"lu-a83711c256287707b71e3409\",\"lu-6f0b86205739ef05d8b31941\"],\"chapter_ids\":[\"c1\",\"c2\"],\"finish_current_utterance\":false}}"
+    ],
+    [
+      "cmd-23",
+      "d2c09460893db07211f4622c851ca067ff048431b89f2ad4b3bc4c8ab40d725b",
+      "{\"schema_version\":1,\"command_id\":\"cmd-23\",\"book_id\":\"book\",\"accepted\":false,\"revision\":22,\"event_cursor\":22,\"result\":null,\"error\":{\"code\":\"invalid_input\",\"message\":\"unknown_character: nobody\",\"retryable\":false}}"
+    ],
+    [
+      "cmd-24",
+      "93ae7e3c4395086088f606cedf4cfaecc02d277f0fab87c0efbdad8b2029c8d3",
+      "{\"schema_version\":1,\"command_id\":\"cmd-24\",\"book_id\":\"book\",\"accepted\":true,\"revision\":23,\"event_cursor\":23,\"result\":{\"compacted_through\":2}}"
+    ]
+  ],
+  "receipts": [
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-1",
+      "event_cursor": 1,
+      "result": {
+        "opened": true,
+        "profile_pinned": true
+      },
+      "revision": 1,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-2",
+      "event_cursor": 2,
+      "result": {
+        "accepted_artifacts": [
+          {
+            "byte_length": 947,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 1,
+            "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+          }
+        ],
+        "utterance_count": 0
+      },
+      "revision": 2,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-3",
+      "event_cursor": 3,
+      "result": {
+        "accepted_artifacts": [
+          {
+            "byte_length": 947,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 1,
+            "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+          },
+          {
+            "byte_length": 1675,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+          }
+        ],
+        "utterance_count": 0
+      },
+      "revision": 3,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-4",
+      "event_cursor": 4,
+      "result": {
+        "cast_snapshot": {
+          "bindings": [
+            {
+              "candidate_id": "anna",
+              "cast_candidates": {
+                "byte_length": 1675,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.cast_candidates",
+                "schema_version": 1,
+                "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+              },
+              "logical_character_id": "lc-anna"
+            },
+            {
+              "candidate_id": "marie",
+              "cast_candidates": {
+                "byte_length": 1675,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.cast_candidates",
+                "schema_version": 1,
+                "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+              },
+              "logical_character_id": "lc-marie"
+            }
+          ],
+          "characters": [
+            {
+              "anchors": [
+                {
+                  "prefix": ", said Marie. Fine, said Marie.\n",
+                  "quote": "Anna",
+                  "range": {
+                    "end": 56,
+                    "start": 52
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": " came back. Hi, said Anna. Well,"
+                },
+                {
+                  "prefix": "Marie.\nAnna came back. Hi, said ",
+                  "quote": "Anna",
+                  "range": {
+                    "end": 81,
+                    "start": 77
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ". Well, said Marie."
+                }
+              ],
+              "labels": [
+                "Anna"
+              ],
+              "logical_character_id": "lc-anna"
+            },
+            {
+              "anchors": [
+                {
+                  "prefix": "",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 5,
+                    "start": 0
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": " came in. Hello, said Marie. Fin"
+                },
+                {
+                  "prefix": "Marie came in. Hello, said ",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 32,
+                    "start": 27
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ". Fine, said Marie.\nAnna came ba"
+                },
+                {
+                  "prefix": ". Hello, said Marie. Fine, said ",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 50,
+                    "start": 45
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ".\nAnna came back. Hi, said Anna."
+                }
+              ],
+              "labels": [
+                "Marie"
+              ],
+              "logical_character_id": "lc-marie"
+            }
+          ],
+          "redirects": [],
+          "revision_id": "book:cast:1",
+          "schema_id": "whisperbook.cast_snapshot",
+          "schema_version": 1
+        }
+      },
+      "revision": 4,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-5",
+      "event_cursor": 5,
+      "result": {
+        "accepted_artifacts": [
+          {
+            "byte_length": 947,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 1,
+            "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+          },
+          {
+            "byte_length": 1675,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+          },
+          {
+            "byte_length": 1487,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df"
+          }
+        ],
+        "utterance_count": 3
+      },
+      "revision": 5,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-6",
+      "event_cursor": 6,
+      "result": {
+        "accepted_artifacts": [
+          {
+            "byte_length": 947,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 1,
+            "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+          },
+          {
+            "byte_length": 1675,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+          },
+          {
+            "byte_length": 1487,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df"
+          },
+          {
+            "byte_length": 1482,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842"
+          }
+        ],
+        "utterance_count": 6
+      },
+      "revision": 6,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-7",
+      "event_cursor": 7,
+      "result": {
+        "accepted_artifacts": [
+          {
+            "byte_length": 947,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 1,
+            "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+          },
+          {
+            "byte_length": 1675,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+          },
+          {
+            "byte_length": 1487,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df"
+          },
+          {
+            "byte_length": 1482,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842"
+          },
+          {
+            "byte_length": 1642,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+          }
+        ],
+        "utterance_count": 6
+      },
+      "revision": 7,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-8",
+      "event_cursor": 8,
+      "result": {
+        "cast_snapshot": {
+          "bindings": [
+            {
+              "candidate_id": "anna",
+              "cast_candidates": {
+                "byte_length": 1675,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.cast_candidates",
+                "schema_version": 1,
+                "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+              },
+              "logical_character_id": "lc-anna"
+            },
+            {
+              "candidate_id": "marie",
+              "cast_candidates": {
+                "byte_length": 1675,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.cast_candidates",
+                "schema_version": 1,
+                "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+              },
+              "logical_character_id": "lc-marie"
+            },
+            {
+              "candidate_id": "marie-2",
+              "cast_candidates": {
+                "byte_length": 1642,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.cast_candidates",
+                "schema_version": 1,
+                "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+              },
+              "logical_character_id": "lc-marie"
+            },
+            {
+              "candidate_id": "x",
+              "cast_candidates": {
+                "byte_length": 1642,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.cast_candidates",
+                "schema_version": 1,
+                "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+              },
+              "logical_character_id": "someone-else"
+            }
+          ],
+          "characters": [
+            {
+              "anchors": [
+                {
+                  "prefix": ", said Marie. Fine, said Marie.\n",
+                  "quote": "Anna",
+                  "range": {
+                    "end": 56,
+                    "start": 52
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": " came back. Hi, said Anna. Well,"
+                },
+                {
+                  "prefix": "Marie.\nAnna came back. Hi, said ",
+                  "quote": "Anna",
+                  "range": {
+                    "end": 81,
+                    "start": 77
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ". Well, said Marie."
+                }
+              ],
+              "labels": [
+                "Anna"
+              ],
+              "logical_character_id": "lc-anna"
+            },
+            {
+              "anchors": [
+                {
+                  "prefix": "",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 5,
+                    "start": 0
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": " came in. Hello, said Marie. Fin"
+                },
+                {
+                  "prefix": "Marie came in. Hello, said ",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 32,
+                    "start": 27
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ". Fine, said Marie.\nAnna came ba"
+                },
+                {
+                  "prefix": ". Hello, said Marie. Fine, said ",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 50,
+                    "start": 45
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ".\nAnna came back. Hi, said Anna."
+                },
+                {
+                  "prefix": "back. Hi, said Anna. Well, said ",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 99,
+                    "start": 94
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": "."
+                }
+              ],
+              "labels": [
+                "Marie",
+                "Marie R."
+              ],
+              "logical_character_id": "lc-marie"
+            },
+            {
+              "anchors": [
+                {
+                  "prefix": "",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 5,
+                    "start": 0
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": " came in. Hello, said Marie. Fin"
+                },
+                {
+                  "prefix": "Marie came in. Hello, said ",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 32,
+                    "start": 27
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ". Fine, said Marie.\nAnna came ba"
+                },
+                {
+                  "prefix": ". Hello, said Marie. Fine, said ",
+                  "quote": "Marie",
+                  "range": {
+                    "end": 50,
+                    "start": 45
+                  },
+                  "source_snapshot": {
+                    "byte_length": 319,
+                    "media_type": "application/json",
+                    "schema_id": "whisperbook.source_snapshot",
+                    "schema_version": 1,
+                    "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+                  },
+                  "suffix": ".\nAnna came back. Hi, said Anna."
+                }
+              ],
+              "labels": [
+                "Marie"
+              ],
+              "logical_character_id": "someone-else"
+            }
+          ],
+          "redirects": [],
+          "revision_id": "book:cast:2",
+          "schema_id": "whisperbook.cast_snapshot",
+          "schema_version": 1
+        }
+      },
+      "revision": 8,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-9",
+      "event_cursor": 9,
+      "result": {
+        "affected_utterance_ids": [
+          "lu-4b8e4e65c4ba3ed4304165e6",
+          "lu-0ded7eb3e53c82f3bcec6998"
+        ],
+        "finish_current_utterance": false
+      },
+      "revision": 9,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-10",
+      "event_cursor": 10,
+      "result": {
+        "affected_utterance_ids": [
+          "lu-33cd29f84c565138034af0a4",
+          "lu-7c3d494fedd7d113e104cce2"
+        ],
+        "finish_current_utterance": false
+      },
+      "revision": 10,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-11",
+      "event_cursor": 11,
+      "result": {
+        "affected_utterance_ids": [
+          "lu-6f0b86205739ef05d8b31941"
+        ],
+        "correction_id": "speaker-1",
+        "placement": {
+          "block_id": "b2",
+          "range": {
+            "end": 48,
+            "start": 31
+          },
+          "status": "attached"
+        },
+        "regeneration_pending": true
+      },
+      "revision": 11,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-12",
+      "event_cursor": 12,
+      "result": {
+        "accepted_artifacts": [
+          {
+            "byte_length": 947,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 1,
+            "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+          },
+          {
+            "byte_length": 1675,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+          },
+          {
+            "byte_length": 1487,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df"
+          },
+          {
+            "byte_length": 1482,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842"
+          },
+          {
+            "byte_length": 1642,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+          },
+          {
+            "byte_length": 894,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.render_request",
+            "schema_version": 1,
+            "sha256": "e0c117afd4020932fa19cd1070825be4f5b30e713dd70032c497ff03a2caefcb"
+          }
+        ],
+        "utterance_count": 6
+      },
+      "revision": 12,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-13",
+      "event_cursor": 13,
+      "result": {
+        "autoplay_requested": false,
+        "logical_utterance_id": "lu-33cd29f84c565138034af0a4",
+        "playback_intent": "paused",
+        "take": {
+          "byte_length": 563,
+          "media_type": "application/json",
+          "schema_id": "whisperbook.take",
+          "schema_version": 1,
+          "sha256": "47b6a9ddd2a9b7abf11dcd3ecdbc59f641d96cfcc20ef7389d167250e74388e0"
+        }
+      },
+      "revision": 13,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-14",
+      "event_cursor": 14,
+      "result": {
+        "heard_ranges_changed": false,
+        "position": {
+          "active_take": null,
+          "intent": "paused",
+          "logical_utterance_id": "lu-33cd29f84c565138034af0a4",
+          "sample_frame": 0
+        }
+      },
+      "revision": 14,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-15",
+      "event_cursor": 15,
+      "result": {
+        "playback": {
+          "active_take": {
+            "audio": {
+              "byte_length": 200,
+              "media_type": "audio/pcm",
+              "schema_id": "whisperbook.audio_bytes",
+              "schema_version": 1,
+              "sha256": "6d9c54dee5660c46886f32d80e57e9dd0ffa57ee0cd2a762b036d9c8e0c3a33a"
+            },
+            "channels": 1,
+            "sample_frames": 100,
+            "sample_rate": 16000,
+            "semantic_text_sha256": "738d6d33147f35ab1fb23fa3d1e39b2a250db6d9faeee5e8fb3d168d6e7b37c3",
+            "take": {
+              "byte_length": 563,
+              "media_type": "application/json",
+              "schema_id": "whisperbook.take",
+              "schema_version": 1,
+              "sha256": "47b6a9ddd2a9b7abf11dcd3ecdbc59f641d96cfcc20ef7389d167250e74388e0"
+            },
+            "timing": null,
+            "wanted_key": "c7e8029b4f74508162687e9746a29a574da99911085afc04a0ccdb5c0eac924a"
+          },
+          "intent": "playing",
+          "logical_utterance_id": "lu-33cd29f84c565138034af0a4",
+          "sample_frame": 0
+        }
+      },
+      "revision": 15,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-16",
+      "event_cursor": 16,
+      "result": {
+        "heard_complete": true,
+        "logical_utterance_id": "lu-33cd29f84c565138034af0a4",
+        "playback": {
+          "active_take": null,
+          "intent": "playing",
+          "logical_utterance_id": "lu-7c3d494fedd7d113e104cce2",
+          "sample_frame": 0
+        }
+      },
+      "revision": 16,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-17",
+      "event_cursor": 17,
+      "result": {
+        "playback": {
+          "active_take": null,
+          "intent": "paused",
+          "logical_utterance_id": "lu-7c3d494fedd7d113e104cce2",
+          "sample_frame": 0
+        }
+      },
+      "revision": 17,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-18",
+      "event_cursor": 18,
+      "result": {
+        "accepted_artifacts": [
+          {
+            "byte_length": 947,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 1,
+            "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+          },
+          {
+            "byte_length": 1675,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+          },
+          {
+            "byte_length": 1487,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df"
+          },
+          {
+            "byte_length": 1482,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842"
+          },
+          {
+            "byte_length": 1642,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+          },
+          {
+            "byte_length": 894,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.render_request",
+            "schema_version": 1,
+            "sha256": "e0c117afd4020932fa19cd1070825be4f5b30e713dd70032c497ff03a2caefcb"
+          },
+          {
+            "byte_length": 1479,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "e343c660e98752d1e07df4bde6e468717f629759c44cc971c129fab571b2f406"
+          }
+        ],
+        "utterance_count": 6
+      },
+      "revision": 18,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-19",
+      "event_cursor": 19,
+      "result": {
+        "book_id": "book",
+        "note": "Canonical render identity is fixed only after voice.prepare realization; wanted_key scopes book adoption.",
+        "render_dependency_order": [
+          "voice.prepare",
+          "voice.synthesize",
+          "voice.timing"
+        ],
+        "revision": 19,
+        "runnable": true,
+        "schema_version": 1,
+        "work": [
+          {
+            "dependency_scope": {
+              "logical_character_id": "someone-else",
+              "text": "Fine, said Marie.",
+              "variant_id": "initial",
+              "voice_id": "v2"
+            },
+            "execution_profile": {
+              "adapter_id": "whisperbook-voice",
+              "adapter_version": "0.1.0",
+              "model_assets": [],
+              "profile_id": "external-native-v1",
+              "settings": {}
+            },
+            "key_phase": "semantic",
+            "logical_utterance_id": "lu-7c3d494fedd7d113e104cce2",
+            "operation_id": "voice.prepare",
+            "operation_version": 1,
+            "payload": {
+              "script": {
+                "byte_length": 1479,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.script",
+                "schema_version": 1,
+                "sha256": "ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5"
+              },
+              "utterance_id": "u-1e1dda30d132682dbf3d32cb"
+            },
+            "placement_epoch": 1,
+            "priority": 0,
+            "script_utterance_id": "u-1e1dda30d132682dbf3d32cb",
+            "semantic_key": "25e6c1e6dcdd2af28cc4dc7ba95df2eea1f4019a52d86ad0c8758a5bf952e407",
+            "wanted_key": "25e6c1e6dcdd2af28cc4dc7ba95df2eea1f4019a52d86ad0c8758a5bf952e407"
+          },
+          {
+            "dependency_scope": {
+              "logical_character_id": "narrator",
+              "text": "Anna came back.",
+              "variant_id": "initial",
+              "voice_id": "v3"
+            },
+            "execution_profile": {
+              "adapter_id": "whisperbook-voice",
+              "adapter_version": "0.1.0",
+              "model_assets": [],
+              "profile_id": "external-native-v1",
+              "settings": {}
+            },
+            "key_phase": "semantic",
+            "logical_utterance_id": "lu-0ded7eb3e53c82f3bcec6998",
+            "operation_id": "voice.prepare",
+            "operation_version": 1,
+            "payload": {
+              "script": {
+                "byte_length": 1483,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.script",
+                "schema_version": 1,
+                "sha256": "4de1538dcbd584b02b5c8d95d47922b7eaa5581372cba5dd963d30bb75657091"
+              },
+              "utterance_id": "u-650e709ffe10a276e5be5d16"
+            },
+            "placement_epoch": 1,
+            "priority": 2,
+            "script_utterance_id": "u-650e709ffe10a276e5be5d16",
+            "semantic_key": "6c106f5615bf292bd77b2b9cff05a9739435370edff82978d787f02e3b8f891e",
+            "wanted_key": "6c106f5615bf292bd77b2b9cff05a9739435370edff82978d787f02e3b8f891e"
+          },
+          {
+            "dependency_scope": {
+              "logical_character_id": "lc-anna",
+              "text": "Hi, said Anna.",
+              "variant_id": "initial",
+              "voice_id": "v2"
+            },
+            "execution_profile": {
+              "adapter_id": "whisperbook-voice",
+              "adapter_version": "0.1.0",
+              "model_assets": [],
+              "profile_id": "external-native-v1",
+              "settings": {}
+            },
+            "key_phase": "semantic",
+            "logical_utterance_id": "lu-a83711c256287707b71e3409",
+            "operation_id": "voice.prepare",
+            "operation_version": 1,
+            "payload": {
+              "script": {
+                "byte_length": 1483,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.script",
+                "schema_version": 1,
+                "sha256": "4de1538dcbd584b02b5c8d95d47922b7eaa5581372cba5dd963d30bb75657091"
+              },
+              "utterance_id": "u-d050cfa92821813717cc13ca"
+            },
+            "placement_epoch": 1,
+            "priority": 3,
+            "script_utterance_id": "u-d050cfa92821813717cc13ca",
+            "semantic_key": "815053131e1a50fce249fb8130edf2718b725fb38a92d548d64ccfb8751f3234",
+            "wanted_key": "815053131e1a50fce249fb8130edf2718b725fb38a92d548d64ccfb8751f3234"
+          },
+          {
+            "dependency_scope": {
+              "logical_character_id": "lc-marie",
+              "text": "Well, said Marie.",
+              "variant_id": "initial",
+              "voice_id": "v3"
+            },
+            "execution_profile": {
+              "adapter_id": "whisperbook-voice",
+              "adapter_version": "0.1.0",
+              "model_assets": [],
+              "profile_id": "external-native-v1",
+              "settings": {}
+            },
+            "key_phase": "semantic",
+            "logical_utterance_id": "lu-6f0b86205739ef05d8b31941",
+            "operation_id": "voice.prepare",
+            "operation_version": 1,
+            "payload": {
+              "script": {
+                "byte_length": 1483,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.script",
+                "schema_version": 1,
+                "sha256": "4de1538dcbd584b02b5c8d95d47922b7eaa5581372cba5dd963d30bb75657091"
+              },
+              "utterance_id": "u-cf8d9610eb73354a52a4f07e"
+            },
+            "placement_epoch": 1,
+            "priority": 4,
+            "script_utterance_id": "u-cf8d9610eb73354a52a4f07e",
+            "semantic_key": "a7b1d5c44886297d0c68f63442f6ac3c0ef130a6191f30316f6b9ca19891842e",
+            "wanted_key": "a7b1d5c44886297d0c68f63442f6ac3c0ef130a6191f30316f6b9ca19891842e"
+          },
+          {
+            "dependency_scope": {
+              "logical_character_id": "narrator",
+              "text": "Marie came in.",
+              "variant_id": "initial",
+              "voice_id": "v3"
+            },
+            "execution_profile": {
+              "adapter_id": "whisperbook-voice",
+              "adapter_version": "0.1.0",
+              "model_assets": [],
+              "profile_id": "external-native-v1",
+              "settings": {}
+            },
+            "key_phase": "semantic",
+            "logical_utterance_id": "lu-4b8e4e65c4ba3ed4304165e6",
+            "operation_id": "voice.prepare",
+            "operation_version": 1,
+            "payload": {
+              "script": {
+                "byte_length": 1479,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.script",
+                "schema_version": 1,
+                "sha256": "ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5"
+              },
+              "utterance_id": "u-aaf9922818f2792f2c02f408"
+            },
+            "placement_epoch": 1,
+            "priority": 6,
+            "script_utterance_id": "u-aaf9922818f2792f2c02f408",
+            "semantic_key": "70a6b9f99ab3f8d2263cc7d21df33c1ed4ddddfa89ecd124d5a991162e860549",
+            "wanted_key": "70a6b9f99ab3f8d2263cc7d21df33c1ed4ddddfa89ecd124d5a991162e860549"
+          },
+          {
+            "dependency_scope": {
+              "logical_character_id": "someone-else",
+              "text": "Hello, said Marie.",
+              "variant_id": "initial",
+              "voice_id": "v2"
+            },
+            "execution_profile": {
+              "adapter_id": "whisperbook-voice",
+              "adapter_version": "0.1.0",
+              "model_assets": [],
+              "profile_id": "external-native-v1",
+              "settings": {}
+            },
+            "key_phase": "semantic",
+            "logical_utterance_id": "lu-33cd29f84c565138034af0a4",
+            "operation_id": "voice.prepare",
+            "operation_version": 1,
+            "payload": {
+              "script": {
+                "byte_length": 1479,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.script",
+                "schema_version": 1,
+                "sha256": "ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5"
+              },
+              "utterance_id": "u-8d7fe3db43cf0f1521b78168"
+            },
+            "placement_epoch": 1,
+            "priority": 13,
+            "script_utterance_id": "u-8d7fe3db43cf0f1521b78168",
+            "semantic_key": "d09121ccadbb687bd375ba64f46affb8ffa3cc3c2e8804f9284535473e82fc00",
+            "wanted_key": "d09121ccadbb687bd375ba64f46affb8ffa3cc3c2e8804f9284535473e82fc00"
+          }
+        ]
+      },
+      "revision": 19,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-20",
+      "event_cursor": 20,
+      "result": {
+        "affected_utterance_ids": [
+          "lu-0ded7eb3e53c82f3bcec6998",
+          "lu-a83711c256287707b71e3409",
+          "lu-6f0b86205739ef05d8b31941"
+        ],
+        "chapter_ids": [
+          "c1"
+        ],
+        "finish_current_utterance": false
+      },
+      "revision": 20,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-21",
+      "event_cursor": 21,
+      "result": {
+        "affected_utterance_ids": [
+          "lu-6f0b86205739ef05d8b31941"
+        ],
+        "correction_id": "speaker-1",
+        "regeneration_pending": false
+      },
+      "revision": 21,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-22",
+      "event_cursor": 22,
+      "result": {
+        "affected_utterance_ids": [
+          "lu-0ded7eb3e53c82f3bcec6998",
+          "lu-a83711c256287707b71e3409",
+          "lu-6f0b86205739ef05d8b31941"
+        ],
+        "chapter_ids": [
+          "c1",
+          "c2"
+        ],
+        "finish_current_utterance": false
+      },
+      "revision": 22,
+      "schema_version": 1
+    },
+    {
+      "accepted": false,
+      "book_id": "book",
+      "command_id": "cmd-23",
+      "error": {
+        "code": "invalid_input",
+        "message": "unknown_character: nobody",
+        "retryable": false
+      },
+      "event_cursor": 22,
+      "result": null,
+      "revision": 22,
+      "schema_version": 1
+    },
+    {
+      "accepted": true,
+      "book_id": "book",
+      "command_id": "cmd-24",
+      "event_cursor": 23,
+      "result": {
+        "compacted_through": 2
+      },
+      "revision": 23,
+      "schema_version": 1
+    }
+  ],
+  "snapshot": {
+    "accepted_artifacts": [
+      {
+        "byte_length": 947,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.reading_book",
+        "schema_version": 1,
+        "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+      },
+      {
+        "byte_length": 1675,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.cast_candidates",
+        "schema_version": 1,
+        "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+      },
+      {
+        "byte_length": 1487,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.script",
+        "schema_version": 1,
+        "sha256": "1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df"
+      },
+      {
+        "byte_length": 1482,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.script",
+        "schema_version": 1,
+        "sha256": "5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842"
+      },
+      {
+        "byte_length": 1642,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.cast_candidates",
+        "schema_version": 1,
+        "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+      },
+      {
+        "byte_length": 894,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.render_request",
+        "schema_version": 1,
+        "sha256": "e0c117afd4020932fa19cd1070825be4f5b30e713dd70032c497ff03a2caefcb"
+      },
+      {
+        "byte_length": 1479,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.script",
+        "schema_version": 1,
+        "sha256": "e343c660e98752d1e07df4bde6e468717f629759c44cc971c129fab571b2f406"
+      }
+    ],
+    "book_id": "book",
+    "candidate_bindings": {
+      "anna": "lc-anna",
+      "marie": "lc-marie",
+      "marie-2": "lc-marie",
+      "x": "someone-else"
+    },
+    "candidate_proposals": {
+      "anna": {
+        "byte_length": 1675,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.cast_candidates",
+        "schema_version": 1,
+        "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+      },
+      "marie": {
+        "byte_length": 1675,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.cast_candidates",
+        "schema_version": 1,
+        "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+      },
+      "marie-2": {
+        "byte_length": 1642,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.cast_candidates",
+        "schema_version": 1,
+        "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+      },
+      "x": {
+        "byte_length": 1642,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.cast_candidates",
+        "schema_version": 1,
+        "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+      }
+    },
+    "cast_proposal": {
+      "byte_length": 1642,
+      "media_type": "application/json",
+      "schema_id": "whisperbook.cast_candidates",
+      "schema_version": 1,
+      "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+    },
+    "cast_revision": 3,
+    "cast_snapshot": {
+      "bindings": [
+        {
+          "candidate_id": "anna",
+          "cast_candidates": {
+            "byte_length": 1675,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+          },
+          "logical_character_id": "lc-anna"
+        },
+        {
+          "candidate_id": "marie",
+          "cast_candidates": {
+            "byte_length": 1675,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3"
+          },
+          "logical_character_id": "lc-marie"
+        },
+        {
+          "candidate_id": "marie-2",
+          "cast_candidates": {
+            "byte_length": 1642,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+          },
+          "logical_character_id": "lc-marie"
+        },
+        {
+          "candidate_id": "x",
+          "cast_candidates": {
+            "byte_length": 1642,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.cast_candidates",
+            "schema_version": 1,
+            "sha256": "c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b"
+          },
+          "logical_character_id": "someone-else"
+        }
+      ],
+      "characters": [
+        {
+          "anchors": [
+            {
+              "prefix": ", said Marie. Fine, said Marie.\n",
+              "quote": "Anna",
+              "range": {
+                "end": 56,
+                "start": 52
+              },
+              "source_snapshot": {
+                "byte_length": 319,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.source_snapshot",
+                "schema_version": 1,
+                "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+              },
+              "suffix": " came back. Hi, said Anna. Well,"
+            },
+            {
+              "prefix": "Marie.\nAnna came back. Hi, said ",
+              "quote": "Anna",
+              "range": {
+                "end": 81,
+                "start": 77
+              },
+              "source_snapshot": {
+                "byte_length": 319,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.source_snapshot",
+                "schema_version": 1,
+                "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+              },
+              "suffix": ". Well, said Marie."
+            }
+          ],
+          "labels": [
+            "Anna"
+          ],
+          "logical_character_id": "lc-anna"
+        },
+        {
+          "anchors": [
+            {
+              "prefix": "",
+              "quote": "Marie",
+              "range": {
+                "end": 5,
+                "start": 0
+              },
+              "source_snapshot": {
+                "byte_length": 319,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.source_snapshot",
+                "schema_version": 1,
+                "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+              },
+              "suffix": " came in. Hello, said Marie. Fin"
+            },
+            {
+              "prefix": "Marie came in. Hello, said ",
+              "quote": "Marie",
+              "range": {
+                "end": 32,
+                "start": 27
+              },
+              "source_snapshot": {
+                "byte_length": 319,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.source_snapshot",
+                "schema_version": 1,
+                "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+              },
+              "suffix": ". Fine, said Marie.\nAnna came ba"
+            },
+            {
+              "prefix": ". Hello, said Marie. Fine, said ",
+              "quote": "Marie",
+              "range": {
+                "end": 50,
+                "start": 45
+              },
+              "source_snapshot": {
+                "byte_length": 319,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.source_snapshot",
+                "schema_version": 1,
+                "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+              },
+              "suffix": ".\nAnna came back. Hi, said Anna."
+            },
+            {
+              "prefix": "back. Hi, said Anna. Well, said ",
+              "quote": "Marie",
+              "range": {
+                "end": 99,
+                "start": 94
+              },
+              "source_snapshot": {
+                "byte_length": 319,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.source_snapshot",
+                "schema_version": 1,
+                "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+              },
+              "suffix": "."
+            }
+          ],
+          "labels": [
+            "Marie",
+            "Marie R."
+          ],
+          "logical_character_id": "lc-marie",
+          "voice_id": "v3"
+        },
+        {
+          "anchors": [
+            {
+              "prefix": "",
+              "quote": "Marie",
+              "range": {
+                "end": 5,
+                "start": 0
+              },
+              "source_snapshot": {
+                "byte_length": 319,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.source_snapshot",
+                "schema_version": 1,
+                "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+              },
+              "suffix": " came in. Hello, said Marie. Fin"
+            },
+            {
+              "prefix": "Marie came in. Hello, said ",
+              "quote": "Marie",
+              "range": {
+                "end": 32,
+                "start": 27
+              },
+              "source_snapshot": {
+                "byte_length": 319,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.source_snapshot",
+                "schema_version": 1,
+                "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+              },
+              "suffix": ". Fine, said Marie.\nAnna came ba"
+            },
+            {
+              "prefix": ". Hello, said Marie. Fine, said ",
+              "quote": "Marie",
+              "range": {
+                "end": 50,
+                "start": 45
+              },
+              "source_snapshot": {
+                "byte_length": 319,
+                "media_type": "application/json",
+                "schema_id": "whisperbook.source_snapshot",
+                "schema_version": 1,
+                "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+              },
+              "suffix": ".\nAnna came back. Hi, said Anna."
+            }
+          ],
+          "labels": [
+            "Marie"
+          ],
+          "logical_character_id": "someone-else"
+        }
+      ],
+      "redirects": [],
+      "revision_id": "book:cast:3",
+      "schema_id": "whisperbook.cast_snapshot",
+      "schema_version": 1
+    },
+    "cast_snapshot_ref": {
+      "byte_length": 4398,
+      "media_type": "application/json",
+      "schema_id": "whisperbook.cast_snapshot",
+      "schema_version": 1,
+      "sha256": "5868e1c4bec4f583f4f956a0bc040bec11ae52b0cb94c223424fe74fb2a25671"
+    },
+    "chapter_selection": [
+      "c1",
+      "c2"
+    ],
+    "characters": {
+      "lc-anna": {
+        "aliases": [
+          "Anna"
+        ],
+        "anchors": [
+          {
+            "prefix": ", said Marie. Fine, said Marie.\n",
+            "quote": "Anna",
+            "range": {
+              "end": 56,
+              "start": 52
+            },
+            "source_snapshot": {
+              "byte_length": 319,
+              "media_type": "application/json",
+              "schema_id": "whisperbook.source_snapshot",
+              "schema_version": 1,
+              "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+            },
+            "suffix": " came back. Hi, said Anna. Well,"
+          },
+          {
+            "prefix": "Marie.\nAnna came back. Hi, said ",
+            "quote": "Anna",
+            "range": {
+              "end": 81,
+              "start": 77
+            },
+            "source_snapshot": {
+              "byte_length": 319,
+              "media_type": "application/json",
+              "schema_id": "whisperbook.source_snapshot",
+              "schema_version": 1,
+              "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+            },
+            "suffix": ". Well, said Marie."
+          }
+        ],
+        "logical_character_id": "lc-anna",
+        "voice_id": null
+      },
+      "lc-marie": {
+        "aliases": [
+          "Marie",
+          "Marie R."
+        ],
+        "anchors": [
+          {
+            "prefix": "",
+            "quote": "Marie",
+            "range": {
+              "end": 5,
+              "start": 0
+            },
+            "source_snapshot": {
+              "byte_length": 319,
+              "media_type": "application/json",
+              "schema_id": "whisperbook.source_snapshot",
+              "schema_version": 1,
+              "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+            },
+            "suffix": " came in. Hello, said Marie. Fin"
+          },
+          {
+            "prefix": "Marie came in. Hello, said ",
+            "quote": "Marie",
+            "range": {
+              "end": 32,
+              "start": 27
+            },
+            "source_snapshot": {
+              "byte_length": 319,
+              "media_type": "application/json",
+              "schema_id": "whisperbook.source_snapshot",
+              "schema_version": 1,
+              "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+            },
+            "suffix": ". Fine, said Marie.\nAnna came ba"
+          },
+          {
+            "prefix": ". Hello, said Marie. Fine, said ",
+            "quote": "Marie",
+            "range": {
+              "end": 50,
+              "start": 45
+            },
+            "source_snapshot": {
+              "byte_length": 319,
+              "media_type": "application/json",
+              "schema_id": "whisperbook.source_snapshot",
+              "schema_version": 1,
+              "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+            },
+            "suffix": ".\nAnna came back. Hi, said Anna."
+          },
+          {
+            "prefix": "back. Hi, said Anna. Well, said ",
+            "quote": "Marie",
+            "range": {
+              "end": 99,
+              "start": 94
+            },
+            "source_snapshot": {
+              "byte_length": 319,
+              "media_type": "application/json",
+              "schema_id": "whisperbook.source_snapshot",
+              "schema_version": 1,
+              "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+            },
+            "suffix": "."
+          }
+        ],
+        "logical_character_id": "lc-marie",
+        "voice_id": "v3"
+      },
+      "narrator": {
+        "aliases": [],
+        "anchors": [],
+        "logical_character_id": "narrator",
+        "voice_id": "v3"
+      },
+      "someone-else": {
+        "aliases": [
+          "Marie"
+        ],
+        "anchors": [
+          {
+            "prefix": "",
+            "quote": "Marie",
+            "range": {
+              "end": 5,
+              "start": 0
+            },
+            "source_snapshot": {
+              "byte_length": 319,
+              "media_type": "application/json",
+              "schema_id": "whisperbook.source_snapshot",
+              "schema_version": 1,
+              "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+            },
+            "suffix": " came in. Hello, said Marie. Fin"
+          },
+          {
+            "prefix": "Marie came in. Hello, said ",
+            "quote": "Marie",
+            "range": {
+              "end": 32,
+              "start": 27
+            },
+            "source_snapshot": {
+              "byte_length": 319,
+              "media_type": "application/json",
+              "schema_id": "whisperbook.source_snapshot",
+              "schema_version": 1,
+              "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+            },
+            "suffix": ". Fine, said Marie.\nAnna came ba"
+          },
+          {
+            "prefix": ". Hello, said Marie. Fine, said ",
+            "quote": "Marie",
+            "range": {
+              "end": 50,
+              "start": 45
+            },
+            "source_snapshot": {
+              "byte_length": 319,
+              "media_type": "application/json",
+              "schema_id": "whisperbook.source_snapshot",
+              "schema_version": 1,
+              "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+            },
+            "suffix": ".\nAnna came back. Hi, said Anna."
+          }
+        ],
+        "logical_character_id": "someone-else",
+        "voice_id": null
+      }
+    },
+    "compacted_through": 2,
+    "conditions": {
+      "background_allowed": true,
+      "network_allowed": false,
+      "power_connected": false,
+      "thermal_state": "normal"
+    },
+    "contiguous_ready_utterances": 0,
+    "corrections": [
+      {
+        "active": false,
+        "correction": {
+          "anchor": {
+            "prefix": "",
+            "quote": "Well, said Marie.",
+            "range": {
+              "end": 100,
+              "start": 83
+            },
+            "source_snapshot": {
+              "byte_length": 319,
+              "media_type": "application/json",
+              "schema_id": "whisperbook.source_snapshot",
+              "schema_version": 1,
+              "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+            },
+            "suffix": ""
+          },
+          "correction_id": "speaker-1",
+          "kind": "speaker",
+          "logical_target_id": "lu-6f0b86205739ef05d8b31941",
+          "made_at": "2026-01-01T00:00:00Z",
+          "value": "lc-marie"
+        },
+        "placement": {
+          "block_id": "b2",
+          "range": {
+            "end": 48,
+            "start": 31
+          },
+          "status": "attached"
+        },
+        "placement_history": [
+          {
+            "block_id": "b2",
+            "range": {
+              "end": 48,
+              "start": 31
+            },
+            "status": "attached"
+          }
+        ]
+      }
+    ],
+    "event_cursor": 23,
+    "playback": {
+      "active_take": null,
+      "can_play": false,
+      "finish_current_utterance": false,
+      "intent": "paused",
+      "logical_utterance_id": "lu-7c3d494fedd7d113e104cce2",
+      "sample_frame": 0
+    },
+    "profile": {
+      "adapter_id": "whisperbook-voice",
+      "adapter_version": "0.1.0",
+      "model_assets": [],
+      "profile_id": "external-native-v1",
+      "settings": {}
+    },
+    "readiness": [
+      {
+        "heard_complete": false,
+        "logical_utterance_id": "lu-4b8e4e65c4ba3ed4304165e6",
+        "placement_epoch": 1,
+        "status": "missing_audio",
+        "timing_ready": false,
+        "wanted_key": "70a6b9f99ab3f8d2263cc7d21df33c1ed4ddddfa89ecd124d5a991162e860549"
+      },
+      {
+        "heard_complete": true,
+        "logical_utterance_id": "lu-33cd29f84c565138034af0a4",
+        "placement_epoch": 1,
+        "status": "missing_audio",
+        "timing_ready": false,
+        "wanted_key": "d09121ccadbb687bd375ba64f46affb8ffa3cc3c2e8804f9284535473e82fc00"
+      },
+      {
+        "heard_complete": false,
+        "logical_utterance_id": "lu-7c3d494fedd7d113e104cce2",
+        "placement_epoch": 1,
+        "status": "missing_audio",
+        "timing_ready": false,
+        "wanted_key": "25e6c1e6dcdd2af28cc4dc7ba95df2eea1f4019a52d86ad0c8758a5bf952e407"
+      },
+      {
+        "heard_complete": false,
+        "logical_utterance_id": "lu-0ded7eb3e53c82f3bcec6998",
+        "placement_epoch": 1,
+        "status": "missing_audio",
+        "timing_ready": false,
+        "wanted_key": "6c106f5615bf292bd77b2b9cff05a9739435370edff82978d787f02e3b8f891e"
+      },
+      {
+        "heard_complete": false,
+        "logical_utterance_id": "lu-a83711c256287707b71e3409",
+        "placement_epoch": 1,
+        "status": "missing_audio",
+        "timing_ready": false,
+        "wanted_key": "815053131e1a50fce249fb8130edf2718b725fb38a92d548d64ccfb8751f3234"
+      },
+      {
+        "heard_complete": false,
+        "logical_utterance_id": "lu-6f0b86205739ef05d8b31941",
+        "placement_epoch": 1,
+        "status": "missing_audio",
+        "timing_ready": false,
+        "wanted_key": "5c83c7cd56bb58fb702e66431494668e90c54f7afc4d2078384448a09bd0d5bc"
+      }
+    ],
+    "reading": {
+      "blocks": [
+        {
+          "block_id": "b1",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "end": 51,
+              "start": 0
+            }
+          ],
+          "text": "Marie came in. Hello, said Marie. Fine, said Marie."
+        },
+        {
+          "block_id": "b2",
+          "role": "narration",
+          "source_ranges": [
+            {
+              "end": 100,
+              "start": 52
+            }
+          ],
+          "text": "Anna came back. Hi, said Anna. Well, said Marie."
+        }
+      ],
+      "chapters": [
+        {
+          "block_ids": [
+            "b1"
+          ],
+          "chapter_id": "c1",
+          "title": "Chapter 1"
+        },
+        {
+          "block_ids": [
+            "b2"
+          ],
+          "chapter_id": "c2",
+          "title": "Chapter 2"
+        }
+      ],
+      "coverage": {
+        "status": "complete"
+      },
+      "language": "en",
+      "raw_book": {
+        "byte_length": 745,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.raw_book",
+        "schema_version": 1,
+        "sha256": "77a2597ace0f63f484a62b989a6635edc54065d414423401eb4592248e593a46"
+      },
+      "schema_id": "whisperbook.reading_book",
+      "schema_version": 1,
+      "source_map": [
+        {
+          "block_id": "b1",
+          "raw_block_id": "b1",
+          "raw_range": {
+            "end": 51,
+            "start": 0
+          },
+          "reading_range": {
+            "end": 51,
+            "start": 0
+          }
+        },
+        {
+          "block_id": "b2",
+          "raw_block_id": "b2",
+          "raw_range": {
+            "end": 48,
+            "start": 0
+          },
+          "reading_range": {
+            "end": 48,
+            "start": 0
+          }
+        }
+      ]
+    },
+    "reading_book": {
+      "byte_length": 947,
+      "media_type": "application/json",
+      "schema_id": "whisperbook.reading_book",
+      "schema_version": 1,
+      "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+    },
+    "requested_scope": {
+      "chapter_ids": [],
+      "utterance_ids": []
+    },
+    "revision": 23,
+    "schema_version": 2,
+    "script": {
+      "attribution": {
+        "byte_length": 968,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.attribution",
+        "schema_version": 1,
+        "sha256": "e656571ed2a77a8b0721bbf497a3b07fd5fd2b52e1250e2229b5fe67eb2a60c5"
+      },
+      "chapter_id": "c1",
+      "reading_book": {
+        "byte_length": 947,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.reading_book",
+        "schema_version": 1,
+        "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+      },
+      "schema_id": "whisperbook.script",
+      "schema_version": 1,
+      "segmentation": {
+        "byte_length": 540,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.segmentation",
+        "schema_version": 1,
+        "sha256": "8600e088c07586e028b3520cea64fa03b5bcbaa33aa0e3d76b259b69b3857663"
+      },
+      "utterances": [
+        {
+          "block_id": "b1",
+          "pause_after_ms": 250,
+          "range": {
+            "end": 14,
+            "start": 0
+          },
+          "speaker_kind": "narrator",
+          "text": "Marie came in.",
+          "utterance_id": "u-aaf9922818f2792f2c02f408",
+          "voice_id": "v1"
+        },
+        {
+          "block_id": "b1",
+          "candidate_id": "x",
+          "pause_after_ms": 250,
+          "range": {
+            "end": 33,
+            "start": 15
+          },
+          "speaker_kind": "candidate",
+          "text": "Hello, said Marie.",
+          "utterance_id": "u-8d7fe3db43cf0f1521b78168",
+          "voice_id": "v2"
+        },
+        {
+          "block_id": "b1",
+          "candidate_id": "x",
+          "pause_after_ms": 250,
+          "range": {
+            "end": 51,
+            "start": 34
+          },
+          "speaker_kind": "candidate",
+          "text": "Fine, said Marie.",
+          "utterance_id": "u-1e1dda30d132682dbf3d32cb",
+          "voice_id": "v2"
+        }
+      ],
+      "voice_assignment": {
+        "byte_length": 579,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.voice_assignment",
+        "schema_version": 1,
+        "sha256": "a3ac7ce55db7fa2bc816493951c8b8aaa106930fef29fd142190404971ede964"
+      }
+    },
+    "script_ref": {
+      "byte_length": 1482,
+      "media_type": "application/json",
+      "schema_id": "whisperbook.script",
+      "schema_version": 1,
+      "sha256": "9556388ee265382c6e37616f9203a90842a03b39e387867618f326b157ab16b2"
+    },
+    "script_refs": {
+      "c1": {
+        "byte_length": 1479,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.script",
+        "schema_version": 1,
+        "sha256": "ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5"
+      },
+      "c2": {
+        "byte_length": 1482,
+        "media_type": "application/json",
+        "schema_id": "whisperbook.script",
+        "schema_version": 1,
+        "sha256": "9556388ee265382c6e37616f9203a90842a03b39e387867618f326b157ab16b2"
+      }
+    },
+    "scripts": {
+      "c1": {
+        "attribution": {
+          "byte_length": 968,
+          "media_type": "application/json",
+          "schema_id": "whisperbook.attribution",
+          "schema_version": 1,
+          "sha256": "e656571ed2a77a8b0721bbf497a3b07fd5fd2b52e1250e2229b5fe67eb2a60c5"
+        },
+        "chapter_id": "c1",
+        "reading_book": {
+          "byte_length": 947,
+          "media_type": "application/json",
+          "schema_id": "whisperbook.reading_book",
+          "schema_version": 1,
+          "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+        },
+        "schema_id": "whisperbook.script",
+        "schema_version": 1,
+        "segmentation": {
+          "byte_length": 540,
+          "media_type": "application/json",
+          "schema_id": "whisperbook.segmentation",
+          "schema_version": 1,
+          "sha256": "8600e088c07586e028b3520cea64fa03b5bcbaa33aa0e3d76b259b69b3857663"
+        },
+        "utterances": [
+          {
+            "block_id": "b1",
+            "pause_after_ms": 250,
+            "range": {
+              "end": 14,
+              "start": 0
+            },
+            "speaker_kind": "narrator",
+            "text": "Marie came in.",
+            "utterance_id": "u-aaf9922818f2792f2c02f408",
+            "voice_id": "v1"
+          },
+          {
+            "block_id": "b1",
+            "candidate_id": "x",
+            "pause_after_ms": 250,
+            "range": {
+              "end": 33,
+              "start": 15
+            },
+            "speaker_kind": "candidate",
+            "text": "Hello, said Marie.",
+            "utterance_id": "u-8d7fe3db43cf0f1521b78168",
+            "voice_id": "v2"
+          },
+          {
+            "block_id": "b1",
+            "candidate_id": "x",
+            "pause_after_ms": 250,
+            "range": {
+              "end": 51,
+              "start": 34
+            },
+            "speaker_kind": "candidate",
+            "text": "Fine, said Marie.",
+            "utterance_id": "u-1e1dda30d132682dbf3d32cb",
+            "voice_id": "v2"
+          }
+        ],
+        "voice_assignment": {
+          "byte_length": 579,
+          "media_type": "application/json",
+          "schema_id": "whisperbook.voice_assignment",
+          "schema_version": 1,
+          "sha256": "a3ac7ce55db7fa2bc816493951c8b8aaa106930fef29fd142190404971ede964"
+        }
+      },
+      "c2": {
+        "attribution": {
+          "byte_length": 974,
+          "media_type": "application/json",
+          "schema_id": "whisperbook.attribution",
+          "schema_version": 1,
+          "sha256": "686191b301c5089476415d76ad21f730c6cc677c8f42e46da65a51e379102f57"
+        },
+        "chapter_id": "c2",
+        "reading_book": {
+          "byte_length": 947,
+          "media_type": "application/json",
+          "schema_id": "whisperbook.reading_book",
+          "schema_version": 1,
+          "sha256": "d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42"
+        },
+        "schema_id": "whisperbook.script",
+        "schema_version": 1,
+        "segmentation": {
+          "byte_length": 540,
+          "media_type": "application/json",
+          "schema_id": "whisperbook.segmentation",
+          "schema_version": 1,
+          "sha256": "b152108757ba508e9a47eda4178674ba9afdc8adbfc33609be699a39d5dc4de6"
+        },
+        "utterances": [
+          {
+            "block_id": "b2",
+            "pause_after_ms": 250,
+            "range": {
+              "end": 15,
+              "start": 0
+            },
+            "speaker_kind": "narrator",
+            "text": "Anna came back.",
+            "utterance_id": "u-650e709ffe10a276e5be5d16",
+            "voice_id": "v1"
+          },
+          {
+            "block_id": "b2",
+            "candidate_id": "anna",
+            "pause_after_ms": 250,
+            "range": {
+              "end": 30,
+              "start": 16
+            },
+            "speaker_kind": "candidate",
+            "text": "Hi, said Anna.",
+            "utterance_id": "u-d050cfa92821813717cc13ca",
+            "voice_id": "v2"
+          },
+          {
+            "block_id": "b2",
+            "candidate_id": "anna",
+            "pause_after_ms": 250,
+            "range": {
+              "end": 48,
+              "start": 31
+            },
+            "speaker_kind": "candidate",
+            "text": "Well, said Marie.",
+            "utterance_id": "u-cf8d9610eb73354a52a4f07e",
+            "voice_id": "v2"
+          }
+        ],
+        "voice_assignment": {
+          "byte_length": 582,
+          "media_type": "application/json",
+          "schema_id": "whisperbook.voice_assignment",
+          "schema_version": 1,
+          "sha256": "11a8197978a689605067d0188c9d8dec9d65458f7fafcf66024b1aad076eabba"
+        }
+      }
+    },
+    "source_snapshot": {
+      "byte_length": 319,
+      "media_type": "application/json",
+      "schema_id": "whisperbook.source_snapshot",
+      "schema_version": 1,
+      "sha256": "7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce"
+    },
+    "source_text": {
+      "byte_length": 100,
+      "media_type": "text/plain",
+      "schema_id": "whisperbook.source_bytes",
+      "schema_version": 1,
+      "sha256": "9a69338a738284633a8071dbe383dadf97b0c9d05d0881988e2ebcdc165883b0"
+    },
+    "utterances": [
+      {
+        "adopted_take": null,
+        "alternatives": [],
+        "block_id": "b1",
+        "chapter_id": "c1",
+        "heard_complete": false,
+        "heard_ranges": {},
+        "included": true,
+        "logical_character_id": "narrator",
+        "logical_utterance_id": "lu-4b8e4e65c4ba3ed4304165e6",
+        "original_text": "Marie came in.",
+        "placement_epoch": 1,
+        "prior_takes": [],
+        "range": {
+          "end": 14,
+          "start": 0
+        },
+        "render_request": null,
+        "script_utterance_id": "u-aaf9922818f2792f2c02f408",
+        "semantic_key": "70a6b9f99ab3f8d2263cc7d21df33c1ed4ddddfa89ecd124d5a991162e860549",
+        "text": "Marie came in.",
+        "variant_id": "initial",
+        "voice_binding": {
+          "engine_id": "test-fixture",
+          "language": "en",
+          "model_assets": [],
+          "preset_id": "v3"
+        },
+        "voice_id": "v3",
+        "wanted_key": "70a6b9f99ab3f8d2263cc7d21df33c1ed4ddddfa89ecd124d5a991162e860549"
+      },
+      {
+        "adopted_take": null,
+        "alternatives": [],
+        "block_id": "b1",
+        "chapter_id": "c1",
+        "heard_complete": true,
+        "heard_ranges": {
+          "47b6a9ddd2a9b7abf11dcd3ecdbc59f641d96cfcc20ef7389d167250e74388e0": [
+            [
+              0,
+              100
+            ]
+          ]
+        },
+        "included": true,
+        "logical_character_id": "someone-else",
+        "logical_utterance_id": "lu-33cd29f84c565138034af0a4",
+        "original_text": "Hello, said Marie.",
+        "placement_epoch": 1,
+        "prior_takes": [
+          {
+            "audio": {
+              "byte_length": 200,
+              "media_type": "audio/pcm",
+              "schema_id": "whisperbook.audio_bytes",
+              "schema_version": 1,
+              "sha256": "6d9c54dee5660c46886f32d80e57e9dd0ffa57ee0cd2a762b036d9c8e0c3a33a"
+            },
+            "channels": 1,
+            "sample_frames": 100,
+            "sample_rate": 16000,
+            "semantic_text_sha256": "738d6d33147f35ab1fb23fa3d1e39b2a250db6d9faeee5e8fb3d168d6e7b37c3",
+            "take": {
+              "byte_length": 563,
+              "media_type": "application/json",
+              "schema_id": "whisperbook.take",
+              "schema_version": 1,
+              "sha256": "47b6a9ddd2a9b7abf11dcd3ecdbc59f641d96cfcc20ef7389d167250e74388e0"
+            },
+            "timing": null,
+            "wanted_key": "c7e8029b4f74508162687e9746a29a574da99911085afc04a0ccdb5c0eac924a"
+          }
+        ],
+        "range": {
+          "end": 33,
+          "start": 15
+        },
+        "render_request": null,
+        "script_utterance_id": "u-8d7fe3db43cf0f1521b78168",
+        "semantic_key": "d09121ccadbb687bd375ba64f46affb8ffa3cc3c2e8804f9284535473e82fc00",
+        "text": "Hello, said Marie.",
+        "variant_id": "initial",
+        "voice_binding": {
+          "engine_id": "test-fixture",
+          "language": "en",
+          "model_assets": [],
+          "preset_id": "v2"
+        },
+        "voice_id": "v2",
+        "wanted_key": "d09121ccadbb687bd375ba64f46affb8ffa3cc3c2e8804f9284535473e82fc00"
+      },
+      {
+        "adopted_take": null,
+        "alternatives": [],
+        "block_id": "b1",
+        "chapter_id": "c1",
+        "heard_complete": false,
+        "heard_ranges": {},
+        "included": true,
+        "logical_character_id": "someone-else",
+        "logical_utterance_id": "lu-7c3d494fedd7d113e104cce2",
+        "original_text": "Fine, said Marie.",
+        "placement_epoch": 1,
+        "prior_takes": [],
+        "range": {
+          "end": 51,
+          "start": 34
+        },
+        "render_request": null,
+        "script_utterance_id": "u-1e1dda30d132682dbf3d32cb",
+        "semantic_key": "25e6c1e6dcdd2af28cc4dc7ba95df2eea1f4019a52d86ad0c8758a5bf952e407",
+        "text": "Fine, said Marie.",
+        "variant_id": "initial",
+        "voice_binding": {
+          "engine_id": "test-fixture",
+          "language": "en",
+          "model_assets": [],
+          "preset_id": "v2"
+        },
+        "voice_id": "v2",
+        "wanted_key": "25e6c1e6dcdd2af28cc4dc7ba95df2eea1f4019a52d86ad0c8758a5bf952e407"
+      },
+      {
+        "adopted_take": null,
+        "alternatives": [],
+        "block_id": "b2",
+        "chapter_id": "c2",
+        "heard_complete": false,
+        "heard_ranges": {},
+        "included": true,
+        "logical_character_id": "narrator",
+        "logical_utterance_id": "lu-0ded7eb3e53c82f3bcec6998",
+        "original_text": "Anna came back.",
+        "placement_epoch": 1,
+        "prior_takes": [],
+        "range": {
+          "end": 15,
+          "start": 0
+        },
+        "render_request": null,
+        "script_utterance_id": "u-650e709ffe10a276e5be5d16",
+        "semantic_key": "6c106f5615bf292bd77b2b9cff05a9739435370edff82978d787f02e3b8f891e",
+        "text": "Anna came back.",
+        "variant_id": "initial",
+        "voice_binding": {
+          "engine_id": "test-fixture",
+          "language": "en",
+          "model_assets": [],
+          "preset_id": "v3"
+        },
+        "voice_id": "v3",
+        "wanted_key": "6c106f5615bf292bd77b2b9cff05a9739435370edff82978d787f02e3b8f891e"
+      },
+      {
+        "adopted_take": null,
+        "alternatives": [],
+        "block_id": "b2",
+        "chapter_id": "c2",
+        "heard_complete": false,
+        "heard_ranges": {},
+        "included": true,
+        "logical_character_id": "lc-anna",
+        "logical_utterance_id": "lu-a83711c256287707b71e3409",
+        "original_text": "Hi, said Anna.",
+        "placement_epoch": 1,
+        "prior_takes": [],
+        "range": {
+          "end": 30,
+          "start": 16
+        },
+        "render_request": null,
+        "script_utterance_id": "u-d050cfa92821813717cc13ca",
+        "semantic_key": "815053131e1a50fce249fb8130edf2718b725fb38a92d548d64ccfb8751f3234",
+        "text": "Hi, said Anna.",
+        "variant_id": "initial",
+        "voice_binding": {
+          "engine_id": "test-fixture",
+          "language": "en",
+          "model_assets": [],
+          "preset_id": "v2"
+        },
+        "voice_id": "v2",
+        "wanted_key": "815053131e1a50fce249fb8130edf2718b725fb38a92d548d64ccfb8751f3234"
+      },
+      {
+        "adopted_take": null,
+        "alternatives": [],
+        "block_id": "b2",
+        "chapter_id": "c2",
+        "heard_complete": false,
+        "heard_ranges": {},
+        "included": true,
+        "logical_character_id": "lc-anna",
+        "logical_utterance_id": "lu-6f0b86205739ef05d8b31941",
+        "original_text": "Well, said Marie.",
+        "placement_epoch": 1,
+        "prior_takes": [],
+        "range": {
+          "end": 48,
+          "start": 31
+        },
+        "render_request": null,
+        "script_utterance_id": "u-cf8d9610eb73354a52a4f07e",
+        "semantic_key": "5c83c7cd56bb58fb702e66431494668e90c54f7afc4d2078384448a09bd0d5bc",
+        "text": "Well, said Marie.",
+        "variant_id": "initial",
+        "voice_binding": {
+          "engine_id": "test-fixture",
+          "language": "en",
+          "model_assets": [],
+          "preset_id": "v2"
+        },
+        "voice_id": "v2",
+        "wanted_key": "5c83c7cd56bb58fb702e66431494668e90c54f7afc4d2078384448a09bd0d5bc"
+      }
+    ]
+  },
+  "state_row": "{\"book_id\":\"book\",\"revision\":23,\"event_cursor\":23,\"compacted_through\":2,\"source_snapshot\":{\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\",\"media_type\":\"application/json\",\"byte_length\":319},\"source_text\":{\"schema_id\":\"whisperbook.source_bytes\",\"schema_version\":1,\"sha256\":\"9a69338a738284633a8071dbe383dadf97b0c9d05d0881988e2ebcdc165883b0\",\"media_type\":\"text/plain\",\"byte_length\":100},\"profile\":{\"adapter_id\":\"whisperbook-voice\",\"adapter_version\":\"0.1.0\",\"model_assets\":[],\"profile_id\":\"external-native-v1\",\"settings\":{}},\"accepted_artifacts\":[{\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\",\"media_type\":\"application/json\",\"byte_length\":947},{\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\",\"media_type\":\"application/json\",\"byte_length\":1675},{\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"1455a0928e81475c2da146d844b3b3bec5ba7b0722a9da4449d8a42dcc3b75df\",\"media_type\":\"application/json\",\"byte_length\":1487},{\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"5f4fee4fb4f56a631397e201949ce9e7800c761b5422ffb7e93fce218d552842\",\"media_type\":\"application/json\",\"byte_length\":1482},{\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b\",\"media_type\":\"application/json\",\"byte_length\":1642},{\"schema_id\":\"whisperbook.render_request\",\"schema_version\":1,\"sha256\":\"e0c117afd4020932fa19cd1070825be4f5b30e713dd70032c497ff03a2caefcb\",\"media_type\":\"application/json\",\"byte_length\":894},{\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"e343c660e98752d1e07df4bde6e468717f629759c44cc971c129fab571b2f406\",\"media_type\":\"application/json\",\"byte_length\":1479}],\"reading_book\":{\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\",\"media_type\":\"application/json\",\"byte_length\":947},\"reading\":{\"blocks\":[{\"block_id\":\"b1\",\"role\":\"narration\",\"source_ranges\":[{\"end\":51,\"start\":0}],\"text\":\"Marie came in. Hello, said Marie. Fine, said Marie.\"},{\"block_id\":\"b2\",\"role\":\"narration\",\"source_ranges\":[{\"end\":100,\"start\":52}],\"text\":\"Anna came back. Hi, said Anna. Well, said Marie.\"}],\"chapters\":[{\"block_ids\":[\"b1\"],\"chapter_id\":\"c1\",\"title\":\"Chapter 1\"},{\"block_ids\":[\"b2\"],\"chapter_id\":\"c2\",\"title\":\"Chapter 2\"}],\"coverage\":{\"status\":\"complete\"},\"language\":\"en\",\"raw_book\":{\"byte_length\":745,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.raw_book\",\"schema_version\":1,\"sha256\":\"77a2597ace0f63f484a62b989a6635edc54065d414423401eb4592248e593a46\"},\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"source_map\":[{\"block_id\":\"b1\",\"raw_block_id\":\"b1\",\"raw_range\":{\"end\":51,\"start\":0},\"reading_range\":{\"end\":51,\"start\":0}},{\"block_id\":\"b2\",\"raw_block_id\":\"b2\",\"raw_range\":{\"end\":48,\"start\":0},\"reading_range\":{\"end\":48,\"start\":0}}]},\"cast_proposal\":{\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b\",\"media_type\":\"application/json\",\"byte_length\":1642},\"cast_revision\":3,\"candidate_proposals\":{\"anna\":{\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\",\"media_type\":\"application/json\",\"byte_length\":1675},\"marie\":{\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"ac3f4e196f1118c7704ce81cedc8b3a6589c22ce6334f6a46179758e1ba2d3d3\",\"media_type\":\"application/json\",\"byte_length\":1675},\"marie-2\":{\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b\",\"media_type\":\"application/json\",\"byte_length\":1642},\"x\":{\"schema_id\":\"whisperbook.cast_candidates\",\"schema_version\":1,\"sha256\":\"c5ac43933602e79466f55fe9c5c19282a86a0f141877462d92867bb6b9b9187b\",\"media_type\":\"application/json\",\"byte_length\":1642}},\"characters\":{\"lc-anna\":{\"logical_character_id\":\"lc-anna\",\"aliases\":[\"Anna\"],\"voice_id\":null,\"anchors\":[{\"source_snapshot\":{\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\",\"media_type\":\"application/json\",\"byte_length\":319},\"range\":{\"start\":52,\"end\":56},\"quote\":\"Anna\",\"prefix\":\", said Marie. Fine, said Marie.\\n\",\"suffix\":\" came back. Hi, said Anna. Well,\"},{\"source_snapshot\":{\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\",\"media_type\":\"application/json\",\"byte_length\":319},\"range\":{\"start\":77,\"end\":81},\"quote\":\"Anna\",\"prefix\":\"Marie.\\nAnna came back. Hi, said \",\"suffix\":\". Well, said Marie.\"}]},\"lc-marie\":{\"logical_character_id\":\"lc-marie\",\"aliases\":[\"Marie\",\"Marie R.\"],\"voice_id\":\"v3\",\"anchors\":[{\"source_snapshot\":{\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\",\"media_type\":\"application/json\",\"byte_length\":319},\"range\":{\"start\":0,\"end\":5},\"quote\":\"Marie\",\"prefix\":\"\",\"suffix\":\" came in. Hello, said Marie. Fin\"},{\"source_snapshot\":{\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\",\"media_type\":\"application/json\",\"byte_length\":319},\"range\":{\"start\":27,\"end\":32},\"quote\":\"Marie\",\"prefix\":\"Marie came in. Hello, said \",\"suffix\":\". Fine, said Marie.\\nAnna came ba\"},{\"source_snapshot\":{\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\",\"media_type\":\"application/json\",\"byte_length\":319},\"range\":{\"start\":45,\"end\":50},\"quote\":\"Marie\",\"prefix\":\". Hello, said Marie. Fine, said \",\"suffix\":\".\\nAnna came back. Hi, said Anna.\"},{\"source_snapshot\":{\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\",\"media_type\":\"application/json\",\"byte_length\":319},\"range\":{\"start\":94,\"end\":99},\"quote\":\"Marie\",\"prefix\":\"back. Hi, said Anna. Well, said \",\"suffix\":\".\"}]},\"narrator\":{\"logical_character_id\":\"narrator\",\"aliases\":[],\"voice_id\":\"v3\",\"anchors\":[]},\"someone-else\":{\"logical_character_id\":\"someone-else\",\"aliases\":[\"Marie\"],\"voice_id\":null,\"anchors\":[{\"source_snapshot\":{\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\",\"media_type\":\"application/json\",\"byte_length\":319},\"range\":{\"start\":0,\"end\":5},\"quote\":\"Marie\",\"prefix\":\"\",\"suffix\":\" came in. Hello, said Marie. Fin\"},{\"source_snapshot\":{\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\",\"media_type\":\"application/json\",\"byte_length\":319},\"range\":{\"start\":27,\"end\":32},\"quote\":\"Marie\",\"prefix\":\"Marie came in. Hello, said \",\"suffix\":\". Fine, said Marie.\\nAnna came ba\"},{\"source_snapshot\":{\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\",\"media_type\":\"application/json\",\"byte_length\":319},\"range\":{\"start\":45,\"end\":50},\"quote\":\"Marie\",\"prefix\":\". Hello, said Marie. Fine, said \",\"suffix\":\".\\nAnna came back. Hi, said Anna.\"}]}},\"candidate_bindings\":{\"anna\":\"lc-anna\",\"marie\":\"lc-marie\",\"marie-2\":\"lc-marie\",\"x\":\"someone-else\"},\"corrections\":[{\"correction\":{\"correction_id\":\"speaker-1\",\"logical_target_id\":\"lu-6f0b86205739ef05d8b31941\",\"kind\":\"speaker\",\"value\":\"lc-marie\",\"anchor\":{\"source_snapshot\":{\"schema_id\":\"whisperbook.source_snapshot\",\"schema_version\":1,\"sha256\":\"7c743f9a040b61cf94d865610748042336a6a17fa724ab108c79e52274d72fce\",\"media_type\":\"application/json\",\"byte_length\":319},\"range\":{\"start\":83,\"end\":100},\"quote\":\"Well, said Marie.\",\"prefix\":\"\",\"suffix\":\"\"},\"made_at\":\"2026-01-01T00:00:00Z\"},\"placement\":{\"status\":\"attached\",\"block_id\":\"b2\",\"range\":{\"start\":31,\"end\":48}},\"placement_history\":[{\"status\":\"attached\",\"block_id\":\"b2\",\"range\":{\"start\":31,\"end\":48}}],\"active\":false}],\"script\":{\"attribution\":{\"byte_length\":968,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.attribution\",\"schema_version\":1,\"sha256\":\"e656571ed2a77a8b0721bbf497a3b07fd5fd2b52e1250e2229b5fe67eb2a60c5\"},\"chapter_id\":\"c1\",\"reading_book\":{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"},\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"segmentation\":{\"byte_length\":540,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.segmentation\",\"schema_version\":1,\"sha256\":\"8600e088c07586e028b3520cea64fa03b5bcbaa33aa0e3d76b259b69b3857663\"},\"utterances\":[{\"block_id\":\"b1\",\"pause_after_ms\":250,\"range\":{\"end\":14,\"start\":0},\"speaker_kind\":\"narrator\",\"text\":\"Marie came in.\",\"utterance_id\":\"u-aaf9922818f2792f2c02f408\",\"voice_id\":\"v1\"},{\"block_id\":\"b1\",\"candidate_id\":\"x\",\"pause_after_ms\":250,\"range\":{\"end\":33,\"start\":15},\"speaker_kind\":\"candidate\",\"text\":\"Hello, said Marie.\",\"utterance_id\":\"u-8d7fe3db43cf0f1521b78168\",\"voice_id\":\"v2\"},{\"block_id\":\"b1\",\"candidate_id\":\"x\",\"pause_after_ms\":250,\"range\":{\"end\":51,\"start\":34},\"speaker_kind\":\"candidate\",\"text\":\"Fine, said Marie.\",\"utterance_id\":\"u-1e1dda30d132682dbf3d32cb\",\"voice_id\":\"v2\"}],\"voice_assignment\":{\"byte_length\":579,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.voice_assignment\",\"schema_version\":1,\"sha256\":\"a3ac7ce55db7fa2bc816493951c8b8aaa106930fef29fd142190404971ede964\"}},\"script_ref\":{\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"9556388ee265382c6e37616f9203a90842a03b39e387867618f326b157ab16b2\",\"media_type\":\"application/json\",\"byte_length\":1482},\"scripts\":{\"c1\":{\"attribution\":{\"byte_length\":968,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.attribution\",\"schema_version\":1,\"sha256\":\"e656571ed2a77a8b0721bbf497a3b07fd5fd2b52e1250e2229b5fe67eb2a60c5\"},\"chapter_id\":\"c1\",\"reading_book\":{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"},\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"segmentation\":{\"byte_length\":540,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.segmentation\",\"schema_version\":1,\"sha256\":\"8600e088c07586e028b3520cea64fa03b5bcbaa33aa0e3d76b259b69b3857663\"},\"utterances\":[{\"block_id\":\"b1\",\"pause_after_ms\":250,\"range\":{\"end\":14,\"start\":0},\"speaker_kind\":\"narrator\",\"text\":\"Marie came in.\",\"utterance_id\":\"u-aaf9922818f2792f2c02f408\",\"voice_id\":\"v1\"},{\"block_id\":\"b1\",\"candidate_id\":\"x\",\"pause_after_ms\":250,\"range\":{\"end\":33,\"start\":15},\"speaker_kind\":\"candidate\",\"text\":\"Hello, said Marie.\",\"utterance_id\":\"u-8d7fe3db43cf0f1521b78168\",\"voice_id\":\"v2\"},{\"block_id\":\"b1\",\"candidate_id\":\"x\",\"pause_after_ms\":250,\"range\":{\"end\":51,\"start\":34},\"speaker_kind\":\"candidate\",\"text\":\"Fine, said Marie.\",\"utterance_id\":\"u-1e1dda30d132682dbf3d32cb\",\"voice_id\":\"v2\"}],\"voice_assignment\":{\"byte_length\":579,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.voice_assignment\",\"schema_version\":1,\"sha256\":\"a3ac7ce55db7fa2bc816493951c8b8aaa106930fef29fd142190404971ede964\"}},\"c2\":{\"attribution\":{\"byte_length\":974,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.attribution\",\"schema_version\":1,\"sha256\":\"686191b301c5089476415d76ad21f730c6cc677c8f42e46da65a51e379102f57\"},\"chapter_id\":\"c2\",\"reading_book\":{\"byte_length\":947,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.reading_book\",\"schema_version\":1,\"sha256\":\"d834f9561abc0840dffd01f16f368474e854b89b412907cc4d4a3ac139c80b42\"},\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"segmentation\":{\"byte_length\":540,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.segmentation\",\"schema_version\":1,\"sha256\":\"b152108757ba508e9a47eda4178674ba9afdc8adbfc33609be699a39d5dc4de6\"},\"utterances\":[{\"block_id\":\"b2\",\"pause_after_ms\":250,\"range\":{\"end\":15,\"start\":0},\"speaker_kind\":\"narrator\",\"text\":\"Anna came back.\",\"utterance_id\":\"u-650e709ffe10a276e5be5d16\",\"voice_id\":\"v1\"},{\"block_id\":\"b2\",\"candidate_id\":\"anna\",\"pause_after_ms\":250,\"range\":{\"end\":30,\"start\":16},\"speaker_kind\":\"candidate\",\"text\":\"Hi, said Anna.\",\"utterance_id\":\"u-d050cfa92821813717cc13ca\",\"voice_id\":\"v2\"},{\"block_id\":\"b2\",\"candidate_id\":\"anna\",\"pause_after_ms\":250,\"range\":{\"end\":48,\"start\":31},\"speaker_kind\":\"candidate\",\"text\":\"Well, said Marie.\",\"utterance_id\":\"u-cf8d9610eb73354a52a4f07e\",\"voice_id\":\"v2\"}],\"voice_assignment\":{\"byte_length\":582,\"media_type\":\"application/json\",\"schema_id\":\"whisperbook.voice_assignment\",\"schema_version\":1,\"sha256\":\"11a8197978a689605067d0188c9d8dec9d65458f7fafcf66024b1aad076eabba\"}}},\"script_refs\":{\"c1\":{\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5\",\"media_type\":\"application/json\",\"byte_length\":1479},\"c2\":{\"schema_id\":\"whisperbook.script\",\"schema_version\":1,\"sha256\":\"9556388ee265382c6e37616f9203a90842a03b39e387867618f326b157ab16b2\",\"media_type\":\"application/json\",\"byte_length\":1482}},\"utterances\":[{\"logical_utterance_id\":\"lu-4b8e4e65c4ba3ed4304165e6\",\"script_utterance_id\":\"u-aaf9922818f2792f2c02f408\",\"chapter_id\":\"c1\",\"block_id\":\"b1\",\"range\":{\"start\":0,\"end\":14},\"original_text\":\"Marie came in.\",\"text\":\"Marie came in.\",\"logical_character_id\":\"narrator\",\"voice_id\":\"v3\",\"voice_binding\":{\"engine_id\":\"test-fixture\",\"language\":\"en\",\"model_assets\":[],\"preset_id\":\"v3\"},\"included\":true,\"variant_id\":\"initial\",\"wanted_key\":\"70a6b9f99ab3f8d2263cc7d21df33c1ed4ddddfa89ecd124d5a991162e860549\",\"semantic_key\":\"70a6b9f99ab3f8d2263cc7d21df33c1ed4ddddfa89ecd124d5a991162e860549\",\"render_request\":null,\"placement_epoch\":1,\"adopted_take\":null,\"prior_takes\":[],\"alternatives\":[],\"heard_ranges\":{},\"heard_complete\":false},{\"logical_utterance_id\":\"lu-33cd29f84c565138034af0a4\",\"script_utterance_id\":\"u-8d7fe3db43cf0f1521b78168\",\"chapter_id\":\"c1\",\"block_id\":\"b1\",\"range\":{\"start\":15,\"end\":33},\"original_text\":\"Hello, said Marie.\",\"text\":\"Hello, said Marie.\",\"logical_character_id\":\"someone-else\",\"voice_id\":\"v2\",\"voice_binding\":{\"engine_id\":\"test-fixture\",\"language\":\"en\",\"model_assets\":[],\"preset_id\":\"v2\"},\"included\":true,\"variant_id\":\"initial\",\"wanted_key\":\"d09121ccadbb687bd375ba64f46affb8ffa3cc3c2e8804f9284535473e82fc00\",\"semantic_key\":\"d09121ccadbb687bd375ba64f46affb8ffa3cc3c2e8804f9284535473e82fc00\",\"render_request\":null,\"placement_epoch\":1,\"adopted_take\":null,\"prior_takes\":[{\"take\":{\"schema_id\":\"whisperbook.take\",\"schema_version\":1,\"sha256\":\"47b6a9ddd2a9b7abf11dcd3ecdbc59f641d96cfcc20ef7389d167250e74388e0\",\"media_type\":\"application/json\",\"byte_length\":563},\"audio\":{\"schema_id\":\"whisperbook.audio_bytes\",\"schema_version\":1,\"sha256\":\"6d9c54dee5660c46886f32d80e57e9dd0ffa57ee0cd2a762b036d9c8e0c3a33a\",\"media_type\":\"audio/pcm\",\"byte_length\":200},\"timing\":null,\"wanted_key\":\"c7e8029b4f74508162687e9746a29a574da99911085afc04a0ccdb5c0eac924a\",\"sample_frames\":100,\"sample_rate\":16000,\"channels\":1,\"semantic_text_sha256\":\"738d6d33147f35ab1fb23fa3d1e39b2a250db6d9faeee5e8fb3d168d6e7b37c3\"}],\"alternatives\":[],\"heard_ranges\":{\"47b6a9ddd2a9b7abf11dcd3ecdbc59f641d96cfcc20ef7389d167250e74388e0\":[[0,100]]},\"heard_complete\":true},{\"logical_utterance_id\":\"lu-7c3d494fedd7d113e104cce2\",\"script_utterance_id\":\"u-1e1dda30d132682dbf3d32cb\",\"chapter_id\":\"c1\",\"block_id\":\"b1\",\"range\":{\"start\":34,\"end\":51},\"original_text\":\"Fine, said Marie.\",\"text\":\"Fine, said Marie.\",\"logical_character_id\":\"someone-else\",\"voice_id\":\"v2\",\"voice_binding\":{\"engine_id\":\"test-fixture\",\"language\":\"en\",\"model_assets\":[],\"preset_id\":\"v2\"},\"included\":true,\"variant_id\":\"initial\",\"wanted_key\":\"25e6c1e6dcdd2af28cc4dc7ba95df2eea1f4019a52d86ad0c8758a5bf952e407\",\"semantic_key\":\"25e6c1e6dcdd2af28cc4dc7ba95df2eea1f4019a52d86ad0c8758a5bf952e407\",\"render_request\":null,\"placement_epoch\":1,\"adopted_take\":null,\"prior_takes\":[],\"alternatives\":[],\"heard_ranges\":{},\"heard_complete\":false},{\"logical_utterance_id\":\"lu-0ded7eb3e53c82f3bcec6998\",\"script_utterance_id\":\"u-650e709ffe10a276e5be5d16\",\"chapter_id\":\"c2\",\"block_id\":\"b2\",\"range\":{\"start\":0,\"end\":15},\"original_text\":\"Anna came back.\",\"text\":\"Anna came back.\",\"logical_character_id\":\"narrator\",\"voice_id\":\"v3\",\"voice_binding\":{\"engine_id\":\"test-fixture\",\"language\":\"en\",\"model_assets\":[],\"preset_id\":\"v3\"},\"included\":true,\"variant_id\":\"initial\",\"wanted_key\":\"6c106f5615bf292bd77b2b9cff05a9739435370edff82978d787f02e3b8f891e\",\"semantic_key\":\"6c106f5615bf292bd77b2b9cff05a9739435370edff82978d787f02e3b8f891e\",\"render_request\":null,\"placement_epoch\":1,\"adopted_take\":null,\"prior_takes\":[],\"alternatives\":[],\"heard_ranges\":{},\"heard_complete\":false},{\"logical_utterance_id\":\"lu-a83711c256287707b71e3409\",\"script_utterance_id\":\"u-d050cfa92821813717cc13ca\",\"chapter_id\":\"c2\",\"block_id\":\"b2\",\"range\":{\"start\":16,\"end\":30},\"original_text\":\"Hi, said Anna.\",\"text\":\"Hi, said Anna.\",\"logical_character_id\":\"lc-anna\",\"voice_id\":\"v2\",\"voice_binding\":{\"engine_id\":\"test-fixture\",\"language\":\"en\",\"model_assets\":[],\"preset_id\":\"v2\"},\"included\":true,\"variant_id\":\"initial\",\"wanted_key\":\"815053131e1a50fce249fb8130edf2718b725fb38a92d548d64ccfb8751f3234\",\"semantic_key\":\"815053131e1a50fce249fb8130edf2718b725fb38a92d548d64ccfb8751f3234\",\"render_request\":null,\"placement_epoch\":1,\"adopted_take\":null,\"prior_takes\":[],\"alternatives\":[],\"heard_ranges\":{},\"heard_complete\":false},{\"logical_utterance_id\":\"lu-6f0b86205739ef05d8b31941\",\"script_utterance_id\":\"u-cf8d9610eb73354a52a4f07e\",\"chapter_id\":\"c2\",\"block_id\":\"b2\",\"range\":{\"start\":31,\"end\":48},\"original_text\":\"Well, said Marie.\",\"text\":\"Well, said Marie.\",\"logical_character_id\":\"lc-anna\",\"voice_id\":\"v2\",\"voice_binding\":{\"engine_id\":\"test-fixture\",\"language\":\"en\",\"model_assets\":[],\"preset_id\":\"v2\"},\"included\":true,\"variant_id\":\"initial\",\"wanted_key\":\"5c83c7cd56bb58fb702e66431494668e90c54f7afc4d2078384448a09bd0d5bc\",\"semantic_key\":\"5c83c7cd56bb58fb702e66431494668e90c54f7afc4d2078384448a09bd0d5bc\",\"render_request\":null,\"placement_epoch\":1,\"adopted_take\":null,\"prior_takes\":[],\"alternatives\":[],\"heard_ranges\":{},\"heard_complete\":false}],\"playback\":{\"intent\":\"paused\",\"logical_utterance_id\":\"lu-7c3d494fedd7d113e104cce2\",\"sample_frame\":0,\"active_take\":null},\"conditions\":{\"background_allowed\":true,\"network_allowed\":false,\"power_connected\":false,\"thermal_state\":\"normal\"},\"requested_scope\":{\"chapter_ids\":[],\"utterance_ids\":[]},\"chapter_selection\":[\"c1\",\"c2\"],\"pending_chapter_id\":null,\"completed_through_chapter_id\":null}",
+  "unadvertised": {
+    "enable_character_identity": {
+      "accepted": false,
+      "book_id": "book",
+      "command_id": "cmd-25",
+      "error": {
+        "code": "unsupported",
+        "message": "unsupported_command: enable_character_identity",
+        "retryable": false
+      },
+      "event_cursor": 23,
+      "result": null,
+      "revision": 23,
+      "schema_version": 1
+    },
+    "merge_characters": {
+      "accepted": false,
+      "book_id": "book",
+      "command_id": "cmd-26",
+      "error": {
+        "code": "unsupported",
+        "message": "unsupported_command: merge_characters",
+        "retryable": false
+      },
+      "event_cursor": 23,
+      "result": null,
+      "revision": 23,
+      "schema_version": 1
+    }
+  },
+  "work": {
+    "book_id": "book",
+    "note": "Canonical render identity is fixed only after voice.prepare realization; wanted_key scopes book adoption.",
+    "render_dependency_order": [
+      "voice.prepare",
+      "voice.synthesize",
+      "voice.timing"
+    ],
+    "revision": 23,
+    "runnable": true,
+    "schema_version": 1,
+    "work": [
+      {
+        "dependency_scope": {
+          "logical_character_id": "someone-else",
+          "text": "Fine, said Marie.",
+          "variant_id": "initial",
+          "voice_id": "v2"
+        },
+        "execution_profile": {
+          "adapter_id": "whisperbook-voice",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "profile_id": "external-native-v1",
+          "settings": {}
+        },
+        "key_phase": "semantic",
+        "logical_utterance_id": "lu-7c3d494fedd7d113e104cce2",
+        "operation_id": "voice.prepare",
+        "operation_version": 1,
+        "payload": {
+          "script": {
+            "byte_length": 1479,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5"
+          },
+          "utterance_id": "u-1e1dda30d132682dbf3d32cb"
+        },
+        "placement_epoch": 1,
+        "priority": 0,
+        "script_utterance_id": "u-1e1dda30d132682dbf3d32cb",
+        "semantic_key": "25e6c1e6dcdd2af28cc4dc7ba95df2eea1f4019a52d86ad0c8758a5bf952e407",
+        "wanted_key": "25e6c1e6dcdd2af28cc4dc7ba95df2eea1f4019a52d86ad0c8758a5bf952e407"
+      },
+      {
+        "dependency_scope": {
+          "logical_character_id": "narrator",
+          "text": "Anna came back.",
+          "variant_id": "initial",
+          "voice_id": "v3"
+        },
+        "execution_profile": {
+          "adapter_id": "whisperbook-voice",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "profile_id": "external-native-v1",
+          "settings": {}
+        },
+        "key_phase": "semantic",
+        "logical_utterance_id": "lu-0ded7eb3e53c82f3bcec6998",
+        "operation_id": "voice.prepare",
+        "operation_version": 1,
+        "payload": {
+          "script": {
+            "byte_length": 1482,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "9556388ee265382c6e37616f9203a90842a03b39e387867618f326b157ab16b2"
+          },
+          "utterance_id": "u-650e709ffe10a276e5be5d16"
+        },
+        "placement_epoch": 1,
+        "priority": 2,
+        "script_utterance_id": "u-650e709ffe10a276e5be5d16",
+        "semantic_key": "6c106f5615bf292bd77b2b9cff05a9739435370edff82978d787f02e3b8f891e",
+        "wanted_key": "6c106f5615bf292bd77b2b9cff05a9739435370edff82978d787f02e3b8f891e"
+      },
+      {
+        "dependency_scope": {
+          "logical_character_id": "lc-anna",
+          "text": "Hi, said Anna.",
+          "variant_id": "initial",
+          "voice_id": "v2"
+        },
+        "execution_profile": {
+          "adapter_id": "whisperbook-voice",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "profile_id": "external-native-v1",
+          "settings": {}
+        },
+        "key_phase": "semantic",
+        "logical_utterance_id": "lu-a83711c256287707b71e3409",
+        "operation_id": "voice.prepare",
+        "operation_version": 1,
+        "payload": {
+          "script": {
+            "byte_length": 1482,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "9556388ee265382c6e37616f9203a90842a03b39e387867618f326b157ab16b2"
+          },
+          "utterance_id": "u-d050cfa92821813717cc13ca"
+        },
+        "placement_epoch": 1,
+        "priority": 3,
+        "script_utterance_id": "u-d050cfa92821813717cc13ca",
+        "semantic_key": "815053131e1a50fce249fb8130edf2718b725fb38a92d548d64ccfb8751f3234",
+        "wanted_key": "815053131e1a50fce249fb8130edf2718b725fb38a92d548d64ccfb8751f3234"
+      },
+      {
+        "dependency_scope": {
+          "logical_character_id": "lc-anna",
+          "text": "Well, said Marie.",
+          "variant_id": "initial",
+          "voice_id": "v2"
+        },
+        "execution_profile": {
+          "adapter_id": "whisperbook-voice",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "profile_id": "external-native-v1",
+          "settings": {}
+        },
+        "key_phase": "semantic",
+        "logical_utterance_id": "lu-6f0b86205739ef05d8b31941",
+        "operation_id": "voice.prepare",
+        "operation_version": 1,
+        "payload": {
+          "script": {
+            "byte_length": 1482,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "9556388ee265382c6e37616f9203a90842a03b39e387867618f326b157ab16b2"
+          },
+          "utterance_id": "u-cf8d9610eb73354a52a4f07e"
+        },
+        "placement_epoch": 1,
+        "priority": 4,
+        "script_utterance_id": "u-cf8d9610eb73354a52a4f07e",
+        "semantic_key": "5c83c7cd56bb58fb702e66431494668e90c54f7afc4d2078384448a09bd0d5bc",
+        "wanted_key": "5c83c7cd56bb58fb702e66431494668e90c54f7afc4d2078384448a09bd0d5bc"
+      },
+      {
+        "dependency_scope": {
+          "logical_character_id": "narrator",
+          "text": "Marie came in.",
+          "variant_id": "initial",
+          "voice_id": "v3"
+        },
+        "execution_profile": {
+          "adapter_id": "whisperbook-voice",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "profile_id": "external-native-v1",
+          "settings": {}
+        },
+        "key_phase": "semantic",
+        "logical_utterance_id": "lu-4b8e4e65c4ba3ed4304165e6",
+        "operation_id": "voice.prepare",
+        "operation_version": 1,
+        "payload": {
+          "script": {
+            "byte_length": 1479,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5"
+          },
+          "utterance_id": "u-aaf9922818f2792f2c02f408"
+        },
+        "placement_epoch": 1,
+        "priority": 6,
+        "script_utterance_id": "u-aaf9922818f2792f2c02f408",
+        "semantic_key": "70a6b9f99ab3f8d2263cc7d21df33c1ed4ddddfa89ecd124d5a991162e860549",
+        "wanted_key": "70a6b9f99ab3f8d2263cc7d21df33c1ed4ddddfa89ecd124d5a991162e860549"
+      },
+      {
+        "dependency_scope": {
+          "logical_character_id": "someone-else",
+          "text": "Hello, said Marie.",
+          "variant_id": "initial",
+          "voice_id": "v2"
+        },
+        "execution_profile": {
+          "adapter_id": "whisperbook-voice",
+          "adapter_version": "0.1.0",
+          "model_assets": [],
+          "profile_id": "external-native-v1",
+          "settings": {}
+        },
+        "key_phase": "semantic",
+        "logical_utterance_id": "lu-33cd29f84c565138034af0a4",
+        "operation_id": "voice.prepare",
+        "operation_version": 1,
+        "payload": {
+          "script": {
+            "byte_length": 1479,
+            "media_type": "application/json",
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "ef13d6541a2b082e403a9f5b282852164d47039d583dd8e42ed4654edeb701b5"
+          },
+          "utterance_id": "u-8d7fe3db43cf0f1521b78168"
+        },
+        "placement_epoch": 1,
+        "priority": 13,
+        "script_utterance_id": "u-8d7fe3db43cf0f1521b78168",
+        "semantic_key": "d09121ccadbb687bd375ba64f46affb8ffa3cc3c2e8804f9284535473e82fc00",
+        "wanted_key": "d09121ccadbb687bd375ba64f46affb8ffa3cc3c2e8804f9284535473e82fc00"
+      }
+    ]
+  },
+  "written_by": "whisperbook-conductor 1.1.2"
+}

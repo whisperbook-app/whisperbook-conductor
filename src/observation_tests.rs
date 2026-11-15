@@ -1,6 +1,7 @@
 //! Frozen full observation oracle: the snapshot as it was built before DOMs were moved
-//! (1.0.0, with the identity proposals and voice language policy that the chapter-slice
-//! branch added before the merge).
+//! (1.0.0, with the voice language policy that the chapter-slice branch added before the
+//! merge). Its books are not switched to character identity, so nothing of identity is
+//! in their state or their snapshot, as in 1.0.0.
 use super::*;
 fn legacy_snapshot(s: &BookState) -> Result<Value> {
     let mut value = serde_json::to_value(s)?;
@@ -9,10 +10,6 @@ fn legacy_snapshot(s: &BookState) -> Result<Value> {
         .as_object_mut()
         .unwrap()
         .remove("completed_through_chapter_id");
-    value.as_object_mut().unwrap().remove("identity");
-    // conductor.character_identity.v1: the merge proposals the listener may
-    // see now (reached, ranked, capped), present even when there are none.
-    value["identity_proposals"] = json!(register::visible_proposals(s));
     value["schema_version"] = json!(2);
     if let Some(policy) = voice_policy(s)? {
         value["voice_language_policy"] = json!(policy);

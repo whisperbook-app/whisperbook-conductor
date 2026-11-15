@@ -62,6 +62,8 @@ impl Real {
             "open_book",
             json!({"source_snapshot":source,"profile":profile,"input_artifacts":grants}),
         );
+        // Character identity is switched on per book: the recorded run is of a switched book.
+        book.ok("enable_character_identity", json!({}));
         let reading = r(&book.run["artifacts"]["reading_book"]);
         book.accept(&[reading]);
         book

@@ -452,6 +452,8 @@ fn blocks<'a>(c1: &'a str, c2: &'a str) -> Vec<BlockSpec<'a>> {
 #[test]
 fn slice_mode_grants_only_slices_and_reuses_unchanged_chapters_across_revisions() {
     let mut book = Book::open(CHAPTERS, &blocks(C1, C2));
+    // One reconcile per chapter prefix belongs to a book switched to character identity.
+    book.ok("enable_character_identity", json!({}));
     assert!(
         book.work().get("analysis").is_none(),
         "no Cast processor, no analysis"
@@ -1204,5 +1206,354 @@ fn version_one_planning_is_byte_identical_to_the_previous_release() {
             expected.trim(),
             "{language}"
         );
+    }
+}
+
+// ------------------------------------------------------------------------
+// The features above do not depend on character identity: a book that is not
+// switched keeps them, with one book-wide reconcile, and the bounded reader
+// shows what `work` and the snapshot show.
+
+fn head(book: &Book) -> Value {
+    book.conductor.head("book", &[3], 131072).unwrap()
+}
+/// Every row of a collection, read two rows per page through its cursors.
+fn page_rows(book: &Book, collection: &str, chapter: Option<&str>) -> Vec<Value> {
+    let (mut rows, mut cursor) = (vec![], None);
+    loop {
+        let page = book
+            .conductor
+            .page(whisperbook_conductor::authority::PageQuery {
+                book_id: "book".into(),
+                revision: book.revision(),
+                collection: collection.into(),
+                chapter_id: chapter.map(str::to_owned),
+                cursor,
+                max_items: 2,
+                max_bytes: 131072,
+            })
+            .unwrap();
+        assert_eq!(page["reset_required"], false, "{collection}");
+        if collection == "work" {
+            assert_eq!(page["runnable"], book.work()["runnable"]);
+        }
+        rows.extend(page["items"].as_array().unwrap().iter().cloned());
+        if page["has_more"] == false {
+            return rows;
+        }
+        cursor = Some(serde_json::from_value(page["next_cursor"].clone()).unwrap());
+    }
+}
+/// Run and adopt the one pending request of `operation` for `chapter`
+/// (None: the book-wide reconcile); returns the request.
+fn run_one(book: &mut Book, operation: &str, chapter: Option<&str>) -> Value {
+    let request = book
+        .requests()
+        .into_iter()
+        .find(|r| r["request"]["operation_id"] == operation && r["chapter_id"] == json!(chapter))
+        .unwrap_or_else(|| panic!("{operation} {chapter:?} is not pending"));
+    let output = book.run_cast(&request);
+    let receipt = book.adopt(&request, &output);
+    assert!(receipt.accepted, "{:?}", receipt.error);
+    request
+}
+fn pending(book: &Book) -> Vec<(String, Value)> {
+    book.requests()
+        .iter()
+        .map(|r| {
+            (
+                r["request"]["operation_id"].as_str().unwrap().to_owned(),
+                r["chapter_id"].clone(),
+            )
+        })
+        .collect()
+}
+fn op(operation: &str, chapter: Option<&str>) -> (String, Value) {
+    (operation.to_owned(), json!(chapter))
+}
+
+/// docs/conductor-api.md#cast-analysis: a book that is not switched has one
+/// book-wide reconcile (`chapter_id` null) over every chapter's mention set
+/// once all exist, and every chapter is attributed against it. A switched
+/// book has one reconcile per chapter prefix. Switching changes the wanted
+/// keys from the next work view on; a result adopted for a key that is still
+/// wanted stays adopted, and no result is converted.
+#[test]
+fn reconcile_is_book_wide_until_the_book_is_switched() {
+    let mut book = Book::open(CHAPTERS, &blocks(C1, C2));
+    book.ok(
+        "set_cast_processor",
+        json!({"profile":cast_profile(),"capabilities":cast_capabilities(true)}),
+    );
+    run_one(&mut book, "cast.segment", Some("c1"));
+    run_one(&mut book, "cast.mentions", Some("c1"));
+    // Chapter 1 is analysed, chapter 2 is not: no reconcile yet.
+    assert_eq!(pending(&book), [op("cast.segment", Some("c2"))]);
+    run_one(&mut book, "cast.segment", Some("c2"));
+    let m2 = run_one(&mut book, "cast.mentions", Some("c2"));
+    // One reconcile, for the book, over both mention sets in reading order.
+    assert_eq!(pending(&book), [op("cast.reconcile", None)]);
+    let reconcile = book.requests()[0].clone();
+    let sets = reconcile["request"]["payload"]["mention_sets"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(sets.len(), 2);
+    assert_eq!(sets[1]["schema_id"], "whisperbook.mentions");
+    assert_eq!(m2["chapter_id"], "c2");
+    let whole = run_one(&mut book, "cast.reconcile", None);
+    // Every chapter is attributed against that one result.
+    assert_eq!(
+        pending(&book),
+        [
+            op("cast.attribute", Some("c1")),
+            op("cast.attribute", Some("c2"))
+        ]
+    );
+    let candidates = book
+        .requests()
+        .iter()
+        .map(|r| r["request"]["payload"]["cast_candidates"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(candidates[0], candidates[1]);
+    let book_wide_c1 = book.requests()[0].clone();
+    let attributed_c2 = run_one(&mut book, "cast.attribute", Some("c2"));
+    assert_eq!(book.ready().len(), 1);
+    assert_eq!(book.ready()[0]["chapter_id"], "c2");
+
+    // Switched: chapter 1 now wants the reconcile of its own prefix. The
+    // book-wide result has the key of chapter 2's prefix (the same mention
+    // sets), so it stays adopted, and so does chapter 2's attribution.
+    book.ok("enable_character_identity", json!({}));
+    assert_eq!(pending(&book), [op("cast.reconcile", Some("c1"))]);
+    assert_eq!(book.ready().len(), 1);
+    assert_eq!(book.ready()[0]["chapter_id"], "c2");
+    assert_eq!(
+        book.ready()[0]["cast_candidates"],
+        attributed_c2["request"]["payload"]["cast_candidates"]
+    );
+    let prefix = book.requests()[0].clone();
+    assert_eq!(
+        prefix["request"]["payload"]["mention_sets"],
+        json!([sets[0]])
+    );
+    assert_ne!(prefix["derivation_key"], whole["derivation_key"]);
+    // Chapter 1's attribution against the book-wide candidates is no longer wanted.
+    let output = book.run_cast(&book_wide_c1);
+    let stale = book.adopt(&book_wide_c1, &output);
+    assert!(!stale.accepted);
+    assert_eq!(stale.error.unwrap()["code"], "conflict");
+    run_one(&mut book, "cast.reconcile", Some("c1"));
+    assert_eq!(pending(&book), [op("cast.attribute", Some("c1"))]);
+    assert_ne!(
+        book.requests()[0]["derivation_key"],
+        book_wide_c1["derivation_key"]
+    );
+    run_one(&mut book, "cast.attribute", Some("c1"));
+    assert!(book.requests().is_empty());
+    assert_eq!(
+        book.ready()
+            .iter()
+            .map(|r| r["chapter_id"].clone())
+            .collect::<Vec<_>>(),
+        ["c1", "c2"]
+    );
+
+    // From the start: a book that is not switched runs one reconcile, a
+    // switched book one per chapter.
+    for switched in [false, true] {
+        let mut book = Book::open(CHAPTERS, &blocks(C1, C2));
+        if switched {
+            book.ok("enable_character_identity", json!({}));
+        }
+        book.ok(
+            "set_cast_processor",
+            json!({"profile":cast_profile(),"capabilities":cast_capabilities(true)}),
+        );
+        let reconciles = book
+            .drain()
+            .into_iter()
+            .filter(|(operation, _)| operation == "cast.reconcile")
+            .map(|(_, chapter)| chapter)
+            .collect::<Vec<_>>();
+        if switched {
+            assert_eq!(reconciles, ["c1", "c2"]);
+        } else {
+            assert_eq!(reconciles, ["book"]);
+        }
+        assert_eq!(book.ready().len(), 2);
+    }
+}
+
+/// The bounded reader's analysis pages are the rows of the work view's
+/// `analysis.requests` and `analysis.ready`, and head counts them.
+#[test]
+fn analysis_pages_and_head_counts_are_those_of_the_work_view() {
+    let mut book = Book::open(CHAPTERS, &blocks(C1, C2));
+    // No Cast processor: nothing planned, empty pages.
+    assert_eq!(head(&book)["counts"]["analysis_requests"], 0);
+    assert!(page_rows(&book, "analysis_requests", None).is_empty());
+    assert!(page_rows(&book, "analysis_ready", None).is_empty());
+    book.ok(
+        "set_cast_processor",
+        json!({"profile":cast_profile(),"capabilities":cast_capabilities(true)}),
+    );
+    let check = |book: &Book| {
+        let work = book.work();
+        let (requests, ready) = (
+            work["analysis"]["requests"].as_array().unwrap(),
+            work["analysis"]["ready"].as_array().unwrap(),
+        );
+        assert_eq!(&page_rows(book, "analysis_requests", None), requests);
+        assert_eq!(&page_rows(book, "analysis_ready", None), ready);
+        let counts = head(book)["counts"].clone();
+        assert_eq!(counts["analysis_requests"], requests.len());
+        assert_eq!(counts["analysis_ready"], ready.len());
+        // A chapter filter keeps that chapter's rows; the book-wide reconcile names none.
+        for chapter in ["c1", "c2"] {
+            let of = |rows: &[Value]| {
+                rows.iter()
+                    .filter(|r| r["chapter_id"] == chapter)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                page_rows(book, "analysis_requests", Some(chapter)),
+                of(requests)
+            );
+            assert_eq!(page_rows(book, "analysis_ready", Some(chapter)), of(ready));
+        }
+        (requests.len(), ready.len())
+    };
+    // Two segment requests, each complete with its grants.
+    assert_eq!(check(&book), (2, 0));
+    assert!(page_rows(&book, "analysis_requests", None)
+        .iter()
+        .all(|r| r["request"]["input_artifacts"]
+            == json!([r["request"]["payload"]["chapter_slice"]])));
+    for (operation, chapter) in [
+        ("cast.segment", Some("c1")),
+        ("cast.mentions", Some("c1")),
+        ("cast.segment", Some("c2")),
+        ("cast.mentions", Some("c2")),
+    ] {
+        run_one(&mut book, operation, chapter);
+        check(&book);
+    }
+    // The book-wide reconcile is a row of the unfiltered page only.
+    assert_eq!(check(&book), (1, 0));
+    assert_eq!(
+        page_rows(&book, "analysis_requests", None)[0]["chapter_id"],
+        Value::Null
+    );
+    run_one(&mut book, "cast.reconcile", None);
+    assert_eq!(check(&book), (2, 0));
+    run_one(&mut book, "cast.attribute", Some("c1"));
+    assert_eq!(check(&book), (1, 1));
+    run_one(&mut book, "cast.attribute", Some("c2"));
+    assert_eq!(check(&book), (0, 2));
+}
+
+/// An indivisible row that cannot fit the byte budget is `resource_exhausted`,
+/// never cut: the book-wide reconcile of twelve chapters names twelve mention
+/// sets twice (payload and grants) and exceeds the smallest budget.
+#[test]
+fn an_analysis_request_larger_than_the_budget_is_refused_whole() {
+    let ids = (1..=12)
+        .map(|i| (format!("c{i}"), format!("b{i}")))
+        .collect::<Vec<_>>();
+    let lists = ids.iter().map(|(_, b)| [b.as_str()]).collect::<Vec<_>>();
+    let chapters = ids
+        .iter()
+        .zip(&lists)
+        .map(|((c, _), list)| (c.as_str(), &list[..]))
+        .collect::<Vec<_>>();
+    let blocks = ids
+        .iter()
+        .map(|(_, b)| -> BlockSpec { (b.as_str(), C1, &[]) })
+        .collect::<Vec<_>>();
+    let mut book = Book::open(&chapters, &blocks);
+    book.ok(
+        "set_cast_processor",
+        json!({"profile":cast_profile(),"capabilities":cast_capabilities(true)}),
+    );
+    loop {
+        let requests = book.requests();
+        if requests[0]["request"]["operation_id"] == "cast.reconcile" {
+            assert_eq!(requests.len(), 1);
+            break;
+        }
+        for request in requests {
+            let output = book.run_cast(&request);
+            assert!(book.adopt(&request, &output).accepted);
+        }
+    }
+    let query = |max_bytes: usize| whisperbook_conductor::authority::PageQuery {
+        book_id: "book".into(),
+        revision: book.revision(),
+        collection: "analysis_requests".into(),
+        chapter_id: None,
+        cursor: None,
+        max_items: 64,
+        max_bytes,
+    };
+    let refused = book.conductor.page(query(4096)).unwrap_err();
+    assert_eq!(refused.code(), "resource_exhausted");
+    let page = book.conductor.page(query(131072)).unwrap();
+    assert_eq!(page["items"], book.work()["analysis"]["requests"]);
+    assert_eq!(page["items"][0]["chapter_id"], Value::Null);
+    assert_eq!(head(&book)["counts"]["analysis_requests"], 1);
+}
+
+/// `page(work)` is `work` for a book without windows: the same rows in the
+/// same order, with `required_features` for a version-2 Script, and nothing
+/// while the voice language policy withholds voice work. `head` reports the
+/// policy. None of this needs the book to be switched.
+#[test]
+fn page_work_is_work_for_a_version_2_script_and_under_a_withholding_policy() {
+    for switched in [false, true] {
+        let mut book = Book::open(LANGUAGE_CHAPTERS, &language_blocks());
+        if switched {
+            book.ok("enable_character_identity", json!({}));
+        }
+        let script = plan_language_script(&mut book, &["reading.block_language.v1"]);
+        assert_eq!(script.schema_version, 2);
+        book.accept(&script);
+        let check = |book: &Book, status: &str, rows: usize| {
+            let work = book.work();
+            let items = work["work"].as_array().unwrap();
+            assert_eq!(items.len(), rows, "{status}");
+            assert_eq!(&page_rows(book, "work", None), items, "{status}");
+            assert_eq!(&page_rows(book, "work", Some("c1")), items, "{status}");
+            let head = head(book);
+            assert_eq!(head["counts"]["work"], rows, "{status}");
+            assert_eq!(head["voice_language_policy"], work["voice_language_policy"]);
+            assert_eq!(head["voice_language_policy"]["status"], status);
+            assert_eq!(head.get("character_identity").is_some(), switched);
+            assert_eq!(head["script_mode"], "whole");
+        };
+        // Unverified: every voice.prepare of the version-2 Script names its feature.
+        check(&book, "unverified", 4);
+        assert!(page_rows(&book, "work", None)
+            .iter()
+            .all(|w| w["required_features"] == json!(["reading.block_language.v1"])));
+        // Supported, with passages read in the book language.
+        book.ok(
+            "set_voice_capabilities",
+            json!({"capabilities":voice_capabilities(&["en","fr"], Some(&["fr"]))}),
+        );
+        check(&book, "supported", 4);
+        // The voice cannot speak the book language: voice work is withheld.
+        book.ok(
+            "set_voice_capabilities",
+            json!({"capabilities":voice_capabilities(&["en"], None)}),
+        );
+        check(&book, "unsupported", 0);
+        // The snapshot of a book that is not switched carries the policy and
+        // nothing of identity.
+        let snap = book.conductor.observe("book", 0).unwrap().snapshot;
+        assert_eq!(snap["voice_language_policy"]["status"], "unsupported");
+        assert_eq!(snap.get("character_identity").is_some(), switched);
+        assert_eq!(snap.get("identity_proposals").is_some(), switched);
     }
 }

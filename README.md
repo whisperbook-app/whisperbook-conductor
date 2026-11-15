@@ -48,7 +48,24 @@ an indivisible oversized row returns `resource_exhausted`. Bounded command
 acknowledgements point to the complete original receipt in CAS, published and
 budget-checked before the SQLite commit. Window books reject legacy full
 `observe`/`work`; whole-Script books retain their existing snapshot and receipt
-bytes. Known fragment-inner Scripts and whole replacements of window chapters
+bytes.
+
+`head` and `page` also describe a book without windows as `work` and the
+snapshot do. `page(work)` returns the voice work of `work` for the same
+revision: the same rows in the same order (the order starts at the awaited
+chapter while playback waits for one), with `required_features` on a
+`voice.prepare` of a version-2 Script, and no row while the voice language
+policy withholds voice work. `head` carries `voice_language_policy` when the
+book has one, and `character_identity: true` when the book is switched to
+character identity. `page(identity_proposals)` returns a switched book's
+reached proposals in the snapshot's order and is empty for a book that is not
+switched. `page(analysis_requests)` and `page(analysis_ready)` return the rows
+of the work view's `analysis.requests` and `analysis.ready`; with a chapter
+filter, the rows of that chapter. `page(candidate_bindings)` returns the rows
+of `cast_snapshot.bindings`, which in a switched book is one row per candidate
+and analysis. The `head` counts of these collections are the numbers of their
+rows. In a window book these collections stay as they were: no policy, no
+proposals, no analysis rows. Known fragment-inner Scripts and whole replacements of window chapters
 must use manifest adoption. An unmarked Script with no known manifest retains
 legacy acceptance rules.
 
@@ -108,16 +125,16 @@ The initial host flow is:
    `input_artifacts` grants. Accept a `reading_book` and proposal artifacts using
    `accept_artifacts {artifacts,input_artifacts}`.
 2. Optionally accept characters explicitly using `accept_cast
-   {proposal,base_revision,characters:[{candidate_id,logical_character_id,aliases,confirmed_merge?}]}`.
+   {proposal,base_revision,characters:[{candidate_id,logical_character_id,aliases}]}`.
    The proposal's immutable `base_cast` must match the current cast snapshot;
    changing only its integer command revision cannot reconcile a stale proposal.
    Verified mention evidence is projected through its exact source map into
-   immutable source anchors on accepted characters. Mapping a candidate onto an
-   existing character is accepted only when their anchored lines overlap, or
-   with `confirmed_merge:true` from the listener; mapping it to a new id when
-   its lines are another character's is refused. Equal labels never bind.
-   Evidence-free manual identities remain legal and carry no invented anchors.
-   A Script may also name candidates nobody accepted (see "Character identity").
+   immutable source anchors on accepted characters. Each candidate is bound by
+   its candidate id, as under wire 1.1.0, and a Script names only candidates
+   whose id is bound. Evidence-free manual identities remain legal and carry
+   no invented anchors. A book switched to character identity accepts a cast
+   by anchored lines instead, takes `confirmed_merge` in an entry, and lets a
+   Script name candidates nobody accepted (see "Character identity").
 3. Accept each planned `script` artifact. Use snapshot `script_refs[chapter_id]`
    for rendering; these refer to effective, corrected scripts. Snapshot `script`
    is the last accepted base input. Accepted utterance IDs are stable hashes of
@@ -149,11 +166,17 @@ the same canonical key may be reused after a new equivalent preparation.
 adapter and version, and advertise the profile on all four Cast operations.
 `work` then adds `analysis:{mode,requests,ready}`, each request
 `{chapter_id|null,derivation_key,request}` with a complete dispatchable Request:
-per chapter `cast.segment` and `cast.mentions`; then per chapter N, in reading
-order, a `cast.reconcile` over the mention sets of chapters 1..=N (its
-`chapter_id` is N) and N's `cast.attribute` with those candidates. Chapter N's
-attribution therefore uses nothing from beyond chapter N, and an edit in a
-later chapter neither changes an earlier chapter's keys nor schedules work for it. The mode is `chapter_slice` when segment,
+per chapter `cast.segment` and `cast.mentions`; then reconcile, which follows
+the book. A book that is not switched to character identity gets one
+`cast.reconcile` for the whole book (`chapter_id` null) over every chapter's
+mention set, once all exist, and every chapter's `cast.attribute` uses its
+candidates. A switched book gets, per chapter N in reading order, a
+`cast.reconcile` over the mention sets of chapters 1..=N (its `chapter_id` is
+N) and N's `cast.attribute` with those candidates. Chapter N's attribution
+then uses nothing from beyond chapter N, and an edit in a later chapter
+neither changes an earlier chapter's keys nor schedules work for it. Switching
+a book changes the wanted keys from the next work view on: a result adopted
+for a key that is still wanted stays adopted, and no result is converted. The mode is `chapter_slice` when segment,
 mentions and attribute honour `cast.chapter_slice.v1` (on the pinned entry when
 it lists `features`), read `chapter_slice` and version-2 segmentation, attribute
 and reconcile read version-2 mentions, and outputs are version 2. Requests then
@@ -192,7 +215,62 @@ replacement text takes the language of the last byte it replaces. Voice
 
 ## Character identity
 
-Accepted characters are a register the Conductor keeps; cast candidates are
+Character identity is a property of a book (docs/adr/0018). `describe`
+advertises `conductor.character_identity.v1`: the token says that this
+Conductor can switch a book to the identity rules, not that any book is
+switched. A book is switched by one command, and stays switched.
+
+`enable_character_identity` has the payload `{}` and nothing else. It is an
+ordinary command: the `expected_revision` guard, one receipt, one event of the
+same type. Its result and its event payload are `{changed}`: `true` when this
+command switched the book, `false` when the book was already switched. A retry
+of the command id that switched the book returns that receipt and records no
+event. There is no command to switch a book back.
+
+The command is refused, and nothing changes:
+
+- on a window book (a book that has adopted a Script fragment): `unsupported`,
+  whatever its cast. A switched book in turn refuses `adopt_script_fragment`
+  with `unsupported`, so no book is both;
+- on a book whose accepted cast cannot be converted: `conflict`, naming
+  `cast_not_convertible`. That is a cast in which the anchors of one accepted
+  character hold those of another (at least half of each one's lines, in the
+  chapters both have lines in, are the other's). The command can be sent again
+  once the cast no longer has such a pair.
+
+Switching converts the accepted cast in the same command. Each accepted
+character becomes a register entry under its own id, with its voice, its
+aliases as the host's labels and its anchors, which stay published and are
+what recognises it; a character without anchors is recognised only through
+its bindings. Each binding of the by-id map becomes the binding of that
+candidate of the analysis it was accepted from; a candidate of another
+analysis with the same id is that character only when its lines hold the
+character's anchors. A line that was heard keeps its speaker, and a character
+keeps the voice of its first heard line unless the listener chose one. The
+speakers of lines not yet heard, the proposals and what is published are then
+recomputed from the rules.
+
+A book that is not switched behaves as under wire 1.1.0 for cast acceptance,
+speakers and publication:
+
+- `accept_cast` binds each candidate by its id; none of the identity rules
+  refuses or confirms a mapping;
+- no speaker id is derived: a Script names only candidates whose id is bound;
+- nothing is withheld by the listening horizon: a character shows the anchors
+  and aliases `accept_cast` gave it;
+- the snapshot and `head` carry no `character_identity`, the snapshot no
+  `identity_proposals`, and the stored state nothing of identity;
+- an `accept_cast` entry carrying `confirmed_merge`, whatever its value,
+  `merge_characters` and `separate_characters` are refused with `unsupported`;
+- cast analysis plans one book-wide reconcile (see above).
+
+Such a book keeps the other features of this release: cast analysis by
+chapter slice, Script version 2 with `voice_language_policy` and `read_as`,
+and the compact stored form.
+
+A switched book carries `character_identity: true` in snapshot version 2 and
+in `head`, and `identity_proposals` (possibly empty) in the snapshot. Its
+accepted characters are a register the Conductor keeps; cast candidates are
 derived and recomputed freely (docs/adr/0006). The rules live in the pure
 module `identity` and are applied by `authority::register`:
 
@@ -226,12 +304,15 @@ module `identity` and are applied by `authority::register`:
 - A speaker known only by descriptions is one identity per chapter, and is never
   asked about across chapters.
 - A line keeps the speaker it was heard as, and a character keeps the voice it
-  was first heard in, until the listener chooses another with `set_voice`.
+  was first heard in, until the listener chooses another with `set_voice`. The
+  narrator likewise keeps the voice of the first heard line read in it, and
+  unattributed lines are read in the narrator's voice while `unknown` has none
+  of its own. In a book that is not switched each line keeps the voice its
+  Script suggests unless the listener set its speaker's voice, as under 1.1.0.
 
 Identities are recomputed only when an input changes (a reading or Script is
 accepted, or the cast changes), each mention resolved once per pass. A database
-from before these rules keeps the speakers its Scripts resolved by candidate id.
-`describe` advertises `conductor.character_identity.v1` for these extensions.
+written by release 1.1.x opens as it is; its books are not switched.
 
 ## Corrections and listening
 
@@ -359,4 +440,4 @@ Implementation release 1.0.2 avoids cloning the loaded book state before applyin
 
 Implementation release 1.0.3 reuses verified immutable anchor inputs only within one `accept_cast` command. Full ArtifactRef keys retain schema/media/length distinctions; first-match ID and source-map indexes preserve original evidence order, duplicate behavior and errors. All source-map, UTF-8, quote, context and original-source checks remain in place for every anchor. A 128 MiB serialized-input and index budget evicts oldest entries or bypasses oversized entries without rejecting otherwise valid inputs; caller-owned immutable data stays valid after eviction. Cached data is discarded when the command returns, and subsequent commands verify bytes again. No anchors or evidence are dropped, and the published planner execution identity remains 1.0.0.
 
-Implementation release 1.2.0 adds cast analysis by chapter slice, per-utterance language, character identity and the listening horizon (proposed wire 1.2.0, see above) on top of 1.1.2: the Script windows release 1.1.0, the bounded window reads and planning locator of 1.1.1, and the shared verified graph of 1.1.2. These features apply to whole-Script books and are not available in window books yet. A window book keeps the rules of 1.1.0: it refuses the commands and version-2 artifacts of these features, plans no cast analysis and derives no identities, and a book that already uses them cannot adopt a Script fragment. The pure planner keeps its published execution identity `1.0.0`; the new behaviour is selected by required features, not by that version. The check that accepted artefacts only grow keeps a copy of the earlier reference list alone, so a command still applies without cloning the loaded reading. Cast acceptance and the identity passes resolve evidence through the verified inputs of 1.0.3, one cache per pass, so an input that many evidence entries cite is read and verified once per pass. The verified graph of `accept_artifacts` (1.1.2) is separate from those inputs: it checks the command's grants and keeps no dependency bytes, so an identity pass that follows in the same command reads its inputs again, as it did before. `conductor.plan` keeps the full-closure checks of 1.1.2 for every reference a request grants, and still accepts a request that grants its payload references alone.
+Implementation release 1.2.0 adds cast analysis by chapter slice, per-utterance language, character identity and the listening horizon (proposed wire 1.2.0, see above) on top of 1.1.2: the Script windows release 1.1.0, the bounded window reads and planning locator of 1.1.1, and the shared verified graph of 1.1.2. Character identity applies to a book only after `enable_character_identity` switched it; a book that is not switched accepts its cast by candidate id as release 1.1.x does and stores nothing of identity. These features apply to whole-Script books and are not available in window books yet. A window book keeps the rules of 1.1.0: it refuses the commands and version-2 artifacts of these features and the switch to character identity, plans no cast analysis and derives no identities, and a book that already uses them, or is switched, cannot adopt a Script fragment. The pure planner keeps its published execution identity `1.0.0`; the new behaviour is selected by required features, not by that version. The check that accepted artefacts only grow keeps a copy of the earlier reference list alone, so a command still applies without cloning the loaded reading. Cast acceptance and the identity passes resolve evidence through the verified inputs of 1.0.3, one cache per pass, so an input that many evidence entries cite is read and verified once per pass. The verified graph of `accept_artifacts` (1.1.2) is separate from those inputs: it checks the command's grants and keeps no dependency bytes, so an identity pass that follows in the same command reads its inputs again, as it did before. `conductor.plan` keeps the full-closure checks of 1.1.2 for every reference a request grants, and still accepts a request that grants its payload references alone.

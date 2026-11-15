@@ -123,6 +123,8 @@ impl Book {
             "open_book",
             json!({"source_snapshot":source,"profile":profile(),"input_artifacts":grants}),
         );
+        // Character identity is switched on per book: these tests exercise it.
+        book.ok("enable_character_identity", json!({}));
         book.accept(&reading);
         book
     }

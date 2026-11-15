@@ -1,4 +1,7 @@
-//! The authority's side of character identity (docs/adr/0006). It resolves
+//! The authority's side of character identity (docs/adr/0006), for a book
+//! switched to it by `enable_character_identity` (docs/adr/0018). A book that
+//! is not switched binds its cast by candidate id (src/authority_windows.rs)
+//! and records nothing here. For a switched book this module resolves
 //! cast evidence and the listening horizon from durable state and the store,
 //! runs the pure rules of `crate::identity`, and records what they decide:
 //! which identity each candidate speaks as, which candidates stay derived, and
@@ -42,9 +45,10 @@ pub(super) const NOT_CHARACTERS: [&str; 2] = ["narrator", "unknown"];
 /// 3 keeps the narrator's heard voice.
 pub(super) const IDENTITY_VERSION: u32 = 3;
 
-/// Identity register and derived cast view, private to the Conductor and
-/// stripped from snapshots. Additive: an older database deserialises to the
-/// default (version 0) and is migrated on its next command.
+/// Identity register and derived cast view of a book switched to character
+/// identity, private to the Conductor and stripped from snapshots. A book that
+/// is not switched keeps the default (version 0, nothing recorded), which is
+/// not stored, so its stored state has the bytes of 1.1.0.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct IdentityState {
     #[serde(default)]
@@ -97,11 +101,20 @@ pub(super) struct IdentityState {
     pub stale: bool,
 }
 impl IdentityState {
-    pub fn new() -> Self {
-        Self {
-            version: IDENTITY_VERSION,
-            ..Self::default()
-        }
+    /// Nothing recorded: the state of a book that is not switched.
+    pub fn is_blank(&self) -> bool {
+        self.version == 0
+            && self.register.is_empty()
+            && self.heard_speakers.is_empty()
+            && self.redirects.is_empty()
+            && self.heard_narrator_voice_id.is_none()
+            && self.bindings.is_empty()
+            && self.inherited.is_empty()
+            && self.speakers.is_empty()
+            && self.derived.is_empty()
+            && self.proposals.is_empty()
+            && self.unpublished.is_empty()
+            && !self.stale
     }
 }
 
@@ -831,11 +844,76 @@ pub(super) fn covered(s: &BookState, u: &Utterance, kind: &str) -> bool {
     })
 }
 
-/// Bring an older database up to date.
-/// - Version 0 (before these rules): every accepted character gets a register
-///   entry (accepted explicitly, heard when one of its lines has heard
-///   evidence, its heard voice frozen at the current voice of its first heard
-///   line), and every heard line remembers its speaker.
+/// A command of the identity rules sent to a book that is not switched.
+pub(super) fn not_switched(what: &str) -> Error {
+    Error::domain(
+        "unsupported_character_identity",
+        format!(
+            "{what} needs a book switched by enable_character_identity; this book is not switched"
+        ),
+    )
+}
+
+/// Switch a book to the identity rules, converting the cast it has accepted
+/// by candidate id (docs/conductor-api.md#character-identity, Conversion):
+/// - every accepted character gets a register entry under its own id. Its
+///   aliases stay the host's labels and its anchors stay published; they are
+///   what recognises it. It is heard when one of its lines has heard
+///   evidence, and then keeps the voice of its first heard line unless the
+///   listener chose one; every heard line remembers its speaker;
+/// - every binding of the by-id map becomes the explicit binding of that
+///   candidate of the analysis it was accepted from. A candidate of another
+///   analysis with the same id is no longer that character by its id;
+/// - the narrator keeps the voice of its first heard line.
+///
+/// Nothing else is stored: the caller recomputes the derived view. I4 refuses
+/// a new id for a candidate whose lines hold an accepted character, so a cast
+/// in which the anchors of one accepted character hold those of another is
+/// refused as a whole, before anything is written.
+pub(super) fn convert(s: &mut BookState, store: Option<&Store>) -> Result<()> {
+    let accepted = s
+        .characters
+        .values()
+        .filter(|c| !NOT_CHARACTERS.contains(&c.logical_character_id.as_str()))
+        .filter(|c| !c.anchors.is_empty())
+        .collect::<Vec<_>>();
+    if let Some(reading) = s.reading.as_ref().filter(|_| accepted.len() > 1) {
+        let mut inputs = AnchorInputs::new(super::store_required(store)?);
+        let docs = Docs::new(&mut inputs);
+        let placer = Placer::new(reading, &docs)?;
+        let lines = accepted
+            .iter()
+            .map(|c| c.anchors.iter().map(|a| placer.anchor(a)).collect())
+            .collect::<Vec<Vec<Line>>>();
+        for (i, first) in lines.iter().enumerate() {
+            for (j, second) in lines.iter().enumerate().skip(i + 1) {
+                if identity::overlap(first, second).holds() {
+                    return Err(Error::domain(
+                        "cast_not_convertible",
+                        format!(
+                            "the anchors of {} hold those of {}",
+                            accepted[i].logical_character_id, accepted[j].logical_character_id
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    commit_accepted(s);
+    pair_bindings(s);
+    keep_narrator_voice(s);
+    s.identity.version = IDENTITY_VERSION;
+    s.identity.stale = true;
+    s.character_identity = true;
+    Ok(())
+}
+
+/// Bring the identity state of a switched book up to date. Conversion writes
+/// the current version, so this only acts on a state written before it:
+/// - Version 0: every accepted character gets a register entry (accepted
+///   explicitly, heard when one of its lines has heard evidence, its heard
+///   voice frozen at the current voice of its first heard line), and every
+///   heard line remembers its speaker.
 /// - Versions 0 and 1 bound candidates by id alone: each binding becomes a
 ///   binding of that candidate of the analysis it was accepted from, and each
 ///   Script line that resolved through an id-only binding to another analysis
@@ -849,9 +927,21 @@ pub(super) fn migrate(s: &mut BookState, store: Option<&Store>) -> Result<()> {
         return Ok(());
     };
     if s.identity.version < 2 {
-        migrate_bindings(s, store)?;
+        if s.identity.version == 0 {
+            commit_accepted(s);
+        }
+        pair_bindings(s);
+        inherit_bindings(s, store);
     }
     // Version 3: the narrator keeps the voice of the first heard line read in it.
+    keep_narrator_voice(s);
+    s.identity.version = IDENTITY_VERSION;
+    s.identity.stale = true;
+    Ok(())
+}
+/// The narrator keeps the voice of the first heard line read in it, unless
+/// the listener chose one.
+fn keep_narrator_voice(s: &mut BookState) {
     if s.identity.heard_narrator_voice_id.is_none() && !voice_chosen(s, "narrator") {
         s.identity.heard_narrator_voice_id = s
             .utterances
@@ -861,9 +951,6 @@ pub(super) fn migrate(s: &mut BookState, store: Option<&Store>) -> Result<()> {
             })
             .map(|u| u.voice_id.clone());
     }
-    s.identity.version = IDENTITY_VERSION;
-    s.identity.stale = true;
-    Ok(())
 }
 /// The listener set this speaker's voice.
 pub(super) fn voice_chosen(s: &BookState, id: &str) -> bool {
@@ -874,42 +961,45 @@ pub(super) fn voice_chosen(s: &BookState, id: &str) -> bool {
 pub(super) fn in_narrator_voice(s: &BookState, speaker: &str) -> bool {
     speaker == "narrator" || (speaker == "unknown" && !voice_chosen(s, "unknown"))
 }
-/// Versions 0 and 1: register entries and candidate bindings.
-fn migrate_bindings(s: &mut BookState, store: &Store) -> Result<()> {
-    if s.identity.version == 0 {
-        for (id, c) in &s.characters {
-            if NOT_CHARACTERS.contains(&id.as_str()) || s.identity.register.contains_key(id) {
-                continue;
-            }
-            let first = s
-                .utterances
-                .iter()
-                .find(|u| &u.logical_character_id == id && heard(u));
-            s.identity.register.insert(
-                id.clone(),
-                RegisterEntry {
-                    committed_by: "accepted".into(),
-                    heard: first.is_some(),
-                    heard_voice_id: first
-                        .filter(|_| c.voice_id.is_none())
-                        .map(|u| u.voice_id.clone()),
-                    ..RegisterEntry::default()
-                },
-            );
+/// A register entry for every accepted character that has none, and the
+/// speaker of every heard line.
+fn commit_accepted(s: &mut BookState) {
+    for (id, c) in &s.characters {
+        if NOT_CHARACTERS.contains(&id.as_str()) || s.identity.register.contains_key(id) {
+            continue;
         }
-        for u in &s.utterances {
-            if heard(u)
-                && !NOT_CHARACTERS.contains(&u.logical_character_id.as_str())
-                && s.characters.contains_key(&u.logical_character_id)
-                && !covered(s, u, "speaker")
-            {
-                s.identity
-                    .heard_speakers
-                    .entry(u.logical_utterance_id.clone())
-                    .or_insert_with(|| u.logical_character_id.clone());
-            }
+        let first = s
+            .utterances
+            .iter()
+            .find(|u| &u.logical_character_id == id && heard(u));
+        s.identity.register.insert(
+            id.clone(),
+            RegisterEntry {
+                committed_by: "accepted".into(),
+                heard: first.is_some(),
+                heard_voice_id: first
+                    .filter(|_| c.voice_id.is_none())
+                    .map(|u| u.voice_id.clone()),
+                ..RegisterEntry::default()
+            },
+        );
+    }
+    for u in &s.utterances {
+        if heard(u)
+            && !NOT_CHARACTERS.contains(&u.logical_character_id.as_str())
+            && s.characters.contains_key(&u.logical_character_id)
+            && !covered(s, u, "speaker")
+        {
+            s.identity
+                .heard_speakers
+                .entry(u.logical_utterance_id.clone())
+                .or_insert_with(|| u.logical_character_id.clone());
         }
     }
+}
+/// Each binding of the by-id map as the binding of that candidate of the
+/// analysis it was accepted from.
+fn pair_bindings(s: &mut BookState) {
     for (candidate, id) in &s.candidate_bindings {
         if let Some(artifact) = s.candidate_proposals.get(candidate) {
             s.identity
@@ -922,6 +1012,10 @@ fn migrate_bindings(s: &mut BookState, store: &Store) -> Result<()> {
                 });
         }
     }
+}
+/// Script lines that resolved through an id-only binding to another analysis
+/// than the one it was accepted from keep that speaker, unpublished.
+fn inherit_bindings(s: &mut BookState, store: &Store) {
     let mut inputs = AnchorInputs::new(store);
     let docs = Docs::new(&mut inputs);
     for script in s.scripts.values() {
@@ -940,7 +1034,6 @@ fn migrate_bindings(s: &mut BookState, store: &Store) -> Result<()> {
             }
         }
     }
-    Ok(())
 }
 
 /// Recompute the derived view if one of its inputs changed.

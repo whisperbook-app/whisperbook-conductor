@@ -66,9 +66,14 @@ struct AdoptFragment {
 
 // ---------------------------------------------------------------------------
 // A window book keeps the rules of 1.1.0. Cast analysis, Script version 2 with
-// the voice language policy, and character identity belong to whole-Script
-// books: here a command that asks for one is refused, and what they derive is
-// absent. Nothing below defines how they would combine with windows.
+// the voice language policy, and the switch to character identity belong to
+// whole-Script books: here a command that asks for one is refused, and what
+// they derive is absent. Nothing below defines how they would combine with
+// windows.
+//
+// The cast rules of 1.1.0 (`accepted_speaker`, `accept_cast`, `set_voice`) are
+// those of every book that is not switched to character identity, with or
+// without windows; a window book is never switched.
 
 /// The book features a window book can require in `request_work`.
 pub(super) const BOOK_FEATURES: [&str; 3] = [
@@ -87,13 +92,16 @@ pub(super) fn whole_script_only(command_type: &str) -> Option<&'static str> {
     match command_type {
         "set_cast_processor" | "adopt_analysis" => Some("cast analysis"),
         "set_voice_capabilities" => Some("the voice language policy"),
-        "merge_characters" | "separate_characters" => Some("character identity"),
+        "enable_character_identity" | "merge_characters" | "separate_characters" => {
+            Some("character identity")
+        }
         _ => None,
     }
 }
 /// What a book without windows already holds of those features, if anything:
 /// such a book cannot adopt a fragment. Accepted characters and what was heard
-/// carry over as they are; the identity rules stop applying to them.
+/// carry over as they are. (A book switched to character identity is refused
+/// before this is asked.)
 pub(super) fn whole_script_state(s: &BookState) -> Option<&'static str> {
     if s.cast_processor.is_some() || !s.analyses.is_empty() {
         Some("cast analysis")
@@ -111,8 +119,9 @@ pub(super) fn whole_script_state(s: &BookState) -> Option<&'static str> {
         None
     }
 }
-/// The speaker of one base Script line and the voice the listener set for it:
-/// a candidate speaks as the character its id was accepted as.
+/// A book that is not switched: the speaker of one base Script line and the
+/// voice the listener set for it. A candidate speaks as the character its id
+/// was accepted as.
 pub(super) fn accepted_speaker(
     s: &BookState,
     item: &Value,
@@ -131,8 +140,10 @@ pub(super) fn accepted_speaker(
     let voice = s.characters.get(&speaker).and_then(|c| c.voice_id.clone());
     Ok((speaker, voice))
 }
-/// accept_cast: each candidate is bound by its id, with its verified evidence
-/// as anchors. No identity is derived, merged or checked by anchored lines.
+/// accept_cast of a book that is not switched: each candidate is bound by its
+/// id, with its verified evidence as anchors. No identity is derived, merged
+/// or checked by anchored lines, and `confirmed_merge` is refused, whatever
+/// its value.
 pub(super) fn accept_cast(
     state: &mut BookState,
     p: Cast,
@@ -143,8 +154,12 @@ pub(super) fn accept_cast(
 ) -> Result<Value> {
     let mut seen = BTreeSet::new();
     for binding in p.characters {
-        if binding.confirmed_merge {
-            return Err(not_available("character identity (confirmed_merge)"));
+        if binding.confirmed_merge.is_some() {
+            return Err(if state.windows.is_some() {
+                not_available("character identity (confirmed_merge)")
+            } else {
+                register::not_switched("accept_cast confirmed_merge")
+            });
         }
         if !candidates.contains(binding.candidate_id.as_str())
             || !seen.insert(binding.candidate_id.clone())
@@ -196,7 +211,10 @@ pub(super) fn accept_cast(
     store.write_json(&cast_snapshot(state))?;
     Ok(json!({"cast_snapshot":cast_snapshot(state)}))
 }
-/// set_voice: the voice of the lines of exactly this speaker with current coverage.
+/// set_voice of a book that is not switched: the voice of the lines of exactly
+/// this speaker (in a window book, of those with current coverage). A line of
+/// a version-2 Script keeps its own render language, which a window book
+/// never has.
 pub(super) fn set_voice(state: &mut BookState, p: Voice, store: Option<&Store>) -> Result<Value> {
     if !["narrator", "unknown"].contains(&p.logical_character_id.as_str())
         && !state.characters.contains_key(&p.logical_character_id)
@@ -230,13 +248,23 @@ pub(super) fn set_voice(state: &mut BookState, p: Voice, store: Option<&Store>) 
             );
         }
     }
+    let windowed = state.windows.is_some();
+    let rule = if windowed { None } else { read_as_rule(state)? };
     for u in &mut state.utterances {
         if u.logical_character_id == p.logical_character_id {
             let Some(binding) = bindings.get(&u.chapter_id) else {
                 continue;
             };
             u.voice_id = p.voice_id.clone();
-            u.voice_binding = binding.clone();
+            u.voice_binding = match state.scripts.get(&u.chapter_id) {
+                Some(script) if !windowed => crate::language::utterance_binding(
+                    binding.clone(),
+                    script,
+                    &u.script_utterance_id,
+                    rule.as_ref(),
+                )?,
+                _ => binding.clone(),
+            };
             refresh_wanted(u, &state.profile)?;
             affected.push(u.logical_utterance_id.clone());
         }
