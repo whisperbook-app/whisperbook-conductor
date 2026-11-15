@@ -2,10 +2,17 @@
 //! cast evidence and the listening horizon from durable state and the store,
 //! runs the pure rules of `crate::identity`, and records what they decide:
 //! which identity each candidate speaks as, which candidates stay derived, and
-//! the merge proposals for the listener. Durable here: why each accepted
-//! character exists, whether and in which voice it was first heard, its
-//! chapter scope, the listener's "not the same" answers, confirmed merges and
-//! the speaker each heard line was heard as. Everything else is recomputed.
+//! the merge proposals for the listener.
+//!
+//! Durable: why each accepted character exists, whether and in which voice it
+//! was first heard, its chapter scope, the anchors it is recognised by, the
+//! listener's "not the same" answers, confirmed merges, explicit bindings of
+//! one candidate of one analysis, and the speaker each heard line was heard
+//! as. Everything else is derived, and recomputed only when one of its inputs
+//! changes (a reading or Script is accepted, or the cast changes): the derived
+//! view is a function of durable state, never of when it was last computed.
+//! The horizon is the end of the furthest line with heard evidence; it only
+//! grows, and seeking does not move it.
 use super::{arr, decode, field_str, Anchor, BookState, Utterance};
 use crate::{
     artifact::{key, ArtifactRef, Store},
@@ -20,14 +27,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     rc::Rc,
 };
 
 /// Speakers that are never characters.
 pub(super) const NOT_CHARACTERS: [&str; 2] = ["narrator", "unknown"];
-/// Version of the identity state; 0 is a database from before these rules.
-pub(super) const IDENTITY_VERSION: u32 = 1;
+/// Version of the identity state: 0 is a database from before these rules;
+/// 1 bound candidates by id alone; 2 binds one candidate of one analysis.
+pub(super) const IDENTITY_VERSION: u32 = 2;
 
 /// Identity register and derived cast view, private to the Conductor and
 /// stripped from snapshots. Additive: an older database deserialises to the
@@ -47,6 +55,17 @@ pub(super) struct IdentityState {
     /// Durable: listener-confirmed merges, published as cast_snapshot redirects.
     #[serde(default)]
     pub redirects: Vec<Redirect>,
+    /// Durable: explicit bindings of one candidate of one analysis
+    /// (`sha256 \u{1f} candidate_id`), published as cast_snapshot bindings. A
+    /// candidate id alone is only a name and never binds.
+    #[serde(default)]
+    pub bindings: BTreeMap<String, Binding>,
+    /// Durable, never published: what a database from before these rules
+    /// resolved by candidate id alone, pinned at upgrade to the analyses its
+    /// Scripts used then (`sha256 \u{1f} candidate_id` -> character), so no
+    /// line changes speaker on upgrade.
+    #[serde(default)]
+    pub inherited: BTreeMap<String, String>,
     /// Derived: `chapter \u{1f} candidate_id` -> the identity that candidate
     /// speaks as in that chapter's accepted Script (accepted or derived id).
     #[serde(default)]
@@ -54,9 +73,12 @@ pub(super) struct IdentityState {
     /// Derived: identities no listener has heard or acted on, by derived id.
     #[serde(default)]
     pub derived: BTreeMap<String, DerivedIdentity>,
-    /// Derived: merge proposals, including those not yet reachable.
+    /// Derived: merge proposals, including those not yet reached.
     #[serde(default)]
     pub proposals: Vec<StoredProposal>,
+    /// The derived view must be recomputed: one of its inputs changed.
+    #[serde(default)]
+    pub stale: bool,
 }
 impl IdentityState {
     pub fn new() -> Self {
@@ -86,6 +108,10 @@ pub(super) struct RegisterEntry {
     /// Characters the listener said are someone else.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub distinct_from: BTreeSet<String>,
+    /// Anchors it is recognised by but that are not published: the lines it
+    /// was committed with that the listener had not reached yet (R5, shown).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub match_anchors: Vec<Anchor>,
 }
 impl RegisterEntry {
     pub fn committed(by: &str) -> Self {
@@ -100,6 +126,12 @@ impl RegisterEntry {
 pub(super) struct Redirect {
     pub from_logical_character_id: String,
     pub to_logical_character_id: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Binding {
+    pub cast_candidates: ArtifactRef,
+    pub candidate_id: String,
+    pub logical_character_id: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -129,7 +161,7 @@ pub(super) struct StoredProposal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     pub evidence: Vec<ProposalLine>,
-    /// Shown only once the listener has passed it (R5).
+    /// Shown only once the listener has heard past it (R5).
     pub known_at: Position,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,56 +172,138 @@ pub(super) struct ProposalLine {
 
 // ---------------------------------------------------------------- reading
 
-/// Store reads for one pass, each artifact parsed once.
+/// One reading_book indexed for resolving mentions to source anchors.
+struct ReadingIndex {
+    reading: Rc<Value>,
+    blocks: HashMap<String, usize>,
+    /// Reading block -> (reading range, raw range, raw block index).
+    maps: HashMap<String, Vec<(TextRange, TextRange, usize)>>,
+    raw: Rc<Value>,
+    source: Rc<str>,
+}
+
+/// (mentions sha256, mention id).
+type MentionKey = (String, String);
+
+/// Store reads for one pass, each artifact parsed and indexed once.
 pub(super) struct Docs<'a> {
     store: &'a Store,
-    json: RefCell<BTreeMap<String, Rc<Value>>>,
-    text: RefCell<BTreeMap<String, Rc<str>>>,
-    binds: RefCell<BTreeMap<String, bool>>,
+    json: RefCell<HashMap<String, Rc<Value>>>,
+    readings: RefCell<HashMap<String, Rc<ReadingIndex>>>,
+    mentions: RefCell<HashMap<String, Rc<HashMap<String, usize>>>>,
+    candidates: RefCell<HashMap<String, Rc<HashMap<String, usize>>>>,
+    binds: RefCell<HashMap<String, bool>>,
+    resolved: RefCell<HashMap<MentionKey, Option<Rc<Resolved>>>>,
 }
 impl<'a> Docs<'a> {
-    pub fn store(&self) -> &'a Store {
-        self.store
-    }
     pub fn new(store: &'a Store) -> Self {
         Self {
             store,
             json: RefCell::default(),
-            text: RefCell::default(),
+            readings: RefCell::default(),
+            mentions: RefCell::default(),
+            candidates: RefCell::default(),
             binds: RefCell::default(),
+            resolved: RefCell::default(),
         }
     }
+    pub fn store(&self) -> &'a Store {
+        self.store
+    }
     pub fn json(&self, r: &ArtifactRef) -> Result<Rc<Value>> {
-        if let Some(v) = self.json.borrow().get(&r.sha256) {
-            return Ok(v.clone());
+        let cached = self.json.borrow().get(&r.sha256).cloned();
+        if let Some(v) = cached {
+            return Ok(v);
         }
         let v = Rc::new(self.store.json(r, std::slice::from_ref(r))?);
         self.json.borrow_mut().insert(r.sha256.clone(), v.clone());
         Ok(v)
     }
-    fn text(&self, r: &ArtifactRef) -> Result<Rc<str>> {
-        if let Some(v) = self.text.borrow().get(&r.sha256) {
-            return Ok(v.clone());
+    fn reading(&self, sha: &str, reading: Rc<Value>) -> Result<Rc<ReadingIndex>> {
+        let cached = self.readings.borrow().get(sha).cloned();
+        if let Some(v) = cached {
+            return Ok(v);
         }
-        let bytes = self.store.read(r, std::slice::from_ref(r))?;
-        let text: Rc<str> = std::str::from_utf8(&bytes)
+        let raw = self.json(&decode(&reading["raw_book"])?)?;
+        let raw_blocks = arr(&raw, "blocks")?
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| b["block_id"].as_str().map(|id| (id.to_owned(), i)))
+            .collect::<HashMap<_, _>>();
+        let mut maps: HashMap<String, Vec<(TextRange, TextRange, usize)>> = HashMap::new();
+        for map in arr(&reading, "source_map")? {
+            let raw_block = map["raw_block_id"]
+                .as_str()
+                .and_then(|id| raw_blocks.get(id))
+                .copied()
+                .ok_or_else(|| Error::domain("invalid_source_map", "unknown raw evidence block"))?;
+            maps.entry(field_str(map, "block_id")?.to_owned())
+                .or_default()
+                .push((
+                    decode(&map["reading_range"])?,
+                    decode(&map["raw_range"])?,
+                    raw_block,
+                ));
+        }
+        let source_ref: ArtifactRef = decode(&raw["source_text"])?;
+        let bytes = self
+            .store
+            .read(&source_ref, std::slice::from_ref(&source_ref))?;
+        let source: Rc<str> = std::str::from_utf8(&bytes)
             .map_err(|_| Error::domain("invalid_cast", "source text is not UTF8"))?
             .into();
-        self.text
+        let index = Rc::new(ReadingIndex {
+            blocks: arr(&reading, "blocks")?
+                .iter()
+                .enumerate()
+                .filter_map(|(i, b)| b["block_id"].as_str().map(|id| (id.to_owned(), i)))
+                .collect(),
+            maps,
+            raw,
+            source,
+            reading,
+        });
+        self.readings
             .borrow_mut()
-            .insert(r.sha256.clone(), text.clone());
-        Ok(text)
+            .insert(sha.to_owned(), index.clone());
+        Ok(index)
+    }
+    /// A candidate of a cast_candidates artifact, by id.
+    fn candidate(&self, artifact: &ArtifactRef, id: &str) -> Option<Value> {
+        let doc = self.json(artifact).ok()?;
+        let cached = self.candidates.borrow().get(&artifact.sha256).cloned();
+        let index = match cached {
+            Some(index) => index,
+            None => {
+                let index = Rc::new(
+                    doc["candidates"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .enumerate()
+                        .filter_map(|(i, c)| {
+                            c["candidate_id"].as_str().map(|id| (id.to_owned(), i))
+                        })
+                        .collect::<HashMap<_, _>>(),
+                );
+                self.candidates
+                    .borrow_mut()
+                    .insert(artifact.sha256.clone(), index.clone());
+                index
+            }
+        };
+        index.get(id).map(|i| doc["candidates"][*i].clone())
     }
 }
 
 /// Reading order of the accepted reading's blocks.
 pub(super) struct ReadingOrder {
-    blocks: BTreeMap<String, (usize, usize)>,
+    blocks: HashMap<String, (usize, usize)>,
     pub chapters: Vec<String>,
 }
 impl ReadingOrder {
     pub fn new(reading: &Value) -> Self {
-        let mut blocks = BTreeMap::new();
+        let mut blocks = HashMap::new();
         let mut chapters = vec![];
         for (ci, c) in reading["chapters"]
             .as_array()
@@ -218,20 +332,17 @@ impl ReadingOrder {
     }
 }
 
-/// The furthest point the listener has reached: the current position, or the
-/// end of the last line with heard evidence, whichever is later.
+fn heard(u: &Utterance) -> bool {
+    u.heard_complete || u.heard_ranges.values().any(|r| !r.is_empty())
+}
+/// The furthest point the listener has heard: the end of the last line, in
+/// reading order, with heard evidence. Durable evidence only, so it never
+/// moves back and a seek does not move it forward.
 pub(super) fn horizon(s: &BookState, order: &ReadingOrder) -> Option<Position> {
-    let current = s
-        .playback
-        .logical_utterance_id
-        .as_ref()
-        .and_then(|id| s.utterances.iter().find(|u| &u.logical_utterance_id == id))
-        .and_then(|u| order.at(&u.block_id, u.range.start));
     s.utterances
         .iter()
-        .filter(|u| u.heard_complete || u.heard_ranges.values().any(|r| !r.is_empty()))
+        .filter(|u| heard(u))
         .filter_map(|u| order.at(&u.block_id, u.range.end))
-        .chain(current)
         .max()
 }
 
@@ -246,7 +357,7 @@ impl SourceIndex {
         let raw_blocks = arr(&raw, "blocks")?
             .iter()
             .filter_map(|b| b["block_id"].as_str().map(|id| (id, b)))
-            .collect::<BTreeMap<_, _>>();
+            .collect::<HashMap<_, _>>();
         let mut segments = vec![];
         for map in arr(reading, "source_map")? {
             let Some(raw_block) = map["raw_block_id"]
@@ -292,23 +403,62 @@ pub(super) struct Resolved {
 /// Resolve one `{mentions,mention_id}` evidence item. Ok(None) when
 /// version-2 evidence names a chapter slice the accepted reading no longer
 /// projects: stale evidence yields no anchor and is never re-placed.
+/// Resolved once per mention and pass, however many candidates cite it.
 pub(super) fn resolve_mention(
     s: &BookState,
     docs: &Docs,
     evidence: &Value,
-) -> Result<Option<Resolved>> {
+) -> Result<Option<Rc<Resolved>>> {
     let mentions_ref: ArtifactRef = decode(&evidence["mentions"])?;
-    crate::validation::reference(&mentions_ref, "whisperbook.mentions", "application/json")?;
-    let mentions = docs.json(&mentions_ref)?;
-    let mention = arr(&mentions, "mentions")?
-        .iter()
-        .find(|m| m["mention_id"] == evidence["mention_id"])
+    let mention_id = evidence["mention_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let cache_key = (mentions_ref.sha256.clone(), mention_id.clone());
+    if let Some(done) = docs.resolved.borrow().get(&cache_key) {
+        return Ok(done.clone());
+    }
+    let resolved = resolve_uncached(s, docs, &mentions_ref, &mention_id)?.map(Rc::new);
+    docs.resolved
+        .borrow_mut()
+        .insert(cache_key, resolved.clone());
+    Ok(resolved)
+}
+fn resolve_uncached(
+    s: &BookState,
+    docs: &Docs,
+    mentions_ref: &ArtifactRef,
+    mention_id: &str,
+) -> Result<Option<Resolved>> {
+    crate::validation::reference(mentions_ref, "whisperbook.mentions", "application/json")?;
+    let mentions = docs.json(mentions_ref)?;
+    let cached = docs.mentions.borrow().get(&mentions_ref.sha256).cloned();
+    let ids = match cached {
+        Some(ids) => ids,
+        None => {
+            let ids = Rc::new(
+                arr(&mentions, "mentions")?
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, m)| m["mention_id"].as_str().map(|id| (id.to_owned(), i)))
+                    .collect::<HashMap<_, _>>(),
+            );
+            docs.mentions
+                .borrow_mut()
+                .insert(mentions_ref.sha256.clone(), ids.clone());
+            ids
+        }
+    };
+    let mention = ids
+        .get(mention_id)
+        .map(|i| &mentions["mentions"][*i])
         .ok_or_else(|| {
             Error::domain("invalid_cast", "candidate evidence names an absent mention")
         })?;
-    let reading: Rc<Value> = if mentions_ref.schema_version == 2 {
+    let index = if mentions_ref.schema_version == 2 {
         // Version-2 mentions name a chapter slice, never a reading_book.
-        let Some(current) = s.reading.as_ref() else {
+        let (Some(current), Some(reading_ref)) = (s.reading.as_ref(), s.reading_book.as_ref())
+        else {
             return Ok(None);
         };
         let binds = *docs
@@ -326,29 +476,27 @@ pub(super) fn resolve_mention(
         if !binds {
             return Ok(None);
         }
-        let reading_ref = s
-            .reading_book
-            .as_ref()
-            .ok_or_else(|| Error::domain("reading_required", "accept a reading first"))?;
-        let cached = docs.json.borrow().get(&reading_ref.sha256).cloned();
-        cached.unwrap_or_else(|| {
-            let v = Rc::new(current.clone());
-            docs.json
-                .borrow_mut()
-                .insert(reading_ref.sha256.clone(), v.clone());
-            v
-        })
+        let reading = docs
+            .json
+            .borrow()
+            .get(&reading_ref.sha256)
+            .cloned()
+            .unwrap_or_else(|| Rc::new(current.clone()));
+        docs.reading(&reading_ref.sha256, reading)?
     } else {
-        docs.json(&decode(&mentions["reading_book"])?)?
+        let reading_ref: ArtifactRef = decode(&mentions["reading_book"])?;
+        let reading = docs.json(&reading_ref)?;
+        docs.reading(&reading_ref.sha256, reading)?
     };
-    let raw = docs.json(&decode(&reading["raw_book"])?)?;
     let block_id = field_str(mention, "block_id")?;
-    let block = arr(&reading, "blocks")?
-        .iter()
-        .find(|b| b["block_id"] == block_id)
+    let block = index
+        .blocks
+        .get(block_id)
+        .map(|i| &index.reading["blocks"][*i])
         .ok_or_else(|| Error::domain("invalid_cast", "mention block absent from reading"))?;
     let range: TextRange = decode(&mention["range"])?;
-    if range.slice(field_str(block, "text")?)? != field_str(mention, "text")? {
+    let text = field_str(block, "text")?;
+    if range.slice(text)? != field_str(mention, "text")? {
         return Err(Error::domain(
             "invalid_cast",
             "mention text differs from evidence range",
@@ -356,19 +504,9 @@ pub(super) fn resolve_mention(
     }
     let mut starts = BTreeSet::new();
     let mut ends = BTreeSet::new();
-    for map in arr(&reading, "source_map")?
-        .iter()
-        .filter(|m| m["block_id"] == block_id)
-    {
-        let prepared: TextRange = decode(&map["reading_range"])?;
-        let raw_range: TextRange = decode(&map["raw_range"])?;
-        let raw_block = arr(&raw, "blocks")?
-            .iter()
-            .find(|b| b["block_id"] == map["raw_block_id"])
-            .ok_or_else(|| Error::domain("invalid_source_map", "unknown raw evidence block"))?;
-        if prepared.slice(field_str(block, "text")?)?
-            != raw_range.slice(field_str(raw_block, "text")?)?
-        {
+    for (prepared, raw_range, raw_block) in index.maps.get(block_id).into_iter().flatten() {
+        let raw_block = &index.raw["blocks"][*raw_block];
+        if prepared.slice(text)? != raw_range.slice(field_str(raw_block, "text")?)? {
             return Err(Error::domain(
                 "invalid_source_map",
                 "cast source-map bytes differ",
@@ -392,8 +530,8 @@ pub(super) fn resolve_mention(
         start: *starts.first().unwrap(),
         end: *ends.first().unwrap(),
     };
-    let source = docs.text(&decode(&raw["source_text"])?)?;
-    let quote = source_range.slice(&source)?.to_owned();
+    let source = &index.source;
+    let quote = source_range.slice(source)?.to_owned();
     let prefix = source[..source_range.start]
         .chars()
         .rev()
@@ -411,7 +549,7 @@ pub(super) fn resolve_mention(
     };
     Ok(Some(Resolved {
         anchor: Anchor {
-            source_snapshot: decode(&raw["source_snapshot"])?,
+            source_snapshot: decode(&index.raw["source_snapshot"])?,
             range: source_range,
             quote,
             prefix,
@@ -423,7 +561,11 @@ pub(super) fn resolve_mention(
 }
 
 /// A candidate's evidence, leniently: an item that does not resolve is skipped.
-pub(super) fn candidate_evidence(s: &BookState, docs: &Docs, candidate: &Value) -> Vec<Resolved> {
+pub(super) fn candidate_evidence(
+    s: &BookState,
+    docs: &Docs,
+    candidate: &Value,
+) -> Vec<Rc<Resolved>> {
     candidate["evidence"]
         .as_array()
         .into_iter()
@@ -466,6 +608,13 @@ impl Placer {
             text: a.quote.clone(),
         }
     }
+    /// Where a line ends, when it is placed within one block.
+    fn end(&self, line: &Line) -> Option<Position> {
+        line.at.map(|p| Position {
+            offset: p.offset + (line.span.end - line.span.start),
+            ..p
+        })
+    }
 }
 
 // ---------------------------------------------------------------- identities
@@ -489,6 +638,9 @@ pub(super) fn resolve(s: &BookState, id: &str) -> String {
 fn speaker_key(chapter: &str, candidate: &str) -> String {
     format!("{chapter}\u{1f}{candidate}")
 }
+fn binding_key(artifact: &ArtifactRef, candidate: &str) -> String {
+    format!("{}\u{1f}{candidate}", artifact.sha256)
+}
 /// The cast_candidates a Script's candidate ids belong to.
 pub(super) fn script_candidates(script: &Value, docs: &Docs) -> Option<ArtifactRef> {
     let assignment_ref: ArtifactRef = decode(&script["voice_assignment"]).ok()?;
@@ -505,40 +657,69 @@ fn derived_id(book: &str, artifact: &str, candidate: &str, scope: Option<&str>) 
         )?[..24]
     ))
 }
-/// The listener's explicit binding of this candidate of this analysis, if any.
-fn explicit_binding(s: &BookState, artifact: &ArtifactRef, candidate: &str) -> Option<String> {
+/// Record the listener's binding of one candidate of one analysis. The public
+/// `candidate_bindings` map keeps its last-write-wins projection by id.
+pub(super) fn bind(s: &mut BookState, artifact: &ArtifactRef, candidate: &str, character: &str) {
+    s.identity.bindings.insert(
+        binding_key(artifact, candidate),
+        Binding {
+            cast_candidates: artifact.clone(),
+            candidate_id: candidate.to_owned(),
+            logical_character_id: character.to_owned(),
+        },
+    );
     s.candidate_bindings
-        .get(candidate)
-        .filter(|_| s.candidate_proposals.get(candidate) == Some(artifact))
+        .insert(candidate.to_owned(), character.to_owned());
+    s.candidate_proposals
+        .insert(candidate.to_owned(), artifact.clone());
+    s.identity.stale = true;
+}
+/// The listener's explicit binding of this candidate of this analysis, if any.
+pub(super) fn explicit_binding(
+    s: &BookState,
+    artifact: &ArtifactRef,
+    candidate: &str,
+) -> Option<String> {
+    let k = binding_key(artifact, candidate);
+    s.identity
+        .bindings
+        .get(&k)
+        .map(|b| &b.logical_character_id)
+        .or_else(|| s.identity.inherited.get(&k))
         .map(|id| resolve(s, id))
         .filter(|id| s.characters.contains_key(id))
 }
+/// cast_snapshot bindings: one per bound candidate of one analysis, by
+/// candidate id then analysis (the order of the former by-id map).
+pub(super) fn published_bindings(s: &BookState) -> Vec<Value> {
+    if s.identity.bindings.is_empty() {
+        return s.candidate_bindings.iter().map(|(candidate, id)| json!({"candidate_id":candidate,"logical_character_id":id,"cast_candidates":s.candidate_proposals.get(candidate)})).collect();
+    }
+    let mut list = s.identity.bindings.values().collect::<Vec<_>>();
+    list.sort_by(|a, b| {
+        (&a.candidate_id, &a.cast_candidates.sha256)
+            .cmp(&(&b.candidate_id, &b.cast_candidates.sha256))
+    });
+    list.into_iter()
+        .map(|b| json!({"candidate_id":b.candidate_id,"logical_character_id":b.logical_character_id,"cast_candidates":b.cast_candidates}))
+        .collect()
+}
 /// Anchors for a character accepted before anchors were stored, derived from
-/// the evidence of the proposals it was explicitly bound from, when the store
+/// the evidence of the analyses it was explicitly bound from, when the store
 /// still holds them and their slices still match. Used for matching only;
 /// the public `anchors` stay as they were (the contract migrates them empty).
 fn legacy_anchors(s: &BookState, docs: &Docs, id: &str) -> Vec<Anchor> {
     let mut anchors: Vec<Anchor> = vec![];
-    for (candidate, bound) in &s.candidate_bindings {
-        if resolve(s, bound) != id {
+    for b in s.identity.bindings.values() {
+        if resolve(s, &b.logical_character_id) != id {
             continue;
         }
-        let Some(doc) = s
-            .candidate_proposals
-            .get(candidate)
-            .and_then(|p| docs.json(p).ok())
-        else {
+        let Some(found) = docs.candidate(&b.cast_candidates, &b.candidate_id) else {
             continue;
         };
-        let Some(found) = doc["candidates"].as_array().and_then(|list| {
-            list.iter()
-                .find(|c| c["candidate_id"] == candidate.as_str())
-        }) else {
-            continue;
-        };
-        for r in candidate_evidence(s, docs, found) {
+        for r in candidate_evidence(s, docs, &found) {
             if !anchors.iter().any(|a| a.range == r.anchor.range) {
-                anchors.push(r.anchor);
+                anchors.push(r.anchor.clone());
             }
         }
     }
@@ -554,7 +735,6 @@ pub(super) fn speaker(s: &BookState, chapter: &str, item: &Value) -> Result<Stri
                 .speakers
                 .get(&speaker_key(chapter, candidate))
                 .cloned()
-                .or_else(|| s.candidate_bindings.get(candidate).map(|id| resolve(s, id)))
                 .ok_or_else(|| Error::domain("unaccepted_character", "candidate has no identity"))?
         }
         "narrator" => "narrator".into(),
@@ -607,53 +787,103 @@ pub(super) fn covered(s: &BookState, u: &Utterance, kind: &str) -> bool {
     })
 }
 
-/// Bring a database from before these rules up to date: every accepted
-/// character gets a register entry (accepted explicitly, heard when one of
-/// its lines has heard evidence, its heard voice frozen at the current voice
-/// of its first heard line), and every heard line remembers its speaker.
-pub(super) fn migrate(s: &mut BookState) {
+/// Bring an older database up to date.
+/// - Version 0 (before these rules): every accepted character gets a register
+///   entry (accepted explicitly, heard when one of its lines has heard
+///   evidence, its heard voice frozen at the current voice of its first heard
+///   line), and every heard line remembers its speaker.
+/// - Versions 0 and 1 bound candidates by id alone: each binding becomes a
+///   binding of that candidate of the analysis it was accepted from, and each
+///   Script line that resolved through an id-only binding to another analysis
+///   keeps that speaker through an unpublished inherited binding. This needs
+///   the store; without one the migration waits for a command that has it.
+pub(super) fn migrate(s: &mut BookState, store: Option<&Store>) -> Result<()> {
     if s.identity.version >= IDENTITY_VERSION {
-        return;
+        return Ok(());
     }
-    let heard = |u: &Utterance| u.heard_complete || u.heard_ranges.values().any(|r| !r.is_empty());
-    for (id, c) in &s.characters {
-        if NOT_CHARACTERS.contains(&id.as_str()) || s.identity.register.contains_key(id) {
-            continue;
+    let Some(store) = store else {
+        return Ok(());
+    };
+    if s.identity.version == 0 {
+        for (id, c) in &s.characters {
+            if NOT_CHARACTERS.contains(&id.as_str()) || s.identity.register.contains_key(id) {
+                continue;
+            }
+            let first = s
+                .utterances
+                .iter()
+                .find(|u| &u.logical_character_id == id && heard(u));
+            s.identity.register.insert(
+                id.clone(),
+                RegisterEntry {
+                    committed_by: "accepted".into(),
+                    heard: first.is_some(),
+                    heard_voice_id: first
+                        .filter(|_| c.voice_id.is_none())
+                        .map(|u| u.voice_id.clone()),
+                    ..RegisterEntry::default()
+                },
+            );
         }
-        let first = s
-            .utterances
-            .iter()
-            .find(|u| &u.logical_character_id == id && heard(u));
-        s.identity.register.insert(
-            id.clone(),
-            RegisterEntry {
-                committed_by: "accepted".into(),
-                heard: first.is_some(),
-                heard_voice_id: first
-                    .filter(|_| c.voice_id.is_none())
-                    .map(|u| u.voice_id.clone()),
-                ..RegisterEntry::default()
-            },
-        );
+        for u in &s.utterances {
+            if heard(u)
+                && !NOT_CHARACTERS.contains(&u.logical_character_id.as_str())
+                && s.characters.contains_key(&u.logical_character_id)
+                && !covered(s, u, "speaker")
+            {
+                s.identity
+                    .heard_speakers
+                    .entry(u.logical_utterance_id.clone())
+                    .or_insert_with(|| u.logical_character_id.clone());
+            }
+        }
     }
-    for u in &s.utterances {
-        if heard(u)
-            && !NOT_CHARACTERS.contains(&u.logical_character_id.as_str())
-            && s.characters.contains_key(&u.logical_character_id)
-            && !covered(s, u, "speaker")
-        {
+    for (candidate, id) in &s.candidate_bindings {
+        if let Some(artifact) = s.candidate_proposals.get(candidate) {
             s.identity
-                .heard_speakers
-                .entry(u.logical_utterance_id.clone())
-                .or_insert_with(|| u.logical_character_id.clone());
+                .bindings
+                .entry(binding_key(artifact, candidate))
+                .or_insert_with(|| Binding {
+                    cast_candidates: artifact.clone(),
+                    candidate_id: candidate.clone(),
+                    logical_character_id: id.clone(),
+                });
+        }
+    }
+    let docs = Docs::new(store);
+    for script in s.scripts.values() {
+        let Some(artifact) = script_candidates(script, &docs) else {
+            continue;
+        };
+        for item in script["utterances"].as_array().into_iter().flatten() {
+            let Some(candidate) = item["candidate_id"].as_str() else {
+                continue;
+            };
+            let k = binding_key(&artifact, candidate);
+            if let Some(id) = s.candidate_bindings.get(candidate) {
+                if !s.identity.bindings.contains_key(&k) {
+                    s.identity.inherited.insert(k, id.clone());
+                }
+            }
         }
     }
     s.identity.version = IDENTITY_VERSION;
+    s.identity.stale = true;
+    Ok(())
+}
+
+/// Recompute the derived view if one of its inputs changed.
+pub(super) fn ensure_fresh(s: &mut BookState, store: &Store) -> Result<()> {
+    if s.identity.stale {
+        refresh(s, store)?;
+    }
+    Ok(())
 }
 
 /// Recompute the derived cast view: the identity of every candidate the
 /// accepted Scripts use, the derived identities and the merge proposals.
 pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
+    s.identity.stale = false;
     let Some(reading) = s.reading.clone() else {
         s.identity.speakers.clear();
         s.identity.derived.clear();
@@ -662,10 +892,10 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
     };
     let docs = Docs::new(store);
     let placer = Placer::new(&reading, &docs)?;
-    let mut anchors_by_span: BTreeMap<Span, Anchor> = BTreeMap::new();
+    let mut anchors_by_span: HashMap<Span, Anchor> = HashMap::new();
 
     // Candidates as the accepted Scripts use them: each chapter's Script names
-    // candidates of one cast_candidates artifact.
+    // candidates of one cast_candidates artifact, its latest analysis.
     let mut uses: BTreeMap<(String, String), (ArtifactRef, BTreeSet<String>)> = BTreeMap::new();
     for (chapter, script) in &s.scripts {
         let Some(artifact) = script_candidates(script, &docs) else {
@@ -692,13 +922,7 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
     let mut candidates = vec![];
     let mut metas = vec![];
     for ((_, candidate_id), (artifact, chapters)) in uses {
-        let found = docs.json(&artifact).ok().and_then(|doc| {
-            doc["candidates"].as_array().and_then(|list| {
-                list.iter()
-                    .find(|c| c["candidate_id"] == candidate_id.as_str())
-                    .cloned()
-            })
-        });
+        let found = docs.candidate(&artifact, &candidate_id);
         let labels = found
             .as_ref()
             .and_then(|c| c["labels"].as_array())
@@ -723,7 +947,7 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
             !lines.is_empty() && lines.iter().all(|l| l.kind != Some(MentionKind::Name));
         let explicit = explicit_binding(s, &artifact, &candidate_id);
         // A description-only speaker is one identity per chapter (R6); a named
-        // candidate of a book-wide analysis is one identity for all its chapters.
+        // candidate of a book-wide analysis is one identity for its chapters.
         let groups = if chapters.len() == 1 || description {
             chapters.iter().map(|c| vec![c.clone()]).collect()
         } else {
@@ -759,17 +983,21 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
         .values()
         .filter(|c| !NOT_CHARACTERS.contains(&c.logical_character_id.as_str()))
     {
-        let anchors = if c.anchors.is_empty() {
-            legacy_anchors(s, &docs, &c.logical_character_id)
-        } else {
-            c.anchors.clone()
-        };
+        let entry = s.identity.register.get(&c.logical_character_id);
+        let mut anchors = c.anchors.clone();
+        anchors.extend(
+            entry
+                .into_iter()
+                .flat_map(|e| e.match_anchors.iter().cloned()),
+        );
+        if anchors.is_empty() {
+            anchors = legacy_anchors(s, &docs, &c.logical_character_id);
+        }
         for a in &anchors {
             anchors_by_span
                 .entry(span(&a.range))
                 .or_insert_with(|| a.clone());
         }
-        let entry = s.identity.register.get(&c.logical_character_id);
         characters.push(identity::Character {
             id: c.logical_character_id.clone(),
             labels: c.aliases.clone(),
@@ -781,6 +1009,10 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
             distinct_from: entry.map(|e| e.distinct_from.clone()).unwrap_or_default(),
         });
     }
+    let scope_of = characters
+        .iter()
+        .filter_map(|c| c.scope.map(|s| (c.id.clone(), s)))
+        .collect::<BTreeMap<_, _>>();
 
     let decisions = identity::decide(&Situation {
         characters: &characters,
@@ -788,7 +1020,7 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
         horizon: horizon(s, &placer.order),
     });
 
-    // Apply: the identity each candidate speaks as.
+    // Apply: the identity each candidate speaks as, per chapter.
     let index_of = candidates
         .iter()
         .enumerate()
@@ -806,14 +1038,21 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
                 .map(String::as_str),
         )
     };
+    // The identity outside a description scope it is bound to in-scope only.
     let mut target = vec![String::new(); candidates.len()];
+    let mut outside = vec![None; candidates.len()];
     for d in &decisions {
         let Some(key) = d.candidate() else {
             continue;
         };
         let i = index_of[key];
         target[i] = match d {
-            Decision::Bound { character, .. } => character.clone(),
+            Decision::Bound { character, .. } => {
+                if key.chapter.is_none() && scope_of.contains_key(character) {
+                    outside[i] = Some(derived_of(i)?);
+                }
+                character.clone()
+            }
             Decision::AutoMergedUnheard { into, .. } => derived_of(index_of[into])?,
             _ => derived_of(i)?,
         };
@@ -821,26 +1060,39 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
     let mut speakers = BTreeMap::new();
     let mut derived: BTreeMap<String, DerivedIdentity> = BTreeMap::new();
     for (i, meta) in metas.iter().enumerate() {
+        let scope = scope_of
+            .get(&target[i])
+            .map(|index| placer.order.chapters[*index].clone());
         for chapter in &meta.chapters {
-            speakers.insert(speaker_key(chapter, &meta.candidate_id), target[i].clone());
-        }
-        if s.characters.contains_key(&target[i]) {
-            continue;
-        }
-        let entry = derived.entry(target[i].clone()).or_default();
-        entry.instances.push(Instance {
-            cast_candidates: meta.artifact.clone(),
-            candidate_id: meta.candidate_id.clone(),
-            chapters: meta.chapters.clone(),
-        });
-        for label in &meta.labels {
-            if !entry.labels.contains(label) {
-                entry.labels.push(label.clone());
+            let id = match (&outside[i], &scope) {
+                (Some(other), Some(scope)) if scope != chapter => other.clone(),
+                _ => target[i].clone(),
+            };
+            speakers.insert(speaker_key(chapter, &meta.candidate_id), id.clone());
+            if s.characters.contains_key(&id) {
+                continue;
             }
-        }
-        entry.description_only = meta.description;
-        if meta.description {
-            entry.scope_chapter = meta.chapters.first().cloned();
+            let entry = derived.entry(id).or_default();
+            if !entry
+                .instances
+                .iter()
+                .any(|x| x.cast_candidates == meta.artifact && x.candidate_id == meta.candidate_id)
+            {
+                entry.instances.push(Instance {
+                    cast_candidates: meta.artifact.clone(),
+                    candidate_id: meta.candidate_id.clone(),
+                    chapters: meta.chapters.clone(),
+                });
+            }
+            for label in &meta.labels {
+                if !entry.labels.contains(label) {
+                    entry.labels.push(label.clone());
+                }
+            }
+            entry.description_only = meta.description;
+            if meta.description {
+                entry.scope_chapter = meta.chapters.first().cloned();
+            }
         }
     }
     for chapter in &placer.order.chapters {
@@ -863,7 +1115,9 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
     // Proposals between identities as the listener knows them.
     let party = |p: &Party| match p {
         Party::Character { id } => Some(id.clone()),
-        Party::Candidate { candidate } => index_of.get(candidate).map(|i| target[*i].clone()),
+        Party::Candidate { candidate } => index_of
+            .get(candidate)
+            .map(|i| outside[*i].clone().unwrap_or_else(|| target[*i].clone())),
     };
     let mut proposals: Vec<StoredProposal> = vec![];
     for d in &decisions {
@@ -878,18 +1132,14 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
         let (Some(a), Some(b)) = (party(&p.parties[0]), party(&p.parties[1])) else {
             continue;
         };
-        if a == b
-            || proposals.iter().any(|q| {
-                (q.parties[0] == a && q.parties[1] == b) || (q.parties[0] == b && q.parties[1] == a)
-            })
-        {
+        if a == b {
             continue;
         }
         let (basis, label) = match &p.basis {
             ProposalBasis::SharedLines => ("shared_lines", None),
             ProposalBasis::SameLabel { label } => ("same_label", Some(label.clone())),
         };
-        proposals.push(StoredProposal {
+        let stored = StoredProposal {
             parties: [a, b],
             basis: basis.into(),
             label,
@@ -904,7 +1154,17 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
                 })
                 .collect(),
             known_at: p.known_at,
-        });
+        };
+        // Candidates of one derived identity meet one pair and basis once: the earliest.
+        match proposals.iter_mut().find(|q| {
+            q.basis == stored.basis
+                && ((q.parties[0] == stored.parties[0] && q.parties[1] == stored.parties[1])
+                    || (q.parties[0] == stored.parties[1] && q.parties[1] == stored.parties[0]))
+        }) {
+            Some(q) if stored.known_at < q.known_at => *q = stored,
+            Some(_) => {}
+            None => proposals.push(stored),
+        }
     }
     s.identity.speakers = speakers;
     s.identity.derived = derived;
@@ -913,9 +1173,10 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
 }
 
 /// Make a derived identity an accepted character (R2): its first heard line,
-/// or a listener act on it. It keeps its id. Its anchors are its evidence up
-/// to the furthest of the listening horizon and the chapters whose lines it
-/// speaks (R5), within its chapter for a description-only speaker (R6).
+/// or a listener act on it. It keeps its id. What is published (labels and
+/// anchors in the cast snapshot) is only what lies entirely before the
+/// horizon (R5); it is recognised by all the lines it was committed with, up
+/// to the end of the chapters whose lines it speaks, kept unpublished.
 pub(super) fn promote(s: &mut BookState, id: &str, reason: &str, store: &Store) -> Result<()> {
     let derived = s
         .identity
@@ -929,35 +1190,58 @@ pub(super) fn promote(s: &mut BookState, id: &str, reason: &str, store: &Store) 
         .ok_or_else(|| Error::domain("reading_required", "accept a reading first"))?;
     let docs = Docs::new(store);
     let placer = Placer::new(&reading, &docs)?;
-    let limit = derived
-        .instances
-        .iter()
-        .flat_map(|i| i.chapters.iter())
-        .filter_map(|c| placer.order.chapter(c))
-        .chain(horizon(s, &placer.order).map(|h| h.chapter))
-        .max();
+    let reached = horizon(s, &placer.order);
     let scope = derived
         .scope_chapter
         .as_deref()
         .and_then(|c| placer.order.chapter(c));
-    let mut anchors: Vec<Anchor> = vec![];
+    let mut published: Vec<(Anchor, String)> = vec![];
+    let mut kept: Vec<Anchor> = vec![];
     for instance in &derived.instances {
-        let Some(found) = docs.json(&instance.cast_candidates).ok().and_then(|doc| {
-            doc["candidates"].as_array().and_then(|list| {
-                list.iter()
-                    .find(|c| c["candidate_id"] == instance.candidate_id.as_str())
-                    .cloned()
-            })
-        }) else {
+        let Some(found) = docs.candidate(&instance.cast_candidates, &instance.candidate_id) else {
             continue;
         };
+        let limit = instance
+            .chapters
+            .iter()
+            .filter_map(|c| placer.order.chapter(c))
+            .max()
+            .or(reached.map(|h| h.chapter));
         for r in candidate_evidence(s, &docs, &found) {
-            let at = placer.evidence(&r).at;
-            let kept = at.is_some_and(|p| {
-                Some(p.chapter) <= limit && (!derived.description_only || Some(p.chapter) == scope)
-            });
-            if kept && !anchors.iter().any(|a| a.range == r.anchor.range) {
-                anchors.push(r.anchor);
+            let line = placer.evidence(&r);
+            let Some(at) = line.at else {
+                continue;
+            };
+            if Some(at.chapter) > limit || derived.description_only && Some(at.chapter) != scope {
+                continue;
+            }
+            if placer
+                .end(&line)
+                .is_some_and(|end| reached.is_some_and(|h| end <= h))
+            {
+                if !published.iter().any(|(a, _)| a.range == r.anchor.range) {
+                    published.push((r.anchor.clone(), r.text.clone()));
+                }
+            } else if !kept.iter().any(|a| a.range == r.anchor.range) {
+                kept.push(r.anchor.clone());
+            }
+        }
+    }
+    // Labels the listener has met: those named by a published line.
+    let met = published
+        .iter()
+        .map(|(_, text)| identity::normalise_label(text))
+        .collect::<BTreeSet<_>>();
+    let mut labels = derived
+        .labels
+        .iter()
+        .filter(|l| met.contains(&identity::normalise_label(l)))
+        .cloned()
+        .collect::<Vec<_>>();
+    if labels.is_empty() {
+        for (_, text) in &published {
+            if !labels.contains(text) {
+                labels.push(text.clone());
             }
         }
     }
@@ -965,32 +1249,27 @@ pub(super) fn promote(s: &mut BookState, id: &str, reason: &str, store: &Store) 
         id.to_owned(),
         super::Character {
             logical_character_id: id.to_owned(),
-            aliases: derived.labels.clone(),
+            aliases: labels,
             voice_id: None,
-            anchors,
+            anchors: published.into_iter().map(|(a, _)| a).collect(),
         },
     );
     s.identity.register.insert(
         id.to_owned(),
         RegisterEntry {
             scope_chapter: derived.scope_chapter.clone(),
+            match_anchors: kept,
             ..RegisterEntry::committed(reason)
         },
     );
-    // Recorded as an explicit binding of these candidates of these analyses,
-    // so the identity holds even for a candidate without resolvable evidence.
+    // An explicit binding of exactly these candidates of these analyses, so
+    // the identity holds even for a candidate without resolvable evidence.
     for instance in &derived.instances {
-        if !s.candidate_bindings.contains_key(&instance.candidate_id) {
-            s.candidate_bindings
-                .insert(instance.candidate_id.clone(), id.to_owned());
-            s.candidate_proposals.insert(
-                instance.candidate_id.clone(),
-                instance.cast_candidates.clone(),
-            );
-        }
+        bind(s, &instance.cast_candidates, &instance.candidate_id, id);
     }
     s.identity.derived.remove(id);
     s.cast_revision += 1;
+    s.identity.stale = true;
     store.write_json(&super::cast_snapshot(s))?;
     Ok(())
 }
@@ -1018,14 +1297,14 @@ pub(super) fn accept_for_listener(
 
 /// The proposals the listener may see now: reached (R5), not answered,
 /// ranked (shared lines first, then those involving heard characters, then
-/// the earliest) and capped (review A5).
+/// the earliest) and capped (review A5). Evidence is what the listener heard.
 pub(super) fn visible_proposals(s: &BookState) -> Vec<Value> {
     let Some(reading) = &s.reading else {
         return vec![];
     };
     let order = ReadingOrder::new(reading);
     let reached = horizon(s, &order);
-    let heard = |id: &str| s.identity.register.get(id).is_some_and(|e| e.heard);
+    let heard_character = |id: &str| s.identity.register.get(id).is_some_and(|e| e.heard);
     let mut visible = s
         .identity
         .proposals
@@ -1035,9 +1314,16 @@ pub(super) fn visible_proposals(s: &BookState) -> Vec<Value> {
     visible.sort_by_key(|p| {
         (
             p.basis != "shared_lines",
-            std::cmp::Reverse(p.parties.iter().filter(|id| heard(id)).count()),
+            std::cmp::Reverse(p.parties.iter().filter(|id| heard_character(id)).count()),
             p.known_at,
         )
+    });
+    // One question per pair: its best reached basis.
+    let mut pairs = BTreeSet::new();
+    visible.retain(|p| {
+        let mut pair = p.parties.clone();
+        pair.sort();
+        pairs.insert(pair)
     });
     visible
         .into_iter()
@@ -1050,7 +1336,7 @@ pub(super) fn visible_proposals(s: &BookState) -> Vec<Value> {
                     .map(|c| c.aliases.clone())
                     .or_else(|| s.identity.derived.get(id).map(|d| d.labels.clone()))
                     .unwrap_or_default();
-                json!({"logical_character_id":id,"accepted":s.characters.contains_key(id),"heard":heard(id),"labels":labels})
+                json!({"logical_character_id":id,"accepted":s.characters.contains_key(id),"heard":heard_character(id),"labels":labels})
             };
             let mut v = json!({"parties":[party(&p.parties[0]),party(&p.parties[1])],"basis":p.basis,"evidence":p.evidence.iter().filter(|l| l.at.is_some_and(|at| identity::visible(at, reached))).map(|l| &l.anchor).collect::<Vec<_>>()});
             if let Some(label) = &p.label {
@@ -1150,6 +1436,16 @@ pub(super) fn merge(s: &mut BookState, from: &str, into: &str) {
             *id = into.to_owned();
         }
     }
+    for b in s.identity.bindings.values_mut() {
+        if b.logical_character_id == from {
+            b.logical_character_id = into.to_owned();
+        }
+    }
+    for id in s.identity.inherited.values_mut() {
+        if id == from {
+            *id = into.to_owned();
+        }
+    }
     for r in &mut s.identity.redirects {
         if r.to_logical_character_id == from {
             r.to_logical_character_id = into.to_owned();
@@ -1177,11 +1473,17 @@ pub(super) fn merge(s: &mut BookState, from: &str, into: &str) {
     entry
         .distinct_from
         .extend(old.distinct_from.into_iter().filter(|id| id != into));
+    for anchor in old.match_anchors {
+        if !entry.match_anchors.iter().any(|a| a.range == anchor.range) {
+            entry.match_anchors.push(anchor);
+        }
+    }
     for v in s.identity.heard_speakers.values_mut() {
         if v == from {
             *v = into.to_owned();
         }
     }
+    s.identity.stale = true;
 }
 
 /// The listener says `a` and `b` are two people: never proposed again.
@@ -1194,4 +1496,5 @@ pub(super) fn separate(s: &mut BookState, a: &str, b: &str) {
             .distinct_from
             .insert(other.to_owned());
     }
+    s.identity.stale = true;
 }

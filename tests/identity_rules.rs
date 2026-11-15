@@ -428,7 +428,7 @@ fn identity_decisions_table() {
             vec![D::Merged("pierre-b", "pierre-a"), D::New("pierre-a")],
         ),
         (
-            "...not on a shared label, and not from text past the horizon",
+            "...a later analysis joins the earlier identity before anything is heard, and a shared label alone merges nothing",
             vec![],
             vec![
                 candidate("p1", "pierre-a", 1, &["Pierre"], &[name(1, 10, "Pierre"), name(1, 30, "Pierre")]),
@@ -444,10 +444,25 @@ fn identity_decisions_table() {
             None,
             vec![
                 D::New("pierre-a"),
-                D::New("pierre-b"),
+                D::Merged("pierre-b", "pierre-a"),
                 D::New("pierre-c"),
-                D::Withheld(format!("{:?}", D::Merged("pierre-b", "pierre-a"))),
             ],
+        ),
+        (
+            "an earlier candidate never joins a later analysis's grouping",
+            vec![],
+            vec![
+                candidate("p2", "busoni-2", 2, &["Busoni"], &[name(2, 10, "Busoni"), name(2, 30, "Busoni")]),
+                candidate(
+                    "p20",
+                    "count-20",
+                    20,
+                    &["Monte-Cristo"],
+                    &[name(2, 10, "Busoni"), name(2, 30, "Busoni"), name(20, 10, "Monte-Cristo")],
+                ),
+            ],
+            past(25),
+            vec![D::New("busoni-2"), D::Merged("count-20", "busoni-2")],
         ),
         (
             "a later analysis whose chapter-2 lines outweigh nothing still binds by its chapter-1 lines",
@@ -489,10 +504,12 @@ fn identity_decisions_table() {
                 ),
             ],
             past(2),
+            // One proposal per basis; the reader shows one question per pair.
             vec![
                 b("pierre-a", "pierre"),
                 D::New("pierre-b"),
                 proposed("pierre", "~pierre-b", "shared_lines"),
+                proposed("pierre", "~pierre-b", "same_label"),
             ],
         ),
     ];
@@ -598,7 +615,23 @@ fn a_later_chapter_changes_nothing_about_heard_characters() {
         &["Rosanette"],
         &[name(2, 30, "Rosanette")],
     ));
+    // Chapter 3's analysis groups Marie's and Pierre's chapter-1 lines with a
+    // chapter-3 line: "are they one person?" rests on chapter 3, not heard yet.
+    with_later.push(candidate(
+        "p3",
+        "the-stranger",
+        3,
+        &["the stranger"],
+        &[
+            name(1, 10, "Marie"),
+            name(1, 20, "Pierre"),
+            name(3, 50, "Stranger"),
+        ],
+    ));
     let after = run(&characters, &with_later, Some(at(1, 999)));
+    assert!(after.iter().any(|d| matches!(d,
+        Decision::WithheldBeyondPosition { withheld, known_at }
+            if known_at.chapter == 3 && matches!(withheld.as_ref(), Decision::MergeProposed(_)))));
     for decision in &before {
         assert!(after.contains(decision), "{decision:?} changed");
     }
@@ -620,4 +653,158 @@ fn a_later_chapter_changes_nothing_about_heard_characters() {
     assert!(!after
         .iter()
         .any(|d| matches!(d, Decision::MergeProposed(_))));
+}
+
+/// No decision depends on the order of the inputs: characters, candidates,
+/// a candidate's evidence or a character's anchors.
+#[test]
+fn decisions_do_not_depend_on_input_order() {
+    let mut waiter = character(
+        "waiter",
+        &["the waiter"],
+        &[description(3, 10, "the waiter")],
+        true,
+    );
+    waiter.scope = Some(3);
+    let mut jane = character(
+        "jane",
+        &["Miss Bennet", "Jane"],
+        &[name(1, 10, "Miss Bennet"), name(1, 30, "Jane")],
+        true,
+    );
+    jane.distinct_from.insert("lizzy".into());
+    let characters = vec![
+        character("pierre", &["Pierre"], &[name(1, 50, "Pierre")], true),
+        character("paul", &["Paul"], &[name(1, 70, "Paul")], true),
+        character(
+            "catherine",
+            &["Catherine"],
+            &[
+                name(2, 10, "Catherine"),
+                name(2, 30, "Cathy"),
+                name(2, 60, "Catherine"),
+                name(2, 80, "Cathy"),
+            ],
+            true,
+        ),
+        jane,
+        character(
+            "lizzy",
+            &["Miss Bennet", "Lizzy"],
+            &[name(3, 40, "Miss Bennet")],
+            false,
+        ),
+        waiter,
+    ];
+    let mut explicit = candidate("p9", "chosen", 9, &["Someone"], &[]);
+    explicit.explicit = Some("paul".into());
+    let mut wide = candidate(
+        "book",
+        "anna",
+        5,
+        &["Anna"],
+        &[description(3, 10, "the waiter"), name(5, 10, "Anna")],
+    );
+    wide.key.chapter = None;
+    let candidates = vec![
+        candidate(
+            "p1",
+            "both",
+            1,
+            &["Pierre"],
+            &[name(1, 50, "Pierre"), name(1, 70, "Paul")],
+        ),
+        candidate(
+            "p2",
+            "mother",
+            2,
+            &["Catherine"],
+            &[name(2, 10, "Catherine"), name(2, 60, "Catherine")],
+        ),
+        candidate(
+            "p2",
+            "daughter",
+            2,
+            &["Cathy"],
+            &[name(2, 30, "Cathy"), name(2, 80, "Cathy")],
+        ),
+        candidate(
+            "p3",
+            "bennet",
+            3,
+            &["Miss Bennet"],
+            &[name(3, 40, "Miss Bennet"), name(3, 90, "Miss Bennet")],
+        ),
+        candidate(
+            "p4",
+            "marie-a",
+            4,
+            &["Marie"],
+            &[name(4, 10, "Marie"), name(4, 30, "Marie")],
+        ),
+        candidate(
+            "p5",
+            "marie-b",
+            5,
+            &["Marie"],
+            &[
+                name(4, 10, "Marie"),
+                name(4, 30, "Marie"),
+                name(5, 30, "Marie"),
+            ],
+        ),
+        candidate(
+            "p6",
+            "marie-c",
+            6,
+            &["Marie"],
+            &[
+                name(4, 10, "Marie"),
+                name(4, 30, "Marie"),
+                name(6, 10, "Marie"),
+            ],
+        ),
+        candidate(
+            "p17",
+            "waiter-17",
+            17,
+            &["the waiter"],
+            &[description(17, 10, "the waiter")],
+        ),
+        candidate("p8", "jane-again", 8, &["Jane"], &[name(8, 10, "Jane")]),
+        explicit,
+        wide,
+    ];
+    let expected = format!("{:?}", run(&characters, &candidates, Some(at(6, 0))));
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let mut shuffle = |items: &mut Vec<_>, next: &mut dyn FnMut(usize) -> usize| {
+        for i in (1..items.len()).rev() {
+            items.swap(i, next(i + 1));
+        }
+    };
+    for _ in 0..50 {
+        let mut chars = characters.clone();
+        let mut cands = candidates.clone();
+        for c in &mut chars {
+            shuffle(&mut c.anchors, &mut next);
+        }
+        for c in &mut cands {
+            shuffle(&mut c.evidence, &mut next);
+        }
+        let _ = &mut shuffle;
+        let (mut a, mut b) = (chars, cands);
+        for i in (1..a.len()).rev() {
+            a.swap(i, next(i + 1));
+        }
+        for i in (1..b.len()).rev() {
+            b.swap(i, next(i + 1));
+        }
+        assert_eq!(format!("{:?}", run(&a, &b, Some(at(6, 0)))), expected);
+    }
 }

@@ -591,7 +591,7 @@ struct Alternative {
 }
 
 fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Result<Value> {
-    register::migrate(state);
+    register::migrate(state, store)?;
     match cmd.command_type.as_str() {
         "open_book" => {
             let p: Open = decode(&cmd.payload)?;
@@ -742,10 +742,11 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     .filter(|(_, l)| {
                         !description || l.as_ref().and_then(|l| l.at).map(|p| p.chapter) == scope
                     })
-                    .map(|(r, l)| (r.anchor, l))
+                    .map(|(r, l)| (r.anchor.clone(), l))
                     .unzip();
                 let kept = kept.into_iter().flatten().collect::<Vec<_>>();
-                // Binding is by overlap of anchored lines, never by label (R1).
+                // Binding is by overlap of anchored lines, never by label (R1),
+                // published or kept for matching.
                 let overlapping = state
                     .characters
                     .values()
@@ -754,7 +755,19 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     })
                     .filter(|c| {
                         placer.as_ref().is_some_and(|p| {
-                            let theirs = c.anchors.iter().map(|a| p.anchor(a)).collect::<Vec<_>>();
+                            let theirs = c
+                                .anchors
+                                .iter()
+                                .chain(
+                                    state
+                                        .identity
+                                        .register
+                                        .get(&c.logical_character_id)
+                                        .into_iter()
+                                        .flat_map(|e| e.match_anchors.iter()),
+                                )
+                                .map(|a| p.anchor(a))
+                                .collect::<Vec<_>>();
                             crate::identity::overlap(&kept, &theirs).holds()
                         })
                     })
@@ -762,16 +775,27 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     .collect::<Vec<_>>();
                 let target = register::resolve(state, &binding.logical_character_id);
                 if state.characters.contains_key(&target) {
-                    // Two identities become one only by the listener (R3).
-                    let rebinding = state.candidate_bindings.get(&binding.candidate_id)
-                        == Some(&target)
-                        && state.candidate_proposals.get(&binding.candidate_id)
-                            == Some(&p.proposal);
-                    if !overlapping.contains(&target) && !rebinding && !binding.confirmed_merge {
-                        return Err(Error::domain(
-                            "unconfirmed_merge",
-                            format!("candidate {} shares no anchored lines with accepted character {target}; mapping it there merges two people, which needs confirmed_merge from the listener", binding.candidate_id),
-                        ));
+                    // Two identities become one only by the listener (R3): a
+                    // candidate that is not the target's lines, or is also
+                    // another character's, maps there only when confirmed.
+                    let rebinding =
+                        register::explicit_binding(state, &p.proposal, &binding.candidate_id)
+                            .as_ref()
+                            == Some(&target);
+                    let other = overlapping.iter().find(|id| **id != target);
+                    if !binding.confirmed_merge && !rebinding {
+                        if let Some(other) = other {
+                            return Err(Error::domain(
+                                "unconfirmed_merge",
+                                format!("candidate {} holds the anchored lines of accepted character {other} as well as {target}; mapping it to {target} merges two people, which needs confirmed_merge from the listener", binding.candidate_id),
+                            ));
+                        }
+                        if !overlapping.contains(&target) {
+                            return Err(Error::domain(
+                                "unconfirmed_merge",
+                                format!("candidate {} shares no anchored lines with accepted character {target}; mapping it there merges two people, which needs confirmed_merge from the listener", binding.candidate_id),
+                            ));
+                        }
                     }
                 } else {
                     if let Some(other) = overlapping.first() {
@@ -814,12 +838,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                         character.anchors.push(anchor);
                     }
                 }
-                state
-                    .candidate_proposals
-                    .insert(binding.candidate_id.clone(), p.proposal.clone());
-                state
-                    .candidate_bindings
-                    .insert(binding.candidate_id, target);
+                register::bind(state, &p.proposal, &binding.candidate_id, &target);
             }
             state.cast_proposal = Some(p.proposal);
             state.cast_revision += 1;
@@ -827,7 +846,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             let result = json!({"cast_snapshot":cast_snapshot(state)});
             // Lines already planned may now speak as an accepted character.
             if state.scripts.is_empty() {
-                register::refresh(state, st)?;
+                register::ensure_fresh(state, st)?;
             } else {
                 rebuild_overlays(state, st)?;
                 refresh_script(state, store)?;
@@ -882,7 +901,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             }
             register::separate(state, &a, &b);
             if state.scripts.is_empty() {
-                register::refresh(state, st)?;
+                register::ensure_fresh(state, st)?;
             } else {
                 rebuild_overlays(state, st)?;
                 refresh_script(state, store)?;
@@ -1003,6 +1022,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 && state.identity.derived.contains_key(&speaker)
             {
                 register::promote(state, &speaker, "corrected", store_required(store)?)?;
+                register::ensure_fresh(state, store_required(store)?)?;
             }
             let placement = place(state, &p.correction.anchor, store_required(store)?)?;
             let affected = apply_correction(state, &p.correction, &placement, store)?;
@@ -1402,13 +1422,10 @@ fn frozen_speaker_voice(
         }
         let candidate = field_str(item, "candidate_id")?;
         // Explicitly bound for this analysis, or bound by its lines in this chapter.
-        let explicit = s
-            .candidate_bindings
-            .get(candidate)
-            .is_some_and(|id| register::resolve(s, id) == logical_character_id)
-            && s.candidate_proposals
-                .get(candidate)
-                .is_some_and(|proposal| json!(proposal) == assignment["cast_candidates"]);
+        let explicit = decode::<ArtifactRef>(&assignment["cast_candidates"])
+            .ok()
+            .and_then(|artifact| register::explicit_binding(s, &artifact, candidate))
+            .is_some_and(|id| id == logical_character_id);
         let by_lines = script["chapter_id"].as_str().is_some_and(|chapter| {
             register::chapter_speaker(s, chapter, candidate)
                 .is_some_and(|id| id == logical_character_id)
@@ -1524,7 +1541,7 @@ fn refresh_wanted(u: &mut Utterance, profile: &Value) -> Result<()> {
     Ok(())
 }
 fn cast_snapshot(s: &BookState) -> Value {
-    json!({"schema_id":"whisperbook.cast_snapshot","schema_version":1,"revision_id":format!("{}:cast:{}",s.book_id,s.cast_revision),"characters":s.characters.values().filter(|c|!["narrator","unknown"].contains(&c.logical_character_id.as_str())).map(|c|{let mut v=json!({"logical_character_id":c.logical_character_id,"labels":c.aliases,"anchors":c.anchors});if let Some(voice)=&c.voice_id{v["voice_id"]=json!(voice);}v}).collect::<Vec<_>>(),"bindings":s.candidate_bindings.iter().map(|(candidate,id)|json!({"candidate_id":candidate,"logical_character_id":id,"cast_candidates":s.candidate_proposals.get(candidate)})).collect::<Vec<_>>(),"redirects":s.identity.redirects})
+    json!({"schema_id":"whisperbook.cast_snapshot","schema_version":1,"revision_id":format!("{}:cast:{}",s.book_id,s.cast_revision),"characters":s.characters.values().filter(|c|!["narrator","unknown"].contains(&c.logical_character_id.as_str())).map(|c|{let mut v=json!({"logical_character_id":c.logical_character_id,"labels":c.aliases,"anchors":c.anchors});if let Some(voice)=&c.voice_id{v["voice_id"]=json!(voice);}v}).collect::<Vec<_>>(),"bindings":register::published_bindings(s),"redirects":s.identity.redirects})
 }
 
 /// A candidate's evidence, strictly: every item must name a present mention
@@ -1534,7 +1551,7 @@ fn candidate_anchors(
     s: &BookState,
     candidate: &Value,
     docs: &register::Docs,
-) -> Result<Vec<register::Resolved>> {
+) -> Result<Vec<std::rc::Rc<register::Resolved>>> {
     let mut resolved = vec![];
     for evidence in arr(candidate, "evidence")? {
         if let Some(r) = register::resolve_mention(s, docs, evidence)? {
@@ -1586,6 +1603,8 @@ fn accept_reading(
     }
     s.reading_book = Some(r);
     s.reading = Some(doc);
+    // Positions, and the slices version-2 evidence must match, may have changed.
+    s.identity.stale = true;
     // Reconciliation preserves original anchors and every former placement.
     let mut records = std::mem::take(&mut s.corrections);
     for record in &mut records {
@@ -1627,7 +1646,8 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
     // Who speaks each candidate's lines is decided with this Script among the
     // accepted ones; a candidate nobody accepted stays a derived identity (R2).
     s.scripts.insert(chapter.clone(), doc.clone());
-    register::refresh(s, store)?;
+    s.identity.stale = true;
+    register::ensure_fresh(s, store)?;
     let reading = s.reading.as_ref().expect("checked");
     let blocks: BTreeMap<&str, &Value> = arr(reading, "blocks")?
         .iter()
@@ -2119,7 +2139,7 @@ fn apply_chapter_selection(s: &mut BookState) {
 // Rebuild from accepted suggestions, then replay only live source-anchored edits.
 // Taking a correction out never writes a compensating edit over its old result.
 fn rebuild_overlays(s: &mut BookState, store: &Store) -> Result<()> {
-    register::refresh(s, store)?;
+    register::ensure_fresh(s, store)?;
     let previous = s.utterances.clone();
     let rule = read_as_rule(s)?;
     let speakers = s

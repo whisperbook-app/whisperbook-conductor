@@ -138,25 +138,38 @@ module `identity` and are applied by `authority::register`:
 - A candidate is an accepted character by an explicit listener act, or when its
   anchored lines (mentions resolved to source anchors) overlap the character's:
   within the chapters where both have lines, at least half of each side's lines
-  are the other's (`identity::overlap`). Labels never bind, so two Catherines
-  stay two characters.
+  are the other's (`identity::overlap`). Labels and candidate ids never bind:
+  explicit bindings are kept per analysis and candidate. A candidate holding two
+  characters' lines equally is neither, and the two are proposed.
+- A candidate is seen through its lines up to the end of the chapter whose lines
+  it speaks. A grouping is known only at its last line: a later analysis may
+  join an earlier identity, never move an earlier candidate, so identities do
+  not depend on the listening position or on when they were computed.
 - A candidate nobody accepted is a derived identity (`lc-…`) that Scripts may
-  name. It becomes an accepted character, keeping its id, when one of its lines
-  is first heard (`record_playback`) or the listener acts on it (`set_voice`, a
-  speaker correction, `merge_characters`, `separate_characters`).
+  name, with one voice. It becomes an accepted character, keeping its id, when
+  one of its lines is first heard (`record_playback`) or the listener acts on it
+  (`set_voice`, a speaker correction, `merge_characters`, `separate_characters`).
+  Its published labels and anchors are only what the listener has heard; the
+  rest of its lines recognise it without being shown.
 - Accepted characters are never merged automatically. Unaccepted candidates of
   two analyses merge only on strong evidence: at least two shared lines and two
-  thirds of each side, counted before the listening position.
+  thirds of each side, or the same lines in the chapters both cover.
 - Evidence that two identities are one person (overlapping lines, or an equal
-  label without overlap) is a proposal. Snapshot `identity_proposals` lists the
-  ones whose evidence the listener has already passed, ranked and capped at
-  five; the rest wait. `merge_characters {logical_character_id,
-  into_logical_character_id}` merges (published as a cast_snapshot redirect);
-  `separate_characters {logical_character_ids:[a,b]}` says they are two people.
-- A speaker known only by descriptions is one identity per chapter.
+  label without overlap) is a proposal, known at the last line of every grouping
+  it rests on. Snapshot `identity_proposals` lists, one per pair, those the
+  listener has heard past, ranked and capped at five. The horizon is the end of
+  the furthest line with heard evidence: it only grows, and seeking moves
+  nothing. `merge_characters {logical_character_id, into_logical_character_id}`
+  merges (published as a cast_snapshot redirect); `separate_characters
+  {logical_character_ids:[a,b]}` says they are two people.
+- A speaker known only by descriptions is one identity per chapter, and is never
+  asked about across chapters.
 - A line keeps the speaker it was heard as, and a character keeps the voice it
   was first heard in, until the listener chooses another with `set_voice`.
 
+Identities are recomputed only when an input changes (a reading or Script is
+accepted, or the cast changes), each mention resolved once per pass. A database
+from before these rules keeps the speakers its Scripts resolved by candidate id.
 `describe` advertises `conductor.character_identity.v1` for these extensions.
 
 ## Corrections and listening

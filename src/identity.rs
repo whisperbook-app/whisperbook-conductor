@@ -2,22 +2,38 @@
 //! is (docs/adr/0006, the 2026-11-14 cast identity review, reconciliation C3).
 //!
 //! Pure. In: the accepted characters with their anchored lines, the candidates
-//! with their evidence resolved to source spans and reading positions, the
-//! listening horizon and what has been heard. Out: one identity decision per
-//! candidate, plus merge proposals, each with the evidence behind it. No I/O,
-//! clock or database; the authority resolves evidence and applies decisions.
+//! with their evidence resolved to source spans and reading positions, and the
+//! listening horizon. Out: one identity decision per candidate, plus merge
+//! proposals, each with the evidence behind it. No I/O, clock or database; the
+//! authority resolves evidence and applies decisions. The output is canonical:
+//! it does not depend on the order of the inputs.
+//!
+//! When knowledge counts. A candidate's grouping of lines ("these lines are one
+//! person") is known only at its last line. The analysis a chapter's Script uses
+//! decides that chapter's lines, which the listener meets in that chapter, so a
+//! candidate is seen only through its lines up to the end of the chapter whose
+//! lines it speaks, and it may take an identity resting on what is known by
+//! then: an accepted character's anchors, or a candidate known no later than it.
+//! It never changes the identity of a candidate known earlier: a later analysis
+//! joins an earlier identity, never the reverse. So identities do not depend on
+//! the listening position at all, and are the same whenever they are computed.
+//! The horizon is the end of the furthest line the listener has heard (stored
+//! evidence; it only grows; seeking moves nothing). It decides only which
+//! proposals may be shown: a proposal is known at the last line of every
+//! grouping it rests on, and is `WithheldBeyondPosition` until the horizon has
+//! passed that point.
 //!
 //! The rules, in the order `decide` applies them:
 //! - A candidate is an accepted character by an explicit listener act, or when
 //!   its anchored lines overlap the character's (`overlap`, `Overlap::holds`).
-//!   Labels never bind.
+//!   Labels never bind. A candidate that holds two characters equally is
+//!   ambiguous: it is neither, and the two are proposed to the listener.
 //! - Two accepted characters are never merged here: evidence that they are one
 //!   person is a `MergeProposed` for the listener.
 //! - Candidates nobody has accepted merge automatically only on strong evidence
-//!   (`Overlap::strong`), counted before the listening horizon.
-//! - Nothing past the horizon is shown, asked or used to merge: a proposal whose
-//!   evidence is not yet reached is `WithheldBeyondPosition`.
-//! - A speaker known only by a description is scoped to one chapter.
+//!   (`Overlap::strong`), and only a later-known one into an earlier identity.
+//! - A speaker known only by a description is scoped to one chapter: never
+//!   bound, merged or asked about across chapters.
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -53,10 +69,10 @@ pub enum MentionKind {
 }
 
 /// One anchored line: a candidate's mention, or an accepted character's anchor.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
     pub span: Span,
-    /// Where it sits in the accepted reading; None when it no longer places.
+    /// Where it starts in the accepted reading; None when it no longer places.
     pub at: Option<Position>,
     /// The mention kind; None for a stored anchor, which does not record it.
     pub kind: Option<MentionKind>,
@@ -96,16 +112,16 @@ pub struct Candidate {
 pub struct Situation<'a> {
     pub characters: &'a [Character],
     pub candidates: &'a [Candidate],
-    /// The furthest point the listener has reached (current position or the
-    /// end of the last heard line); None before anything is reached.
+    /// The end of the furthest line the listener has heard; None before any.
+    /// It decides only which proposals are shown.
     pub horizon: Option<Position>,
 }
 
 /// What two sets of anchored lines share. Measured only over the chapters in
 /// which both sets have at least one placed line (the region), so a candidate
-/// of one chapter is compared with what a character says in that chapter, not
-/// with the rest of the book. A line is shared when its span intersects a span
-/// of the other set.
+/// is compared with what a character says in the chapters both cover, not with
+/// the rest of the book. A line is shared when its span intersects a span of
+/// the other set placed in the same chapter (one place in the book).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Overlap {
     /// Lines of the first set in the region, and how many of them are shared.
@@ -127,35 +143,81 @@ pub const STRONG_MIN_SHARE: (usize, usize) = (2, 3);
 /// Proposals shown to the listener at once; the rest wait (review A5).
 pub const MAX_SURFACED_PROPOSALS: usize = 5;
 
+/// Lines sorted by span, with what a fast overlap measure needs.
+struct Set {
+    spans: Vec<Span>,
+    chapters: Vec<Option<usize>>,
+    /// Prefix maximum of span ends, to find intersecting spans by binary search.
+    max_end: Vec<usize>,
+    /// Distinct chapters of placed lines, ascending.
+    chapter_set: Vec<usize>,
+}
+impl Set {
+    fn new<'a>(lines: impl IntoIterator<Item = &'a Line>) -> Self {
+        let mut items = lines
+            .into_iter()
+            .map(|l| (l.span, l.at.map(|p| p.chapter)))
+            .collect::<Vec<_>>();
+        items.sort();
+        let mut max_end = Vec::with_capacity(items.len());
+        let mut running = 0;
+        for (span, _) in &items {
+            running = running.max(span.end);
+            max_end.push(running);
+        }
+        let mut chapter_set = items.iter().filter_map(|i| i.1).collect::<Vec<_>>();
+        chapter_set.sort_unstable();
+        chapter_set.dedup();
+        Self {
+            spans: items.iter().map(|i| i.0).collect(),
+            chapters: items.iter().map(|i| i.1).collect(),
+            max_end,
+            chapter_set,
+        }
+    }
+    /// Does some line of this set, placed in `chapter`, intersect `span`?
+    fn hit(&self, span: Span, chapter: usize) -> bool {
+        let mut k = self.spans.partition_point(|s| s.start < span.end);
+        while k > 0 && self.max_end[k - 1] > span.start {
+            k -= 1;
+            if self.spans[k].intersects(&span) && self.chapters[k] == Some(chapter) {
+                return true;
+            }
+        }
+        false
+    }
+}
+fn measure(a: &Set, b: &Set) -> Overlap {
+    let region = a
+        .chapter_set
+        .iter()
+        .filter(|c| b.chapter_set.binary_search(c).is_ok())
+        .copied()
+        .collect::<Vec<_>>();
+    let count = |x: &Set, y: &Set| {
+        let mut lines = 0;
+        let mut shared = 0;
+        for (span, chapter) in x.spans.iter().zip(&x.chapters) {
+            if let Some(c) = chapter.filter(|c| region.binary_search(c).is_ok()) {
+                lines += 1;
+                shared += usize::from(y.hit(*span, c));
+            }
+        }
+        (lines, shared)
+    };
+    let (first, shared_first) = count(a, b);
+    let (second, shared_second) = count(b, a);
+    Overlap {
+        first,
+        shared_first,
+        second,
+        shared_second,
+    }
+}
+
 /// The one definition of overlap between two sets of anchored lines.
 pub fn overlap(first: &[Line], second: &[Line]) -> Overlap {
-    let chapters = |lines: &[Line]| -> BTreeSet<usize> {
-        lines
-            .iter()
-            .filter_map(|l| l.at)
-            .map(|p| p.chapter)
-            .collect()
-    };
-    let region = &chapters(first) & &chapters(second);
-    let within = |lines: &'_ [Line]| -> Vec<Span> {
-        lines
-            .iter()
-            .filter(|l| l.at.is_some_and(|p| region.contains(&p.chapter)))
-            .map(|l| l.span)
-            .collect()
-    };
-    let (a, b) = (within(first), within(second));
-    let shared = |x: &[Span], y: &[Span]| {
-        x.iter()
-            .filter(|s| y.iter().any(|t| s.intersects(t)))
-            .count()
-    };
-    Overlap {
-        first: a.len(),
-        shared_first: shared(&a, &b),
-        second: b.len(),
-        shared_second: shared(&b, &a),
-    }
+    measure(&Set::new(first), &Set::new(second))
 }
 impl Overlap {
     fn share(&self, min_shared: usize, (num, den): (usize, usize)) -> bool {
@@ -168,16 +230,20 @@ impl Overlap {
     pub fn holds(&self) -> bool {
         self.share(MIN_SHARED_LINES, MIN_SHARE)
     }
-    /// Strong enough to merge two unaccepted candidates without asking.
+    /// Strong enough to merge two unaccepted candidates without asking: enough
+    /// shared lines, or exactly the same lines in the chapters both cover.
     pub fn strong(&self) -> bool {
         self.share(STRONG_MIN_SHARED_LINES, STRONG_MIN_SHARE)
+            || self.first > 0
+                && self.shared_first == self.first
+                && self.shared_second == self.second
     }
     fn strength(&self) -> (usize, usize) {
         (self.shared_second, self.shared_first)
     }
 }
 
-/// True when a proposal known at `known_at` may be shown: the listener has passed it.
+/// True when something known at `known_at` may be shown: the listener has heard past it.
 pub fn visible(known_at: Position, horizon: Option<Position>) -> bool {
     horizon.is_some_and(|h| known_at < h)
 }
@@ -199,8 +265,7 @@ pub enum Party {
     Candidate { candidate: CandidateRef },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProposalBasis {
     /// Some analysis groups lines of both parties as one person.
     SharedLines,
@@ -208,20 +273,22 @@ pub enum ProposalBasis {
     SameLabel { label: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proposal {
+    /// Sorted.
     pub parties: [Party; 2],
     pub basis: ProposalBasis,
-    /// The lines that justify it.
+    /// The lines that justify it, by span.
     pub evidence: Vec<Line>,
-    /// The latest point in the reading the proposal relies on.
+    /// The last line of every grouping it rests on.
     pub known_at: Position,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "decision", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
-    /// The candidate is this accepted character.
+    /// The candidate is this accepted character. A candidate used by several
+    /// chapters and bound to a description-scoped character is that character
+    /// in its scope chapter only.
     Bound {
         candidate: CandidateRef,
         character: String,
@@ -236,7 +303,7 @@ pub enum Decision {
         character: String,
         overlap: Overlap,
     },
-    /// Merged with another unaccepted candidate on strong evidence before the horizon.
+    /// A later-known unaccepted candidate joined an earlier one on strong evidence.
     AutoMergedUnheard {
         candidate: CandidateRef,
         into: CandidateRef,
@@ -250,7 +317,7 @@ pub enum Decision {
         candidate: CandidateRef,
         chapter: Option<usize>,
     },
-    /// A proposal or automatic merge that relies on text past the horizon.
+    /// A proposal that rests on text the listener has not heard yet.
     WithheldBeyondPosition {
         withheld: Box<Decision>,
         known_at: Position,
@@ -295,13 +362,25 @@ fn first_position(lines: &[Line]) -> Option<Position> {
 fn last_position(lines: &[Line]) -> Option<Position> {
     lines.iter().filter_map(|l| l.at).max()
 }
+fn sorted(mut lines: Vec<Line>) -> Vec<Line> {
+    lines.sort_by_key(|a| (a.span, a.at));
+    lines.dedup_by(|a, b| a.span == b.span);
+    lines
+}
 
-/// A candidate seen through the rules: its scope chapter and the lines that count.
+/// A candidate seen through the rules.
 struct View<'a> {
     candidate: &'a Candidate,
     description: bool,
+    /// The chapter its lines are in, for a description-only or single-chapter use.
     scope: Option<usize>,
+    /// The lines that count: up to the end of the chapter it speaks in, or,
+    /// for a description, that chapter only. Sorted by span.
     lines: Vec<Line>,
+    set: Set,
+    /// When its grouping is known: its last line.
+    known_at: Option<Position>,
+    labels: BTreeSet<String>,
 }
 impl<'a> View<'a> {
     fn new(candidate: &'a Candidate) -> Self {
@@ -314,71 +393,185 @@ impl<'a> View<'a> {
         } else {
             candidate.key.chapter
         };
-        // A description-scoped speaker is what it is in its own chapter only.
-        let lines = if description {
+        let lines = sorted(
             candidate
                 .evidence
                 .iter()
-                .filter(|l| l.at.is_some_and(|p| Some(p.chapter) == scope))
+                .filter(|l| match (description, candidate.key.chapter) {
+                    (true, _) => l.at.is_some_and(|p| Some(p.chapter) == scope),
+                    (false, Some(c)) => l.at.is_some_and(|p| p.chapter <= c),
+                    (false, None) => true,
+                })
                 .cloned()
-                .collect()
-        } else {
-            candidate.evidence.clone()
-        };
+                .collect(),
+        );
         Self {
             candidate,
             description,
             scope,
+            set: Set::new(&lines),
+            known_at: last_position(&lines),
+            labels: labels_of(&candidate.labels),
             lines,
         }
     }
-    /// A description-scoped character binds only a candidate whose lines are in its chapter.
-    fn admissible(&self, character: &Character) -> bool {
-        character.scope.is_none() || (self.scope.is_some() && self.scope == character.scope)
+    fn key(&self) -> &CandidateRef {
+        &self.candidate.key
     }
-    fn chapters_within(&self, character: &Character) -> BTreeSet<usize> {
-        let theirs = character
-            .anchors
-            .iter()
-            .filter_map(|l| l.at.map(|p| p.chapter))
-            .collect::<BTreeSet<_>>();
+    /// Its lines within one chapter.
+    fn in_chapter(&self, chapter: usize) -> Vec<Line> {
         self.lines
             .iter()
-            .filter_map(|l| l.at.map(|p| p.chapter))
-            .filter(|c| theirs.contains(c))
+            .filter(|l| l.at.is_some_and(|p| p.chapter == chapter))
+            .cloned()
             .collect()
+    }
+    fn chapters_within(&self, character: &CharView) -> BTreeSet<usize> {
+        self.set
+            .chapter_set
+            .iter()
+            .filter(|c| character.set.chapter_set.binary_search(c).is_ok())
+            .copied()
+            .collect()
+    }
+    /// Its order of knowledge: when its grouping is known, then its key.
+    fn order(&self) -> (bool, Option<Position>, &CandidateRef) {
+        (self.known_at.is_none(), self.known_at, self.key())
     }
 }
 
-fn intersecting(lines: &[Line], other: &[Line]) -> Vec<Line> {
+struct CharView<'a> {
+    character: &'a Character,
+    lines: Vec<Line>,
+    set: Set,
+}
+
+fn labels_of(labels: &[String]) -> BTreeSet<String> {
+    labels
+        .iter()
+        .map(|l| normalise_label(l))
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+fn intersecting(lines: &[Line], other: &Set) -> Vec<Line> {
     lines
         .iter()
-        .filter(|l| other.iter().any(|o| l.span.intersects(&o.span)))
+        .filter(|l| l.at.is_some_and(|p| other.hit(l.span, p.chapter)))
         .cloned()
         .collect()
 }
-fn before(lines: &[Line], horizon: Option<Position>) -> Vec<Line> {
-    lines
-        .iter()
-        .filter(|l| l.at.is_some_and(|p| visible(p, horizon)))
-        .cloned()
-        .collect()
+
+/// Who holds which line: distinct spans, their owners, and spans that intersect.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Owner {
+    Character(usize),
+    Candidate(usize),
+}
+/// A placed line: chapter, then span.
+type Place = (usize, Span);
+struct SpanIndex {
+    owners: Vec<Vec<Owner>>,
+    links: Vec<Vec<usize>>,
+    position: std::collections::HashMap<Place, usize>,
+}
+impl SpanIndex {
+    fn new(views: &[View], characters: &[CharView]) -> Self {
+        let mut by_place: BTreeMap<Place, Vec<Owner>> = BTreeMap::new();
+        let place = |l: &Line| l.at.map(|p| (p.chapter, l.span));
+        for (k, c) in characters.iter().enumerate() {
+            for p in c.lines.iter().filter_map(place) {
+                by_place.entry(p).or_default().push(Owner::Character(k));
+            }
+        }
+        for (i, v) in views.iter().enumerate() {
+            for p in v.lines.iter().filter_map(place) {
+                by_place.entry(p).or_default().push(Owner::Candidate(i));
+            }
+        }
+        let places = by_place.keys().copied().collect::<Vec<_>>();
+        let mut links = vec![vec![]; places.len()];
+        for i in 0..places.len() {
+            let mut j = i + 1;
+            while j < places.len()
+                && places[j].0 == places[i].0
+                && places[j].1.start < places[i].1.end
+            {
+                if places[i].1.intersects(&places[j].1) {
+                    links[i].push(j);
+                    links[j].push(i);
+                }
+                j += 1;
+            }
+        }
+        Self {
+            position: places.iter().enumerate().map(|(i, p)| (*p, i)).collect(),
+            owners: by_place.into_values().collect(),
+            links,
+        }
+    }
+    /// Everyone holding a line that intersects one of `lines`, once each.
+    fn partners(&self, lines: &[Line], found: &mut Found) {
+        found.mark += 1;
+        found.owners.clear();
+        for l in lines {
+            let Some(&i) = l.at.and_then(|p| self.position.get(&(p.chapter, l.span))) else {
+                continue;
+            };
+            for &j in std::iter::once(&i).chain(&self.links[i]) {
+                for &owner in &self.owners[j] {
+                    let stamp = match owner {
+                        Owner::Character(k) => &mut found.characters[k],
+                        Owner::Candidate(c) => &mut found.candidates[c],
+                    };
+                    if *stamp != found.mark {
+                        *stamp = found.mark;
+                        found.owners.push(owner);
+                    }
+                }
+            }
+        }
+    }
+}
+/// The partners of one candidate, deduplicated by stamps rather than a set.
+struct Found {
+    mark: u32,
+    characters: Vec<u32>,
+    candidates: Vec<u32>,
+    owners: Vec<Owner>,
 }
 
 /// The identity of every candidate and the merge proposals, under the rules above.
 pub fn decide(situation: &Situation<'_>) -> Vec<Decision> {
-    let characters = situation.characters;
+    let characters = situation
+        .characters
+        .iter()
+        .map(|character| {
+            let lines = sorted(character.anchors.clone());
+            CharView {
+                character,
+                set: Set::new(&lines),
+                lines,
+            }
+        })
+        .collect::<Vec<_>>();
     let by_id = characters
         .iter()
-        .map(|c| (c.id.as_str(), c))
+        .map(|c| (c.character.id.as_str(), c.character))
         .collect::<BTreeMap<_, _>>();
     let views = situation
         .candidates
         .iter()
         .map(View::new)
         .collect::<Vec<_>>();
+    let index = SpanIndex::new(&views, &characters);
     let mut identity: Vec<Option<Decision>> = vec![None; views.len()];
     let mut proposals: Vec<Proposal> = vec![];
+    let character_party = |k: usize| Party::Character {
+        id: characters[k].character.id.clone(),
+    };
+    let candidate_party = |i: usize| Party::Candidate {
+        candidate: views[i].key().clone(),
+    };
 
     // 1. Explicit listener acts bind, within a description scope.
     for (i, view) in views.iter().enumerate() {
@@ -387,73 +580,106 @@ pub fn decide(situation: &Situation<'_>) -> Vec<Decision> {
             .explicit
             .as_deref()
             .and_then(|id| by_id.get(id))
-            .filter(|c| view.admissible(c))
         {
-            identity[i] = Some(Decision::Bound {
-                candidate: view.candidate.key.clone(),
-                character: character.id.clone(),
-                basis: Basis::Explicit,
+            let admissible = character.scope.is_none_or(|s| match view.scope {
+                Some(c) => c == s,
+                None => !view.description,
             });
+            if admissible {
+                identity[i] = Some(Decision::Bound {
+                    candidate: view.key().clone(),
+                    character: character.id.clone(),
+                    basis: Basis::Explicit,
+                });
+            }
         }
     }
 
     // 2. Binding by overlap of anchored lines (R1). Per character and analysis,
     // the strongest candidate holds the character in its chapters; another
     // candidate of the same analysis over the same chapters is split off.
-    let mut claims: BTreeMap<usize, Vec<(usize, Overlap)>> = BTreeMap::new();
-    let mut splits: BTreeMap<usize, Vec<(usize, Overlap)>> = BTreeMap::new();
-    for (k, character) in characters.iter().enumerate() {
-        let mut matches = vec![];
-        for (i, view) in views.iter().enumerate() {
-            if identity[i].is_some() {
+    let mut matches: Vec<Vec<(usize, Overlap)>> = vec![vec![]; characters.len()];
+    let mut seen = Found {
+        mark: 0,
+        characters: vec![0; characters.len()],
+        candidates: vec![0; views.len()],
+        owners: vec![],
+    };
+    for (i, view) in views.iter().enumerate() {
+        if identity[i].is_some() {
+            continue;
+        }
+        index.partners(&view.lines, &mut seen);
+        for owner in &seen.owners {
+            let Owner::Character(k) = *owner else {
                 continue;
-            }
-            let o = overlap(&view.lines, &character.anchors);
-            if !o.holds() {
-                continue;
-            }
-            if view.admissible(character) {
-                matches.push((i, o));
-            } else if !view.description {
-                // A named candidate whose lines are a description-scoped
-                // character's in another chapter: "the girl" may be Anna. Never
-                // automatic across chapters (R6); the listener decides.
-                proposals.push(Proposal {
-                    parties: [
-                        Party::Character {
-                            id: character.id.clone(),
-                        },
-                        Party::Candidate {
-                            candidate: view.candidate.key.clone(),
-                        },
-                    ],
-                    basis: ProposalBasis::SharedLines,
-                    evidence: intersecting(&view.lines, &character.anchors),
-                    known_at: last_position(&view.lines).expect("overlap needs placed lines"),
-                });
+            };
+            let character = &characters[k];
+            match (character.character.scope, view.scope) {
+                // A book-wide candidate is a description-scoped character in
+                // that character's chapter only, by its lines there.
+                (Some(s), None) if !view.description => {
+                    let o = measure(&Set::new(&view.in_chapter(s)), &character.set);
+                    if o.holds() {
+                        matches[k].push((i, o));
+                        if view.lines.iter().any(|l| {
+                            l.kind == Some(MentionKind::Name)
+                                && l.at.is_some_and(|p| p.chapter != s)
+                        }) {
+                            proposals.push(Proposal {
+                                parties: [character_party(k), candidate_party(i)],
+                                basis: ProposalBasis::SharedLines,
+                                evidence: intersecting(&view.lines, &character.set),
+                                known_at: view.known_at.expect("overlap needs placed lines"),
+                            });
+                        }
+                    }
+                }
+                (Some(s), _) if view.scope != Some(s) => {
+                    // Lines of a description-scoped character's chapter, in a
+                    // named candidate of another chapter: "the girl" may be
+                    // Anna. Never automatic across chapters (R6).
+                    if !view.description && measure(&view.set, &character.set).holds() {
+                        proposals.push(Proposal {
+                            parties: [character_party(k), candidate_party(i)],
+                            basis: ProposalBasis::SharedLines,
+                            evidence: intersecting(&view.lines, &character.set),
+                            known_at: view.known_at.expect("overlap needs placed lines"),
+                        });
+                    }
+                }
+                _ => {
+                    let o = measure(&view.set, &character.set);
+                    if o.holds() {
+                        matches[k].push((i, o));
+                    }
+                }
             }
         }
-        matches.sort_by(|(a, oa), (b, ob)| {
+    }
+    let mut claims: BTreeMap<usize, Vec<(usize, Overlap)>> = BTreeMap::new();
+    let mut splits: BTreeMap<usize, Vec<(usize, Overlap)>> = BTreeMap::new();
+    for (k, mut found) in matches.into_iter().enumerate() {
+        let character = &characters[k];
+        found.sort_by(|(a, oa), (b, ob)| {
             ob.strength()
                 .cmp(&oa.strength())
                 .then(first_position(&views[*a].lines).cmp(&first_position(&views[*b].lines)))
-                .then(views[*a].candidate.key.cmp(&views[*b].candidate.key))
+                .then(views[*a].key().cmp(views[*b].key()))
         });
         // An explicitly bound candidate already holds the character in its chapters.
         let mut held: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
         for (i, view) in views.iter().enumerate() {
-            if matches!(&identity[i], Some(Decision::Bound { character: id, .. }) if *id == character.id)
+            if matches!(&identity[i], Some(Decision::Bound { character: id, .. }) if *id == character.character.id)
             {
-                held.entry(view.candidate.key.artifact.as_str())
+                held.entry(view.key().artifact.as_str())
                     .or_default()
                     .extend(view.chapters_within(character));
             }
         }
-        for (i, o) in matches {
+        for (i, o) in found {
             let chapters = views[i].chapters_within(character);
-            let taken = held
-                .entry(views[i].candidate.key.artifact.as_str())
-                .or_default();
+            let taken = held.entry(views[i].key().artifact.as_str()).or_default();
             if taken.is_disjoint(&chapters) {
                 taken.extend(chapters);
                 claims.entry(i).or_default().push((k, o));
@@ -462,30 +688,46 @@ pub fn decide(situation: &Situation<'_>) -> Vec<Decision> {
             }
         }
     }
+    let mut ambiguous = BTreeSet::new();
     for (i, mut held) in claims {
-        held.sort_by(|(a, oa), (b, ob)| ob.strength().cmp(&oa.strength()).then(a.cmp(b)));
+        let id = |k: usize| characters[k].character.id.as_str();
+        held.sort_by(|(a, oa), (b, ob)| ob.strength().cmp(&oa.strength()).then(id(*a).cmp(id(*b))));
+        let known_at = views[i].known_at.expect("overlap needs placed lines");
+        let top = held[0].1.strength();
+        let tied = held.iter().take_while(|(_, o)| o.strength() == top).count();
+        if tied > 1 {
+            // Equally the lines of several characters: it is none of them,
+            // and whether they are one person is the listener's question.
+            identity[i] = Some(Decision::NewUnheard {
+                candidate: views[i].key().clone(),
+            });
+            ambiguous.insert(i);
+            for (n, (a, _)) in held[..tied].iter().enumerate() {
+                for (b, _) in &held[n + 1..tied] {
+                    proposals.push(Proposal {
+                        parties: [character_party(*a), character_party(*b)],
+                        basis: ProposalBasis::SharedLines,
+                        evidence: intersecting(&views[i].lines, &characters[*b].set),
+                        known_at,
+                    });
+                }
+            }
+            continue;
+        }
         let (best, o) = held[0];
         identity[i] = Some(Decision::Bound {
-            candidate: views[i].candidate.key.clone(),
-            character: characters[best].id.clone(),
+            candidate: views[i].key().clone(),
+            character: id(best).to_owned(),
             basis: Basis::SharedLines { overlap: o },
         });
         // One candidate holding two accepted characters' lines: the analysis
         // says they are one person. Never merged here (R3).
         for (other, _) in &held[1..] {
             proposals.push(Proposal {
-                parties: [
-                    Party::Character {
-                        id: characters[best].id.clone(),
-                    },
-                    Party::Character {
-                        id: characters[*other].id.clone(),
-                    },
-                ],
+                parties: [character_party(best), character_party(*other)],
                 basis: ProposalBasis::SharedLines,
-                evidence: intersecting(&views[i].lines, &characters[*other].anchors),
-                // The grouping may rest on any of the candidate's lines.
-                known_at: last_position(&views[i].lines).expect("overlap needs placed lines"),
+                evidence: intersecting(&views[i].lines, &characters[*other].set),
+                known_at,
             });
         }
     }
@@ -493,264 +735,238 @@ pub fn decide(situation: &Situation<'_>) -> Vec<Decision> {
         if identity[i].is_some() {
             continue;
         }
-        split.sort_by(|(a, oa), (b, ob)| ob.strength().cmp(&oa.strength()).then(a.cmp(b)));
+        let id = |k: usize| characters[k].character.id.as_str();
+        split
+            .sort_by(|(a, oa), (b, ob)| ob.strength().cmp(&oa.strength()).then(id(*a).cmp(id(*b))));
         let (k, o) = split[0];
         identity[i] = Some(Decision::SplitFrom {
-            candidate: views[i].candidate.key.clone(),
-            character: characters[k].id.clone(),
+            candidate: views[i].key().clone(),
+            character: id(k).to_owned(),
             overlap: o,
         });
     }
 
-    // 3. Unaccepted named candidates merge on strong evidence counted before
-    // the horizon (R4, R5). A strong link to a candidate that is an accepted
-    // character is a proposal: an accepted character is never merged silently.
-    let open = (0..views.len())
+    // 3. Unaccepted named candidates, in their order of knowledge: each joins
+    // the one earlier identity it strongly overlaps (R4). An earlier candidate
+    // never moves because of a later analysis (R5); a candidate that strongly
+    // overlaps two earlier identities joins neither. A strong link to a bound
+    // candidate is a proposal: an accepted character is never merged silently.
+    let mut open = (0..views.len())
         .filter(|i| identity[*i].is_none() && !views[*i].description)
         .collect::<Vec<_>>();
-    let mut parent = (0..views.len()).collect::<Vec<_>>();
-    fn root(parent: &mut [usize], mut i: usize) -> usize {
-        while parent[i] != i {
-            parent[i] = parent[parent[i]];
-            i = parent[i];
-        }
-        i
-    }
+    open.sort_by(|a, b| views[*a].order().cmp(&views[*b].order()));
+    let mut root_of: BTreeMap<usize, usize> = BTreeMap::new();
     let mut merged_with: BTreeMap<usize, Overlap> = BTreeMap::new();
-    let mut withheld: Vec<Decision> = vec![];
-    for (n, &i) in open.iter().enumerate() {
-        for &j in &open[n + 1..] {
-            let (a, b) = (&views[i], &views[j]);
-            if a.candidate.key.artifact == b.candidate.key.artifact
-                || !overlap(&a.lines, &b.lines).strong()
-            {
-                continue; // one analysis already says they differ
-            }
-            let usable = overlap(
-                &before(&a.lines, situation.horizon),
-                &before(&b.lines, situation.horizon),
-            );
-            if usable.strong() {
-                let (ra, rb) = (root(&mut parent, i), root(&mut parent, j));
-                if ra != rb {
-                    parent[ra.max(rb)] = ra.min(rb);
-                }
-                merged_with.entry(i).or_insert(usable);
-                merged_with.entry(j).or_insert(usable);
-            } else {
-                let shared = [
-                    intersecting(&a.lines, &b.lines),
-                    intersecting(&b.lines, &a.lines),
-                ]
-                .concat();
-                withheld.push(Decision::WithheldBeyondPosition {
-                    withheld: Box::new(Decision::AutoMergedUnheard {
-                        candidate: b.candidate.key.clone(),
-                        into: a.candidate.key.clone(),
-                        overlap: overlap(&a.lines, &b.lines),
-                    }),
-                    known_at: last_position(&shared).expect("strong overlap needs placed lines"),
-                });
-            }
-        }
-        for (j, view) in views.iter().enumerate() {
-            let Some(Decision::Bound { character, .. }) = &identity[j] else {
+    for &x in &open {
+        let view = &views[x];
+        index.partners(&view.lines, &mut seen);
+        let mut targets: BTreeMap<usize, Overlap> = BTreeMap::new();
+        for owner in &seen.owners {
+            let Owner::Candidate(y) = *owner else {
                 continue;
             };
-            let a = &views[i];
-            if a.candidate.key.artifact == view.candidate.key.artifact
-                || !overlap(&a.lines, &view.lines).strong()
-            {
+            if y == x || views[y].key().artifact == view.key().artifact {
+                continue; // one analysis already says they differ
+            }
+            let bound = matches!(identity[y], Some(Decision::Bound { .. }));
+            // Only an identity known earlier; one strong member per identity suffices.
+            let root = root_of.get(&y).copied();
+            if !bound && root.is_none_or(|r| targets.contains_key(&r)) {
                 continue;
             }
-            proposals.push(Proposal {
-                parties: [
-                    Party::Character {
-                        id: character.clone(),
-                    },
-                    Party::Candidate {
-                        candidate: a.candidate.key.clone(),
-                    },
-                ],
-                basis: ProposalBasis::SharedLines,
-                evidence: intersecting(&a.lines, &view.lines),
-                known_at: last_position(&a.lines).expect("strong overlap needs placed lines"),
-            });
+            let o = measure(&view.set, &views[y].set);
+            if !o.strong() {
+                continue;
+            }
+            if let Some(Decision::Bound { character, .. }) = &identity[y] {
+                proposals.push(Proposal {
+                    parties: [
+                        Party::Character {
+                            id: character.clone(),
+                        },
+                        candidate_party(x),
+                    ],
+                    basis: ProposalBasis::SharedLines,
+                    evidence: intersecting(&view.lines, &views[y].set),
+                    // It rests on both groupings.
+                    known_at: view.known_at.max(views[y].known_at).expect("placed lines"),
+                });
+            } else if let Some(root) = root {
+                targets.entry(root).or_insert(o);
+            }
         }
+        let root = if targets.len() == 1 {
+            let (&root, &o) = targets.iter().next().expect("one target");
+            merged_with.insert(x, o);
+            root
+        } else {
+            x
+        };
+        root_of.insert(x, root);
     }
     let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for &i in &open {
-        let r = root(&mut parent, i);
-        groups.entry(r).or_default().push(i);
+    for (&x, &root) in &root_of {
+        groups.entry(root).or_default().push(x);
     }
-    let mut representatives = vec![];
-    // The group is named after its earliest placed candidate.
-    let order = |i: usize| {
-        let first = first_position(&views[i].lines);
-        (first.is_none(), first, views[i].candidate.key.clone())
-    };
-    for members in groups.values() {
-        let representative = *members
-            .iter()
-            .min_by_key(|m| order(**m))
-            .expect("nonempty group");
-        representatives.push((representative, members.clone()));
+    for (&root, members) in &groups {
         for &m in members {
-            identity[m] = Some(if m == representative {
+            identity[m] = Some(if m == root {
                 Decision::NewUnheard {
-                    candidate: views[m].candidate.key.clone(),
+                    candidate: views[m].key().clone(),
                 }
             } else {
                 Decision::AutoMergedUnheard {
-                    candidate: views[m].candidate.key.clone(),
-                    into: views[representative].candidate.key.clone(),
+                    candidate: views[m].key().clone(),
+                    into: views[root].key().clone(),
                     overlap: merged_with[&m],
                 }
             });
         }
     }
 
-    // 4. Same label, no shared lines (R3, R5): a question, never a merge. Two
-    // Catherines are two characters until the listener says otherwise.
-    let labels_of = |labels: &[String]| -> BTreeSet<String> {
-        labels
-            .iter()
-            .map(|l| normalise_label(l))
-            .filter(|l| !l.is_empty())
-            .collect()
-    };
-    for (representative, members) in &representatives {
-        let lines = members
-            .iter()
-            .flat_map(|m| views[*m].lines.clone())
-            .collect::<Vec<_>>();
-        let labels = members
-            .iter()
-            .flat_map(|m| labels_of(&views[*m].candidate.labels))
-            .collect::<BTreeSet<_>>();
-        for character in characters.iter().filter(|c| c.scope.is_none()) {
-            let Some(label) = labels_of(&character.labels)
-                .intersection(&labels)
-                .next()
-                .cloned()
-            else {
-                continue;
-            };
-            let named = lines
-                .iter()
-                .filter(|l| normalise_label(&l.text) == label)
-                .cloned()
-                .collect::<Vec<_>>();
-            // The listener can ask once the candidate's name has been reached.
-            let Some(known_at) = first_position(if named.is_empty() { &lines } else { &named })
-            else {
-                continue;
-            };
-            proposals.push(Proposal {
-                parties: [
-                    Party::Character {
-                        id: character.id.clone(),
-                    },
-                    Party::Candidate {
-                        candidate: views[*representative].candidate.key.clone(),
-                    },
-                ],
-                basis: ProposalBasis::SameLabel { label },
-                evidence: named,
-                known_at,
-            });
-        }
-    }
-    for (n, a) in characters.iter().enumerate() {
-        for b in &characters[n + 1..] {
-            if a.scope.is_some() || b.scope.is_some() {
-                continue;
-            }
-            let Some(label) = labels_of(&a.labels)
-                .intersection(&labels_of(&b.labels))
-                .next()
-                .cloned()
-            else {
-                continue;
-            };
-            let first = |c: &Character| {
-                let named = c
-                    .anchors
-                    .iter()
-                    .filter(|l| normalise_label(&l.text) == label)
-                    .cloned()
-                    .collect::<Vec<_>>();
-                first_position(if named.is_empty() { &c.anchors } else { &named })
-            };
-            let (Some(x), Some(y)) = (first(a), first(b)) else {
-                continue;
-            };
-            proposals.push(Proposal {
-                parties: [
-                    Party::Character { id: a.id.clone() },
-                    Party::Character { id: b.id.clone() },
-                ],
-                basis: ProposalBasis::SameLabel {
-                    label: label.clone(),
-                },
-                evidence: [a.anchors.clone(), b.anchors.clone()]
-                    .concat()
-                    .into_iter()
-                    .filter(|l| normalise_label(&l.text) == label)
-                    .collect(),
-                known_at: x.max(y),
-            });
-        }
-    }
-
-    // 5. Whatever is left: description-scoped (R6) or a derived identity.
+    // 4. What is left: description-scoped (R6) or a derived identity.
     for (i, view) in views.iter().enumerate() {
         if identity[i].is_none() {
             identity[i] = Some(if view.description {
                 Decision::DescriptionScoped {
-                    candidate: view.candidate.key.clone(),
+                    candidate: view.key().clone(),
                     chapter: view.scope,
                 }
             } else {
                 Decision::NewUnheard {
-                    candidate: view.candidate.key.clone(),
+                    candidate: view.key().clone(),
                 }
             });
         }
     }
 
-    // Proposals: drop what the listener already answered, keep one per pair
-    // (shared lines before a shared label, then the earliest), and withhold
-    // what relies on text past the horizon.
-    let distinct = |p: &Proposal| {
-        let id = |party: &Party| match party {
-            Party::Character { id } => Some(id.clone()),
-            Party::Candidate { .. } => None,
-        };
-        match (id(&p.parties[0]), id(&p.parties[1])) {
-            (Some(a), Some(b)) => {
-                a == b
-                    || by_id
-                        .get(a.as_str())
-                        .is_some_and(|c| c.distinct_from.contains(&b))
-                    || by_id
-                        .get(b.as_str())
-                        .is_some_and(|c| c.distinct_from.contains(&a))
-            }
-            _ => false,
+    // 5. Same label, no shared lines (R3): a question, never a merge. Two
+    // Catherines are two characters until the listener says otherwise. It can
+    // be asked once the listener has met both names.
+    let mut by_label: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let character_labels = characters
+        .iter()
+        .map(|c| labels_of(&c.character.labels))
+        .collect::<Vec<_>>();
+    for (k, labels) in character_labels.iter().enumerate() {
+        for label in labels {
+            by_label.entry(label.as_str()).or_default().push(k);
         }
+    }
+    let named = |lines: &[Line], label: &str| -> Vec<Line> {
+        lines
+            .iter()
+            .filter(|l| normalise_label(&l.text) == label)
+            .cloned()
+            .collect()
     };
-    let mut best: BTreeMap<(Party, Party), Proposal> = BTreeMap::new();
-    for mut p in proposals.into_iter().filter(|p| !distinct(p)) {
+    let first_named = |lines: &[Line], label: &str| {
+        let found = named(lines, label);
+        first_position(if found.is_empty() { lines } else { &found })
+    };
+    let mut derived: BTreeMap<usize, Vec<usize>> = groups.clone();
+    for i in ambiguous.iter().copied().chain(
+        (0..views.len())
+            .filter(|i| matches!(identity[*i], Some(Decision::DescriptionScoped { .. }))),
+    ) {
+        derived.insert(i, vec![i]);
+    }
+    for (&root, members) in &derived {
+        let lines = sorted(
+            members
+                .iter()
+                .flat_map(|m| views[*m].lines.clone())
+                .collect(),
+        );
+        let labels = members
+            .iter()
+            .flat_map(|m| views[*m].labels.iter().cloned())
+            .collect::<BTreeSet<_>>();
+        let mut asked = BTreeSet::new();
+        for label in &labels {
+            for &k in by_label.get(label.as_str()).into_iter().flatten() {
+                let Some(known_at) = first_named(&lines, label) else {
+                    continue;
+                };
+                if asked.insert(k) {
+                    proposals.push(Proposal {
+                        parties: [character_party(k), candidate_party(root)],
+                        basis: ProposalBasis::SameLabel {
+                            label: label.clone(),
+                        },
+                        evidence: named(&lines, label),
+                        known_at,
+                    });
+                }
+            }
+        }
+    }
+    let mut asked = BTreeSet::new();
+    for (label, holders) in &by_label {
+        for (n, &a) in holders.iter().enumerate() {
+            for &b in &holders[n + 1..] {
+                let (x, y) = (&characters[a], &characters[b]);
+                let (Some(p), Some(q)) =
+                    (first_named(&x.lines, label), first_named(&y.lines, label))
+                else {
+                    continue;
+                };
+                if asked.insert((a.min(b), a.max(b))) {
+                    proposals.push(Proposal {
+                        parties: [character_party(a), character_party(b)],
+                        basis: ProposalBasis::SameLabel {
+                            label: (*label).to_owned(),
+                        },
+                        evidence: [named(&x.lines, label), named(&y.lines, label)].concat(),
+                        known_at: p.max(q),
+                    });
+                }
+            }
+        }
+    }
+
+    // Proposals: never between parties the listener separated; never a shared
+    // label with a description-scoped speaker, whose description names no one
+    // across chapters (R6); one per pair and basis, the one that can be shown
+    // first; and withheld until the horizon has passed what it rests on (R5).
+    // Which of a pair's proposals to show is the reader's choice at display
+    // time, so that nothing here depends on when it is computed.
+    let descriptions = views
+        .iter()
+        .filter(|v| v.description)
+        .map(|v| v.key())
+        .collect::<BTreeSet<_>>();
+    let description_party = |p: &Party| match p {
+        Party::Character { id } => by_id.get(id.as_str()).is_some_and(|c| c.scope.is_some()),
+        Party::Candidate { candidate } => descriptions.contains(candidate),
+    };
+    let separated = |p: &Proposal| match (&p.parties[0], &p.parties[1]) {
+        (Party::Character { id: a }, Party::Character { id: b }) => {
+            a == b
+                || by_id
+                    .get(a.as_str())
+                    .is_some_and(|c| c.distinct_from.contains(b))
+                || by_id
+                    .get(b.as_str())
+                    .is_some_and(|c| c.distinct_from.contains(a))
+        }
+        _ => false,
+    };
+    let mut best: BTreeMap<([Party; 2], bool), Proposal> = BTreeMap::new();
+    for mut p in proposals {
         p.parties.sort();
-        let rank = |p: &Proposal| {
-            (
-                matches!(p.basis, ProposalBasis::SameLabel { .. }),
-                p.known_at,
-            )
-        };
-        let key = (p.parties[0].clone(), p.parties[1].clone());
-        if best.get(&key).is_none_or(|q| rank(&p) < rank(q)) {
+        if separated(&p)
+            || matches!(p.basis, ProposalBasis::SameLabel { .. })
+                && p.parties.iter().any(description_party)
+        {
+            continue;
+        }
+        p.evidence = sorted(p.evidence);
+        let key = (
+            p.parties.clone(),
+            matches!(p.basis, ProposalBasis::SameLabel { .. }),
+        );
+        if best.get(&key).is_none_or(|q| p.known_at < q.known_at) {
             best.insert(key, p);
         }
     }
@@ -758,6 +974,7 @@ pub fn decide(situation: &Situation<'_>) -> Vec<Decision> {
         .into_iter()
         .map(|d| d.expect("every candidate decided"))
         .collect::<Vec<_>>();
+    out.sort_by(|a, b| a.candidate().cmp(&b.candidate()));
     for p in best.into_values() {
         let known_at = p.known_at;
         out.push(if visible(known_at, situation.horizon) {
@@ -769,6 +986,5 @@ pub fn decide(situation: &Situation<'_>) -> Vec<Decision> {
             }
         });
     }
-    out.extend(withheld);
     out
 }
