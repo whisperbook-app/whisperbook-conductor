@@ -22,20 +22,20 @@ fn index_bytes(index: &IdIndex) -> usize {
         .map(|(key, rows)| 128 + key.capacity() + rows.capacity() * std::mem::size_of::<usize>())
         .sum::<usize>()
 }
-pub(super) struct IndexedJson {
-    value: Value,
+pub(super) struct IndexedJson<'a> {
+    value: crate::artifact::VerifiedJson<'a>,
     mentions: IdIndex,
     blocks: IdIndex,
     maps: IdIndex,
 }
-impl Deref for IndexedJson {
+impl Deref for IndexedJson<'_> {
     type Target = Value;
     fn deref(&self) -> &Value {
         &self.value
     }
 }
-impl IndexedJson {
-    fn new(value: Value) -> Self {
+impl<'input> IndexedJson<'input> {
+    fn new(value: crate::artifact::VerifiedJson<'input>) -> Self {
         Self {
             mentions: index(&value, "mentions", "mention_id"),
             blocks: index(&value, "blocks", "block_id"),
@@ -86,32 +86,38 @@ enum Key {
     Json(ArtifactRef),
     Text(ArtifactRef),
 }
-enum Input {
-    Json(Arc<IndexedJson>),
+enum Input<'a> {
+    Json(Arc<IndexedJson<'a>>),
     Text(Arc<String>),
 }
-struct Entry {
-    input: Input,
+struct Entry<'a> {
+    input: Input<'a>,
     bytes: usize,
 }
 pub(super) struct AnchorInputs<'a> {
     store: &'a Store,
-    entries: BTreeMap<Key, Entry>,
+    entries: BTreeMap<Key, Entry<'a>>,
     order: VecDeque<Key>,
     cached_bytes: usize,
     limit: usize,
+    seed: Option<(&'a ArtifactRef, &'a Value)>,
 }
 impl<'a> AnchorInputs<'a> {
+    #[cfg(test)]
     pub(super) fn new(store: &'a Store) -> Self {
+        Self::seeded(store, None)
+    }
+    pub(super) fn seeded(store: &'a Store, seed: Option<(&'a ArtifactRef, &'a Value)>) -> Self {
         Self {
             store,
             entries: BTreeMap::new(),
             order: VecDeque::new(),
             cached_bytes: 0,
             limit: 128 * 1024 * 1024,
+            seed,
         }
     }
-    fn insert(&mut self, key: Key, input: Input, bytes: usize) {
+    fn insert(&mut self, key: Key, input: Input<'a>, bytes: usize) {
         // Count serialized JSON (or text capacity), indexes, two owned keys
         // and conservative cache metadata. Large inputs remain valid: bypass
         // or oldest-entry eviction affects reuse only, never authorization.
@@ -138,7 +144,7 @@ impl<'a> AnchorInputs<'a> {
         self.order.push_back(key.clone());
         self.entries.insert(key, Entry { input, bytes });
     }
-    pub(super) fn json(&mut self, r: &ArtifactRef) -> Result<Arc<IndexedJson>> {
+    pub(super) fn json(&mut self, r: &ArtifactRef) -> Result<Arc<IndexedJson<'a>>> {
         let key = Key::Json(r.clone());
         if let Some(Entry {
             input: Input::Json(value),
@@ -149,13 +155,20 @@ impl<'a> AnchorInputs<'a> {
         }
         // Only completed byte/hash/envelope/JCS verification is reusable. Full
         // ArtifactRef keys preserve schema/media/length alias checks.
-        let value = Arc::new(IndexedJson::new(
-            self.store.json(r, std::slice::from_ref(r))?,
-        ));
+        let value = Arc::new(IndexedJson::new(self.store.json_seeded(
+            r,
+            std::slice::from_ref(r),
+            self.seed,
+        )?));
+        let document_bytes = if matches!(value.value, crate::artifact::VerifiedJson::Borrowed(_)) {
+            0
+        } else {
+            r.byte_length as usize
+        };
         self.insert(
             key,
             Input::Json(value.clone()),
-            (r.byte_length as usize).saturating_add(value.index_bytes()),
+            document_bytes.saturating_add(value.index_bytes()),
         );
         Ok(value)
     }

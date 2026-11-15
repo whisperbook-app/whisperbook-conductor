@@ -1445,3 +1445,38 @@ fn no_text_projection_avoids_reading_clone_but_preserves_validation_and_effectiv
         "invalid_artifact"
     );
 }
+
+#[test]
+fn fragment_and_script_take_registration_reuse_reading_only_after_fresh_byte_proof() {
+    let mut f = Fixture::new(3);
+    let fragment = f.fragment(0, 3);
+    let _cache = crate::artifact::DecodeCacheScope::new(0);
+    let r = f.payload.reading_book.clone();
+    crate::artifact::take_read_counts();
+    crate::artifact::take_decode_counts();
+    f.adopt(fragment.clone());
+    assert_eq!(crate::artifact::take_read_counts()[&r], 1);
+    assert!(!crate::artifact::take_decode_counts().contains_key(&r));
+    crate::artifact::take_read_counts();
+    crate::artifact::take_decode_counts();
+    f.prepare_take(0);
+    assert_eq!(crate::artifact::take_read_counts()[&r], 2);
+    assert!(!crate::artifact::take_decode_counts().contains_key(&r));
+    let before = serde_json::to_string(&f.state()).unwrap();
+    std::fs::write(f.store.root().join("objects").join(&r.sha256), b"corrupt").unwrap();
+    let command = f.command(
+        "adopt_script_fragment",
+        json!({"fragment":fragment,"input_artifacts":f.inventory()}),
+    );
+    let receipt = f.conductor.command(command.clone()).unwrap();
+    assert!(!receipt.accepted);
+    assert_eq!(receipt.error.as_ref().unwrap()["code"], "integrity_failure");
+    assert_eq!(serde_json::to_string(&f.state()).unwrap(), before);
+    assert_eq!(
+        crate::artifact::canonical(
+            &serde_json::to_value(f.conductor.command(command).unwrap()).unwrap()
+        )
+        .unwrap(),
+        crate::artifact::canonical(&serde_json::to_value(receipt).unwrap()).unwrap()
+    );
+}

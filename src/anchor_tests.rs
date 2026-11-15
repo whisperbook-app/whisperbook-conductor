@@ -432,3 +432,150 @@ fn invalid_utf8_and_noncanonical_inputs_keep_original_error_classes() {
     assert_eq!(inputs.json(&r).err().unwrap().code(), "artifact_integrity");
     assert_eq!(inputs.cached_bytes(), 0);
 }
+
+#[test]
+fn current_reading_seed_borrows_exact_dom_and_keeps_lazy_error_order_and_frozen_anchors() {
+    let _scope = crate::artifact::DecodeCacheScope::new(0);
+    let f = Fixture::new();
+    let candidate = f.candidate(
+        &f.mentions_ref,
+        (0..32).map(|i| json!(format!("m{i}"))).collect(),
+    );
+    let expected = legacy_candidate_anchors(&f.state, &candidate, &f.store).unwrap();
+    let mut inputs = AnchorInputs::seeded(
+        &f.store,
+        f.state.reading_book.as_ref().zip(f.state.reading.as_ref()),
+    );
+    crate::artifact::take_read_counts();
+    crate::artifact::take_decode_counts();
+    let actual = candidate_anchors(&f.state, &candidate, &mut inputs).unwrap();
+    assert_eq!(
+        serde_jcs::to_vec(&actual).unwrap(),
+        serde_jcs::to_vec(&expected).unwrap()
+    );
+    let r = f.state.reading_book.as_ref().unwrap();
+    assert_eq!(crate::artifact::take_read_counts()[r], 1);
+    assert!(!crate::artifact::take_decode_counts().contains_key(r));
+    let checked = inputs.json(r).unwrap();
+    assert!(std::ptr::eq(&**checked, f.state.reading.as_ref().unwrap()));
+    let mut stale = f.state.clone();
+    stale.reading.as_mut().unwrap()["language"] = json!("und");
+    let mut fallback = AnchorInputs::seeded(
+        &f.store,
+        stale.reading_book.as_ref().zip(stale.reading.as_ref()),
+    );
+    let actual = candidate_anchors(&stale, &candidate, &mut fallback).unwrap();
+    assert_eq!(
+        serde_jcs::to_vec(&actual).unwrap(),
+        serde_jcs::to_vec(&expected).unwrap()
+    );
+    std::fs::write(f.store.root().join("objects").join(&r.sha256), b"corrupt").unwrap();
+    let absent = f.candidate(&f.mentions_ref, vec![json!("absent")]);
+    let mut inputs = AnchorInputs::seeded(
+        &f.store,
+        f.state.reading_book.as_ref().zip(f.state.reading.as_ref()),
+    );
+    assert_eq!(
+        candidate_anchors(&f.state, &absent, &mut inputs)
+            .unwrap_err()
+            .code(),
+        "invalid_cast"
+    );
+    assert_eq!(
+        candidate_anchors(&f.state, &candidate, &mut inputs)
+            .unwrap_err()
+            .code(),
+        "artifact_integrity"
+    );
+}
+
+#[test]
+#[ignore = "Authored dense 39,923-block/80,366-map ownership benchmark; run explicitly in release mode"]
+fn dense_cast_reading_seed_ownership_benchmark() {
+    let _scope = crate::artifact::DecodeCacheScope::new(0);
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let text = "Alice dit bonjour dans cette ligne de provenance synthetique.\n";
+    let raw_count = 80366;
+    let block_count = 39923;
+    let extra = raw_count - 2 * block_count;
+    let source = text.repeat(raw_count);
+    let source_ref = ArtifactRef {
+        schema_id: "whisperbook.source_bytes".into(),
+        schema_version: 1,
+        sha256: crate::artifact::digest(source.as_bytes()),
+        media_type: "text/plain".into(),
+        byte_length: source.len() as u64,
+    };
+    store.write(&source_ref, source.as_bytes()).unwrap();
+    drop(source);
+    let snapshot=store.write_json(&json!({"schema_id":"whisperbook.source_snapshot","schema_version":1,"content":source_ref})).unwrap();
+    let raw=store.write_json(&json!({"schema_id":"whisperbook.raw_book","schema_version":1,"language":"fr","source_snapshot":snapshot,"source_text":source_ref,"blocks":(0..raw_count).map(|i|json!({"block_id":format!("r{i}"),"text":text,"role":"narration","source_id":format!("unit{}",i/34),"source_range":{"start":i*text.len(),"end":(i+1)*text.len()}})).collect::<Vec<_>>(),"source_units":(0..2390).map(|i|json!({"source_id":format!("unit{i}"),"range":{"start":0,"end":text.len()},"page":i+1})).collect::<Vec<_>>()})).unwrap();
+    let mut blocks = Vec::new();
+    let mut maps = Vec::new();
+    let mut raw_at = 0;
+    for i in 0..block_count {
+        let n = if i < extra { 3 } else { 2 };
+        blocks.push(json!({"block_id":format!("b{i}"),"text":text.repeat(n),"role":"narration","source_ranges":(0..n).map(|j|json!({"start":(raw_at+j)*text.len(),"end":(raw_at+j+1)*text.len()})).collect::<Vec<_>>()}));
+        for j in 0..n {
+            maps.push(json!({"block_id":format!("b{i}"),"reading_range":{"start":j*text.len(),"end":(j+1)*text.len()},"raw_block_id":format!("r{}",raw_at+j),"raw_range":{"start":0,"end":text.len()}}));
+        }
+        raw_at += n;
+    }
+    assert_eq!(raw_at, raw_count);
+    let reading = json!({"schema_id":"whisperbook.reading_book","schema_version":1,"raw_book":raw,"language":"fr","blocks":blocks,"source_map":maps,"chapters":(0..36).map(|j|json!({"chapter_id":format!("c{j}"),"title":"Synthetic","block_ids":(j..block_count).step_by(36).map(|i|format!("b{i}")).collect::<Vec<_>>()})).collect::<Vec<_>>(),"coverage":{"status":"complete"}});
+    let reading_ref = store.write_json(&reading).unwrap();
+    let mentions=store.write_json(&json!({"schema_id":"whisperbook.mentions","schema_version":1,"reading_book":reading_ref,"chapter_id":"c0","mentions":(0..9184).map(|i|json!({"mention_id":format!("m{i}"),"block_id":format!("b{i}"),"range":{"start":0,"end":5},"text":"Alice","kind":"name"})).collect::<Vec<_>>()})).unwrap();
+    let mut state = BookState::new("synthetic");
+    state.source_snapshot = Some(snapshot);
+    state.source_text = Some(source_ref);
+    state.reading_book = Some(reading_ref.clone());
+    state.reading = Some(reading);
+    let candidate = json!({"candidate_id":"synthetic","evidence":(0..9184).map(|i|json!({"mentions":mentions,"mention_id":format!("m{i}")})).collect::<Vec<_>>()});
+    let mode = std::env::var("CONDUCTOR_SEED_BENCH_MODE").unwrap_or_else(|_| "both".into());
+    let mut previous = None;
+    for seeded in [false, true] {
+        if mode == "seeded" && !seeded || mode == "unseeded" && seeded {
+            continue;
+        }
+        let mut inputs = AnchorInputs::seeded(
+            &store,
+            if seeded {
+                state.reading_book.as_ref().zip(state.reading.as_ref())
+            } else {
+                None
+            },
+        );
+        crate::artifact::take_read_counts();
+        crate::artifact::take_decode_counts();
+        let began = std::time::Instant::now();
+        let anchors = candidate_anchors(&state, &candidate, &mut inputs).unwrap();
+        let bytes = crate::artifact::canonical(&serde_json::to_value(&anchors).unwrap()).unwrap();
+        let checksum = crate::artifact::digest(&bytes);
+        if let Some(old) = &previous {
+            assert_eq!(old, &checksum);
+        }
+        previous = Some(checksum.clone());
+        let decodes = crate::artifact::take_decode_counts()
+            .get(&reading_ref)
+            .copied()
+            .unwrap_or(0);
+        assert_eq!(decodes, usize::from(!seeded));
+        assert_eq!(crate::artifact::take_read_counts()[&reading_ref], 1);
+        let checked = inputs.json(&reading_ref).unwrap();
+        assert_eq!(
+            std::ptr::eq(&**checked, state.reading.as_ref().unwrap()),
+            seeded
+        );
+        println!("dense_cast seeded={seeded} blocks={block_count} maps={raw_count} evidence={} canonical_reading_bytes={} conservative_reading_bytes={} reading_decodes={decodes} elapsed_ms={} anchor_digest={checksum}",anchors.len(),reading_ref.byte_length,crate::artifact::owned_value_bytes(state.reading.as_ref().unwrap()),began.elapsed().as_millis());
+        #[cfg(unix)]
+        {
+            let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+            assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) }, 0);
+            println!(
+                "dense_cast_maxrss seeded={seeded} native_platform_units={}",
+                usage.ru_maxrss
+            );
+        }
+    }
+}

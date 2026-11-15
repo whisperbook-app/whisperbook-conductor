@@ -16,6 +16,21 @@ mod decoded;
 #[cfg(test)]
 pub(crate) use decoded::TestScope as DecodeCacheScope;
 
+/// An immutable command input, borrowed only after its exact fresh bytes match.
+pub(crate) enum VerifiedJson<'a> {
+    Borrowed(&'a Value),
+    Shared(std::sync::Arc<Value>),
+}
+impl std::ops::Deref for VerifiedJson<'_> {
+    type Target = Value;
+    fn deref(&self) -> &Value {
+        match self {
+            Self::Borrowed(value) => value,
+            Self::Shared(value) => value,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactRef {
@@ -117,6 +132,37 @@ impl Store {
             return Err(Error::domain("invalid_artifact", "expected JSON"));
         }
         let bytes = self.read(artifact, grants)?;
+        self.decode_verified_json(artifact, &bytes)
+    }
+    pub(crate) fn json_seeded<'a>(
+        &self,
+        artifact: &ArtifactRef,
+        grants: &[ArtifactRef],
+        seed: Option<(&ArtifactRef, &'a Value)>,
+    ) -> Result<VerifiedJson<'a>> {
+        if artifact.media_type != "application/json" {
+            return Err(Error::domain("invalid_artifact", "expected JSON"));
+        }
+        let bytes = self.read(artifact, grants)?;
+        if let Some((reference, value)) = seed.filter(|(reference, _)| *reference == artifact) {
+            if value["schema_id"] == artifact.schema_id
+                && value["schema_version"] == artifact.schema_version
+                && seed_numbers_stable(value)
+                && checked_canonical(value, reference).is_ok_and(|canonical| canonical == bytes)
+            {
+                return Ok(VerifiedJson::Borrowed(value));
+            }
+        }
+        // A stale/malformed seed is only an optimization miss. Decode the
+        // original fresh bytes without rereading or changing their first error.
+        self.decode_verified_json(artifact, &bytes)
+            .map(VerifiedJson::Shared)
+    }
+    fn decode_verified_json(
+        &self,
+        artifact: &ArtifactRef,
+        bytes: &[u8],
+    ) -> Result<std::sync::Arc<Value>> {
         let canonical_proven = match decoded::get(artifact) {
             Some(decoded::Hit::Decoded(value)) => return Ok(value),
             Some(decoded::Hit::Canonical) => true,
@@ -124,7 +170,7 @@ impl Store {
         };
         #[cfg(test)]
         DECODE_COUNTS.with(|counts| *counts.borrow_mut().entry(artifact.clone()).or_default() += 1);
-        let value: Value = serde_json::from_slice(&bytes)?;
+        let value: Value = serde_json::from_slice(bytes)?;
         if value["schema_id"] != artifact.schema_id
             || value["schema_version"] != artifact.schema_version
             || (!canonical_proven && checked_canonical(&value, artifact)? != bytes)
@@ -320,6 +366,19 @@ fn checked_canonical(value: &Value, artifact: &ArtifactRef) -> Result<Vec<u8>> {
     canonical(value)
 }
 
+fn seed_numbers_stable(value: &Value) -> bool {
+    // JCS can normalize Float(0.0) to integer 0, or round large integers.
+    // Typed range consumers distinguish these serde representations. Reject
+    // only seed reuse for such numbers; the original bytes still decode normally.
+    const SAFE: i64 = 9_007_199_254_740_991;
+    match value {
+        Value::Number(number) => number.as_i64().is_some_and(|n| (-SAFE..=SAFE).contains(&n)),
+        Value::Array(values) => values.iter().all(seed_numbers_stable),
+        Value::Object(values) => values.values().all(seed_numbers_stable),
+        _ => true,
+    }
+}
+
 pub(crate) fn owned_value_bytes(value: &Value) -> usize {
     let inline = std::mem::size_of::<Value>();
     inline.saturating_add(match value {
@@ -471,3 +530,7 @@ pub(crate) fn take_decode_counts() -> std::collections::BTreeMap<ArtifactRef, us
 pub(crate) fn take_read_counts() -> std::collections::BTreeMap<ArtifactRef, usize> {
     READ_COUNTS.with(|counts| std::mem::take(&mut *counts.borrow_mut()))
 }
+
+#[cfg(test)]
+#[path = "seeded_json_tests.rs"]
+mod seeded_tests;

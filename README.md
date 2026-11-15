@@ -1,6 +1,6 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner, version 1.1.5.
+Independent Rust book authority and pure semantic script planner, version 1.1.6.
 It has no processor implementation dependencies, shared runtime, inference model
 or worker database access. Portable interfaces retain Whisperbook wire v1.1.0
 and add opt-in v1.2.0 Script windows.
@@ -95,6 +95,12 @@ bounded and never retain book decisions. Take/timing closure checks share only
 one command's verified dependency proof, and no-text overlays avoid cloning the
 ReadingBook. These optimizations do not change validation policy, wire output,
 execution profiles or the separate Android latency/memory acceptance boundary.
+Command-local graph and anchor verification can borrow the already loaded
+ReadingBook only after its complete canonical bytes match a freshly authorized,
+length/hash-checked artifact at the original read point. Mismatched seeds and
+seeds with normalization-sensitive numbers fall back to decoding those same
+fresh bytes. This avoids a second large ReadingBook
+DOM without changing the persisted state or retaining authority decisions.
 
 These bounds apply to delivered JSON and selected planner output. Native book
 state and required verified input artifacts may still grow with the book;
