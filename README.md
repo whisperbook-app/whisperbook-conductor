@@ -1,6 +1,6 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner, version 1.0.2.
+Independent Rust book authority and pure semantic script planner, version 1.0.3.
 It has no processor implementation dependencies, shared runtime, inference model
 or worker database access. Portable interfaces follow Whisperbook wire v1.1.0.
 
@@ -204,3 +204,5 @@ Whisperbook implementation is needed to build or run this repository.
 Implementation release 1.0.1 reduces temporary allocations for complete observations. Reading and script DOMs move from the owned loaded state into the snapshot after derived readiness and playback calculations; observation and C response envelopes likewise move their existing values. The full snapshot, events, cursor/reset behavior and public JSON schemas remain unchanged. This patch adds no reader-specific API and changes no command rollback behavior. The pure planner retains its published `adapter_version: "1.0.0"` execution profile, capability metadata and implementation provenance so pinned requests and script artifacts stay compatible.
 
 Implementation release 1.0.2 avoids cloning the loaded book state before applying a command. Accepted state and events are still persisted only after successful validation; rejected receipts retain the original revision and cursor and leave the database row untouched. Artifact closure verification reads each JSON dependency once through the same grant, byte/hash, envelope and canonical JSON checks, followed by the same full dependency traversal. This introduces no shared book cache or validation shortcut. Planner execution profiles, provenance and artifact identities remain at the published 1.0.0 identity.
+
+Implementation release 1.0.3 reuses verified immutable anchor inputs only within one `accept_cast` command. Full ArtifactRef keys retain schema/media/length distinctions; first-match ID and source-map indexes preserve original evidence order, duplicate behavior and errors. All source-map, UTF-8, quote, context and original-source checks remain in place for every anchor. A 128 MiB serialized-input and index budget evicts oldest entries or bypasses oversized entries without rejecting otherwise valid inputs; caller-owned immutable data stays valid after eviction. Cached data is discarded when the command returns, and subsequent commands verify bytes again. No anchors or evidence are dropped, and the published planner execution identity remains 1.0.0.

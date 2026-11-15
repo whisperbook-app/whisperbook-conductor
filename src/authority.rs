@@ -651,6 +651,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 .map(|v| field_str(v, "candidate_id"))
                 .collect::<Result<BTreeSet<_>>>()?;
             let mut seen = BTreeSet::new();
+            let mut anchor_inputs = AnchorInputs::new(store_required(store)?);
             for binding in p.characters {
                 if !candidates.contains(binding.candidate_id.as_str())
                     || !seen.insert(binding.candidate_id.clone())
@@ -666,7 +667,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     .iter()
                     .find(|c| c["candidate_id"] == binding.candidate_id)
                     .unwrap();
-                let anchors = candidate_anchors(state, candidate, store_required(store)?)?;
+                let anchors = candidate_anchors(state, candidate, &mut anchor_inputs)?;
                 let character = state
                     .characters
                     .entry(binding.logical_character_id.clone())
@@ -1278,26 +1279,26 @@ fn cast_snapshot(s: &BookState) -> Value {
     json!({"schema_id":"whisperbook.cast_snapshot","schema_version":1,"revision_id":format!("{}:cast:{}",s.book_id,s.cast_revision),"characters":s.characters.values().filter(|c|!["narrator","unknown"].contains(&c.logical_character_id.as_str())).map(|c|{let mut v=json!({"logical_character_id":c.logical_character_id,"labels":c.aliases,"anchors":c.anchors});if let Some(voice)=&c.voice_id{v["voice_id"]=json!(voice);}v}).collect::<Vec<_>>(),"bindings":s.candidate_bindings.iter().map(|(candidate,id)|json!({"candidate_id":candidate,"logical_character_id":id,"cast_candidates":s.candidate_proposals.get(candidate)})).collect::<Vec<_>>(),"redirects":[]})
 }
 
-fn candidate_anchors(s: &BookState, candidate: &Value, store: &Store) -> Result<Vec<Anchor>> {
+fn candidate_anchors(
+    s: &BookState,
+    candidate: &Value,
+    inputs: &mut AnchorInputs<'_>,
+) -> Result<Vec<Anchor>> {
     let mut anchors = vec![];
     for evidence in arr(candidate, "evidence")? {
         let mentions_ref: ArtifactRef = decode(&evidence["mentions"])?;
         crate::validation::reference(&mentions_ref, "whisperbook.mentions", "application/json")?;
-        let mentions = store.json(&mentions_ref, std::slice::from_ref(&mentions_ref))?;
-        let mention = arr(&mentions, "mentions")?
-            .iter()
-            .find(|m| m["mention_id"] == evidence["mention_id"])
-            .ok_or_else(|| {
-                Error::domain("invalid_cast", "candidate evidence names an absent mention")
-            })?;
+        let mentions = inputs.json(&mentions_ref)?;
+        let mention = mentions.mention(&evidence["mention_id"])?.ok_or_else(|| {
+            Error::domain("invalid_cast", "candidate evidence names an absent mention")
+        })?;
         let reading_ref: ArtifactRef = decode(&mentions["reading_book"])?;
-        let reading = store.json(&reading_ref, std::slice::from_ref(&reading_ref))?;
+        let reading = inputs.json(&reading_ref)?;
         let raw_ref: ArtifactRef = decode(&reading["raw_book"])?;
-        let raw = store.json(&raw_ref, std::slice::from_ref(&raw_ref))?;
+        let raw = inputs.json(&raw_ref)?;
         let block_id = field_str(mention, "block_id")?;
-        let block = arr(&reading, "blocks")?
-            .iter()
-            .find(|b| b["block_id"] == block_id)
+        let block = reading
+            .block(&mention["block_id"])?
             .ok_or_else(|| Error::domain("invalid_cast", "mention block absent from reading"))?;
         let range: TextRange = decode(&mention["range"])?;
         if range.slice(field_str(block, "text")?)? != field_str(mention, "text")? {
@@ -1308,15 +1309,11 @@ fn candidate_anchors(s: &BookState, candidate: &Value, store: &Store) -> Result<
         }
         let mut starts = BTreeSet::new();
         let mut ends = BTreeSet::new();
-        for map in arr(&reading, "source_map")?
-            .iter()
-            .filter(|m| m["block_id"] == block_id)
-        {
+        for map in reading.maps(block_id)? {
             let prepared: TextRange = decode(&map["reading_range"])?;
             let raw_range: TextRange = decode(&map["raw_range"])?;
-            let raw_block = arr(&raw, "blocks")?
-                .iter()
-                .find(|b| b["block_id"] == map["raw_block_id"])
+            let raw_block = raw
+                .block(&map["raw_block_id"])?
                 .ok_or_else(|| Error::domain("invalid_source_map", "unknown raw evidence block"))?;
             if prepared.slice(field_str(block, "text")?)?
                 != raw_range.slice(field_str(raw_block, "text")?)?
@@ -1345,9 +1342,8 @@ fn candidate_anchors(s: &BookState, candidate: &Value, store: &Store) -> Result<
             end: *ends.first().unwrap(),
         };
         let source_ref: ArtifactRef = decode(&raw["source_text"])?;
-        let bytes = store.read(&source_ref, std::slice::from_ref(&source_ref))?;
-        let source = std::str::from_utf8(&bytes)
-            .map_err(|_| Error::domain("invalid_cast", "source text is not UTF8"))?;
+        let source = inputs.text(&source_ref, "invalid_cast", "source text is not UTF8")?;
+        let source = source.as_str();
         let quote = source_range.slice(source)?.to_owned();
         let prefix = source[..source_range.start]
             .chars()
@@ -1365,7 +1361,7 @@ fn candidate_anchors(s: &BookState, candidate: &Value, store: &Store) -> Result<
             prefix,
             suffix,
         };
-        validate_anchor(s, &anchor, Some(store))?;
+        validate_anchor_cached(s, &anchor, inputs)?;
         anchors.push(anchor);
     }
     Ok(anchors)
@@ -1625,6 +1621,25 @@ fn validate_anchor(s: &BookState, a: &Anchor, store: Option<&Store>) -> Result<(
     let bytes = store.read(&content, std::slice::from_ref(&content))?;
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| Error::domain("invalid_anchor", "original source is not UTF-8"))?;
+    validate_anchor_text(a, text)
+}
+fn validate_anchor_cached(s: &BookState, a: &Anchor, inputs: &mut AnchorInputs<'_>) -> Result<()> {
+    if Some(&a.source_snapshot) != s.source_snapshot.as_ref() {
+        return Err(Error::domain(
+            "invalid_anchor",
+            "anchor must retain original source snapshot",
+        ));
+    }
+    let content = s.source_text.as_ref().ok_or_else(|| {
+        Error::domain(
+            "reading_required",
+            "original extracted source_text is required for anchors",
+        )
+    })?;
+    let text = inputs.text(content, "invalid_anchor", "original source is not UTF-8")?;
+    validate_anchor_text(a, text.as_str())
+}
+fn validate_anchor_text(a: &Anchor, text: &str) -> Result<()> {
     if a.range.slice(text)? != a.quote {
         return Err(Error::domain(
             "invalid_anchor",
@@ -3037,3 +3052,10 @@ mod observation_tests;
 #[cfg(test)]
 #[path = "command_allocation_tests.rs"]
 mod command_allocation_tests;
+
+#[path = "anchor_inputs.rs"]
+mod anchor_inputs;
+use anchor_inputs::AnchorInputs;
+#[cfg(test)]
+#[path = "anchor_tests.rs"]
+mod anchor_tests;

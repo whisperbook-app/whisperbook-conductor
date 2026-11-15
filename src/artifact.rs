@@ -89,6 +89,8 @@ impl Store {
                 artifact.sha256.clone(),
             ));
         }
+        #[cfg(test)]
+        READ_COUNTS.with(|counts| *counts.borrow_mut().entry(artifact.clone()).or_default() += 1);
         let bytes = fs::read(self.root.join("objects").join(&artifact.sha256))?;
         if bytes.len() as u64 != artifact.byte_length || digest(&bytes) != artifact.sha256 {
             return Err(Error::domain("artifact_integrity", artifact.sha256.clone()));
@@ -322,4 +324,13 @@ mod closure_tests {
             "artifact_integrity"
         );
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static READ_COUNTS: std::cell::RefCell<std::collections::BTreeMap<ArtifactRef, usize>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+#[cfg(test)]
+pub(crate) fn take_read_counts() -> std::collections::BTreeMap<ArtifactRef, usize> {
+    READ_COUNTS.with(|counts| std::mem::take(&mut *counts.borrow_mut()))
 }

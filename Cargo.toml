@@ -1,6 +1,6 @@
 [package]
 name = "whisperbook-conductor"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2021"
 license = "MIT"
 description = "Durable audiobook authority and contract-first script planner"
