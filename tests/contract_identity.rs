@@ -283,7 +283,7 @@ fn contract_overlap_cases() {
 fn contract_identity_cases() {
     let v = vectors();
     let cases = v["identity_cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 26);
+    assert_eq!(cases.len(), 38);
     let mut failures = vec![];
     for case in cases {
         let id = case["id"].as_str().unwrap();

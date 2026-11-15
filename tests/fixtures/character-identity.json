@@ -7,6 +7,7 @@
     "horizon": "{chapter, offset} in block 0, or null before anything is heard.",
     "candidate": "analysis is the cast_candidates artifact; used_by lists the chapters whose accepted Script names the candidate (an empty list: not yet used, as in accept_cast).",
     "identity_decisions": "bound | explicit (to character), derived (its own derived identity), split (from character; its own derived identity), merged (into the derived identity of ~analysis/candidate), description_scoped (its own identity in that chapter). chapter is the using chapter, or null for a candidate of a book-wide analysis used by several chapters.",
+    "publication": "publication_cases: timelines of steps; each step gives the horizon, committed (the instances the character was accepted with: their counted lines recognise it), bound (candidates bound to it later: their counted lines are only shown), host (accept_cast: its labels as given and the candidate it accepted, whose lines are published at once), and the expected labels, published anchors and recognition lines. Timelines of one case publish the same labels and anchors at every step.",
     "proposal_parties": "an accepted logical_character_id, or ~analysis/candidate for the derived identity whose root is that candidate; sorted. reached says whether it may be shown at the horizon."
   },
   "thresholds": {
@@ -2999,6 +3000,964 @@
         ],
         "proposals": []
       }
+    },
+    {
+      "id": "same-label-horizon-inside-a-naming-line",
+      "rules": [
+        "I1",
+        "I8"
+      ],
+      "description": "The question rests on both parties' first naming lines; the later one, the candidate's (2,10)-(2,15), is not reached while the horizon is inside it.",
+      "characters": [
+        {
+          "logical_character_id": "marie",
+          "labels": [
+            "Marie"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Marie"
+            },
+            {
+              "chapter": 1,
+              "offset": 50,
+              "text": "Marie"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p2",
+          "candidate_id": "marie-2",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Marie"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Marie",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 40,
+              "text": "Marie",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 2,
+        "offset": 12
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p2",
+            "candidate_id": "marie-2",
+            "chapter": 2,
+            "decision": "derived"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "marie",
+              "~p2/marie-2"
+            ],
+            "basis": "same_label",
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "same-label-horizon-at-a-naming-line-end",
+      "rules": [
+        "I1",
+        "I8"
+      ],
+      "description": "A line is reached when its end is at or before the horizon: at (2,15) the question is shown.",
+      "characters": [
+        {
+          "logical_character_id": "marie",
+          "labels": [
+            "Marie"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Marie"
+            },
+            {
+              "chapter": 1,
+              "offset": 50,
+              "text": "Marie"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p2",
+          "candidate_id": "marie-2",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Marie"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Marie",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 40,
+              "text": "Marie",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 2,
+        "offset": 15
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p2",
+            "candidate_id": "marie-2",
+            "chapter": 2,
+            "decision": "derived"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "marie",
+              "~p2/marie-2"
+            ],
+            "basis": "same_label",
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "same-label-horizon-between-naming-lines",
+      "rules": [
+        "I1",
+        "I8"
+      ],
+      "description": "Between the heard character's naming line (ends (1,15)) and the candidate's (starts (2,10)): one party's line is not enough.",
+      "characters": [
+        {
+          "logical_character_id": "marie",
+          "labels": [
+            "Marie"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Marie"
+            },
+            {
+              "chapter": 1,
+              "offset": 50,
+              "text": "Marie"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p2",
+          "candidate_id": "marie-2",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Marie"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Marie",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 40,
+              "text": "Marie",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 1,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p2",
+            "candidate_id": "marie-2",
+            "chapter": 2,
+            "decision": "derived"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "marie",
+              "~p2/marie-2"
+            ],
+            "basis": "same_label",
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "same-label-accepted-party-named-later",
+      "rules": [
+        "I1",
+        "I8"
+      ],
+      "description": "Here the accepted party names the label last ((3,10)-(3,15), accepted with lines the listener has not reached): the candidate's naming lines alone are not enough.",
+      "characters": [
+        {
+          "logical_character_id": "lizzy",
+          "labels": [
+            "Lizzy"
+          ],
+          "anchors": [
+            {
+              "chapter": 3,
+              "offset": 10,
+              "text": "Lizzy"
+            }
+          ],
+          "heard": false
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p2",
+          "candidate_id": "lizzy-2",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Lizzy"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Lizzy",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 40,
+              "text": "Lizzy",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 2,
+        "offset": 999
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p2",
+            "candidate_id": "lizzy-2",
+            "chapter": 2,
+            "decision": "derived"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "lizzy",
+              "~p2/lizzy-2"
+            ],
+            "basis": "same_label",
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "same-label-horizon-inside-the-accepted-party-line",
+      "rules": [
+        "I1",
+        "I8"
+      ],
+      "description": "The horizon inside the accepted party's naming line: not reached.",
+      "characters": [
+        {
+          "logical_character_id": "lizzy",
+          "labels": [
+            "Lizzy"
+          ],
+          "anchors": [
+            {
+              "chapter": 3,
+              "offset": 10,
+              "text": "Lizzy"
+            }
+          ],
+          "heard": false
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p2",
+          "candidate_id": "lizzy-2",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Lizzy"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Lizzy",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 40,
+              "text": "Lizzy",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 3,
+        "offset": 12
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p2",
+            "candidate_id": "lizzy-2",
+            "chapter": 2,
+            "decision": "derived"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "lizzy",
+              "~p2/lizzy-2"
+            ],
+            "basis": "same_label",
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "same-label-accepted-party-line-end",
+      "rules": [
+        "I1",
+        "I8"
+      ],
+      "description": "At the end of the accepted party's naming line the question is shown.",
+      "characters": [
+        {
+          "logical_character_id": "lizzy",
+          "labels": [
+            "Lizzy"
+          ],
+          "anchors": [
+            {
+              "chapter": 3,
+              "offset": 10,
+              "text": "Lizzy"
+            }
+          ],
+          "heard": false
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p2",
+          "candidate_id": "lizzy-2",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Lizzy"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 10,
+              "text": "Lizzy",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 40,
+              "text": "Lizzy",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 3,
+        "offset": 15
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p2",
+            "candidate_id": "lizzy-2",
+            "chapter": 2,
+            "decision": "derived"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "lizzy",
+              "~p2/lizzy-2"
+            ],
+            "basis": "same_label",
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "same-label-rests-on-the-first-naming-line",
+      "rules": [
+        "I1",
+        "I8"
+      ],
+      "description": "A party's part is its first line naming the label, not its first line: past Eliza's line (2,5)-(2,10) and before Elizabeth's (2,40), nothing is asked.",
+      "characters": [
+        {
+          "logical_character_id": "elizabeth",
+          "labels": [
+            "Elizabeth"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Elizabeth"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p2",
+          "candidate_id": "eliza-2",
+          "used_by": [
+            2
+          ],
+          "labels": [
+            "Eliza",
+            "Elizabeth"
+          ],
+          "evidence": [
+            {
+              "chapter": 2,
+              "offset": 5,
+              "text": "Eliza",
+              "kind": "name"
+            },
+            {
+              "chapter": 2,
+              "offset": 40,
+              "text": "Elizabeth",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 2,
+        "offset": 20
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p2",
+            "candidate_id": "eliza-2",
+            "chapter": 2,
+            "decision": "derived"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "elizabeth",
+              "~p2/eliza-2"
+            ],
+            "basis": "same_label",
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "two-accepted-same-label-horizon-between",
+      "rules": [
+        "I8",
+        "I12"
+      ],
+      "description": "Two accepted Miss Bennets, named at (1,10) and (3,10): between their naming lines nothing is asked.",
+      "characters": [
+        {
+          "logical_character_id": "jane",
+          "labels": [
+            "Miss Bennet"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Miss Bennet"
+            }
+          ],
+          "heard": true
+        },
+        {
+          "logical_character_id": "lizzy",
+          "labels": [
+            "Miss Bennet"
+          ],
+          "anchors": [
+            {
+              "chapter": 3,
+              "offset": 10,
+              "text": "Miss Bennet"
+            }
+          ],
+          "heard": false
+        }
+      ],
+      "candidates": [],
+      "horizon": {
+        "chapter": 2,
+        "offset": 0
+      },
+      "expected": {
+        "identities": [],
+        "proposals": [
+          {
+            "parties": [
+              "jane",
+              "lizzy"
+            ],
+            "basis": "same_label",
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "two-accepted-same-label-horizon-inside",
+      "rules": [
+        "I8",
+        "I12"
+      ],
+      "description": "Inside the later naming line (3,10)-(3,21): not reached.",
+      "characters": [
+        {
+          "logical_character_id": "jane",
+          "labels": [
+            "Miss Bennet"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Miss Bennet"
+            }
+          ],
+          "heard": true
+        },
+        {
+          "logical_character_id": "lizzy",
+          "labels": [
+            "Miss Bennet"
+          ],
+          "anchors": [
+            {
+              "chapter": 3,
+              "offset": 10,
+              "text": "Miss Bennet"
+            }
+          ],
+          "heard": false
+        }
+      ],
+      "candidates": [],
+      "horizon": {
+        "chapter": 3,
+        "offset": 15
+      },
+      "expected": {
+        "identities": [],
+        "proposals": [
+          {
+            "parties": [
+              "jane",
+              "lizzy"
+            ],
+            "basis": "same_label",
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "two-accepted-same-label-line-end",
+      "rules": [
+        "I8",
+        "I12"
+      ],
+      "description": "At the end of the later naming line: asked.",
+      "characters": [
+        {
+          "logical_character_id": "jane",
+          "labels": [
+            "Miss Bennet"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "Miss Bennet"
+            }
+          ],
+          "heard": true
+        },
+        {
+          "logical_character_id": "lizzy",
+          "labels": [
+            "Miss Bennet"
+          ],
+          "anchors": [
+            {
+              "chapter": 3,
+              "offset": 10,
+              "text": "Miss Bennet"
+            }
+          ],
+          "heard": false
+        }
+      ],
+      "candidates": [],
+      "horizon": {
+        "chapter": 3,
+        "offset": 21
+      },
+      "expected": {
+        "identities": [],
+        "proposals": [
+          {
+            "parties": [
+              "jane",
+              "lizzy"
+            ],
+            "basis": "same_label",
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "shared-lines-horizon-inside-last-line",
+      "rules": [
+        "I4",
+        "I8"
+      ],
+      "description": "The link rests on chapter 20's grouping, known at the end of its last line (20,10)-(20,15): not shown from inside that line.",
+      "characters": [
+        {
+          "logical_character_id": "stranger",
+          "labels": [
+            "the stranger"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "the stranger"
+            },
+            {
+              "chapter": 1,
+              "offset": 60,
+              "text": "Stranger"
+            }
+          ],
+          "heard": true
+        },
+        {
+          "logical_character_id": "ashby",
+          "labels": [
+            "Lord Ashby"
+          ],
+          "anchors": [
+            {
+              "chapter": 5,
+              "offset": 10,
+              "text": "Lord Ashby"
+            },
+            {
+              "chapter": 5,
+              "offset": 40,
+              "text": "Ashby"
+            },
+            {
+              "chapter": 6,
+              "offset": 10,
+              "text": "Ashby"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p20",
+          "candidate_id": "ashby-20",
+          "used_by": [
+            20
+          ],
+          "labels": [
+            "Lord Ashby"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "the stranger",
+              "kind": "description"
+            },
+            {
+              "chapter": 1,
+              "offset": 60,
+              "text": "Stranger",
+              "kind": "name"
+            },
+            {
+              "chapter": 5,
+              "offset": 10,
+              "text": "Lord Ashby",
+              "kind": "name"
+            },
+            {
+              "chapter": 5,
+              "offset": 40,
+              "text": "Ashby",
+              "kind": "name"
+            },
+            {
+              "chapter": 6,
+              "offset": 10,
+              "text": "Ashby",
+              "kind": "name"
+            },
+            {
+              "chapter": 20,
+              "offset": 10,
+              "text": "Ashby",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 20,
+        "offset": 12
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p20",
+            "candidate_id": "ashby-20",
+            "chapter": 20,
+            "decision": "bound",
+            "character": "ashby"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "ashby",
+              "stranger"
+            ],
+            "basis": "shared_lines",
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "shared-lines-horizon-at-last-line-end",
+      "rules": [
+        "I4",
+        "I8"
+      ],
+      "description": "...and shown exactly at its end.",
+      "characters": [
+        {
+          "logical_character_id": "stranger",
+          "labels": [
+            "the stranger"
+          ],
+          "anchors": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "the stranger"
+            },
+            {
+              "chapter": 1,
+              "offset": 60,
+              "text": "Stranger"
+            }
+          ],
+          "heard": true
+        },
+        {
+          "logical_character_id": "ashby",
+          "labels": [
+            "Lord Ashby"
+          ],
+          "anchors": [
+            {
+              "chapter": 5,
+              "offset": 10,
+              "text": "Lord Ashby"
+            },
+            {
+              "chapter": 5,
+              "offset": 40,
+              "text": "Ashby"
+            },
+            {
+              "chapter": 6,
+              "offset": 10,
+              "text": "Ashby"
+            }
+          ],
+          "heard": true
+        }
+      ],
+      "candidates": [
+        {
+          "analysis": "p20",
+          "candidate_id": "ashby-20",
+          "used_by": [
+            20
+          ],
+          "labels": [
+            "Lord Ashby"
+          ],
+          "evidence": [
+            {
+              "chapter": 1,
+              "offset": 10,
+              "text": "the stranger",
+              "kind": "description"
+            },
+            {
+              "chapter": 1,
+              "offset": 60,
+              "text": "Stranger",
+              "kind": "name"
+            },
+            {
+              "chapter": 5,
+              "offset": 10,
+              "text": "Lord Ashby",
+              "kind": "name"
+            },
+            {
+              "chapter": 5,
+              "offset": 40,
+              "text": "Ashby",
+              "kind": "name"
+            },
+            {
+              "chapter": 6,
+              "offset": 10,
+              "text": "Ashby",
+              "kind": "name"
+            },
+            {
+              "chapter": 20,
+              "offset": 10,
+              "text": "Ashby",
+              "kind": "name"
+            }
+          ]
+        }
+      ],
+      "horizon": {
+        "chapter": 20,
+        "offset": 15
+      },
+      "expected": {
+        "identities": [
+          {
+            "analysis": "p20",
+            "candidate_id": "ashby-20",
+            "chapter": 20,
+            "decision": "bound",
+            "character": "ashby"
+          }
+        ],
+        "proposals": [
+          {
+            "parties": [
+              "ashby",
+              "stranger"
+            ],
+            "basis": "shared_lines",
+            "reached": true
+          }
+        ]
+      }
     }
   ],
   "accept_cast_cases": [
@@ -3431,124 +4390,2287 @@
       }
     }
   ],
-  "promotion_cases": [
+  "publication_cases": [
+    {
+      "id": "first-line-before-the-naming-tag",
+      "rules": [
+        "I3",
+        "I6",
+        "I8",
+        "I11"
+      ],
+      "description": "Elizabeth's first heard line ends at (1,30), before the tag naming her at (1,40)-(1,49): she is accepted with nothing to publish, gets her name and that line when the horizon reaches its end (not from inside it), her other chapter-1 lines when the horizon leaves chapter 1, and chapter 2's when it leaves chapter 2. The chapters 1..2 analysis arrives before her first line is heard (analysis-first: it is part of what she was accepted with) or after (hearing-first: its candidate is bound to her later); the published value is the same at every step, but the later-bound lines are only shown and never recognise her.",
+      "timelines": {
+        "analysis-first": [
+          {
+            "horizon": {
+              "chapter": 1,
+              "offset": 30
+            },
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "eliza-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              },
+              {
+                "analysis": "p2",
+                "candidate_id": "eliza-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 60,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [],
+              "anchors": [],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 60,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 1,
+              "offset": 45
+            },
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "eliza-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              },
+              {
+                "analysis": "p2",
+                "candidate_id": "eliza-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 60,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [],
+              "anchors": [],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 60,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 1,
+              "offset": 49
+            },
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "eliza-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              },
+              {
+                "analysis": "p2",
+                "candidate_id": "eliza-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 60,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Elizabeth"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 60,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 1,
+              "offset": 250
+            },
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "eliza-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              },
+              {
+                "analysis": "p2",
+                "candidate_id": "eliza-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 60,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Elizabeth"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 60,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 2,
+              "offset": 0
+            },
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "eliza-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              },
+              {
+                "analysis": "p2",
+                "candidate_id": "eliza-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 60,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Elizabeth"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 60,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 2,
+              "offset": 70
+            },
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "eliza-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              },
+              {
+                "analysis": "p2",
+                "candidate_id": "eliza-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 60,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Elizabeth"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 60,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 3,
+              "offset": 0
+            },
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "eliza-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              },
+              {
+                "analysis": "p2",
+                "candidate_id": "eliza-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 60,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Elizabeth"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 60,
+                  "text": "Elizabeth"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 60,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          }
+        ],
+        "hearing-first": [
+          {
+            "horizon": {
+              "chapter": 1,
+              "offset": 30
+            },
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "eliza-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [],
+              "anchors": [],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 1,
+              "offset": 45
+            },
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "eliza-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "bound": [
+              {
+                "analysis": "p2",
+                "candidate_id": "eliza-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 60,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [],
+              "anchors": [],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 1,
+              "offset": 49
+            },
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "eliza-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "bound": [
+              {
+                "analysis": "p2",
+                "candidate_id": "eliza-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 60,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Elizabeth"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 1,
+              "offset": 250
+            },
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "eliza-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "bound": [
+              {
+                "analysis": "p2",
+                "candidate_id": "eliza-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 60,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Elizabeth"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 2,
+              "offset": 0
+            },
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "eliza-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "bound": [
+              {
+                "analysis": "p2",
+                "candidate_id": "eliza-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 60,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Elizabeth"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 2,
+              "offset": 70
+            },
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "eliza-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "bound": [
+              {
+                "analysis": "p2",
+                "candidate_id": "eliza-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 60,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Elizabeth"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 3,
+              "offset": 0
+            },
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "eliza-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "bound": [
+              {
+                "analysis": "p2",
+                "candidate_id": "eliza-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 200,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 60,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Elizabeth"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 60,
+                  "text": "Elizabeth"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 200,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "placeholder-gives-way-to-a-name",
+      "rules": [
+        "I8"
+      ],
+      "description": "While none of its reached lines names a label, a character shows its earliest reached line and that line's text; once a naming line is reached, the placeholder line and label give way, until the horizon leaves the chapter, which publishes the line in its own right.",
+      "timelines": {
+        "only": [
+          {
+            "horizon": {
+              "chapter": 1,
+              "offset": 25
+            },
+            "committed": [
+              {
+                "analysis": "p2",
+                "candidate_id": "elizabeth",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 10,
+                    "text": "her sister",
+                    "kind": "description"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "her sister",
+                    "kind": "description"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "her sister"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 10,
+                  "text": "her sister"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 10,
+                  "text": "her sister"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 10,
+                  "text": "her sister"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 1,
+              "offset": 49
+            },
+            "committed": [
+              {
+                "analysis": "p2",
+                "candidate_id": "elizabeth",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 10,
+                    "text": "her sister",
+                    "kind": "description"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "her sister",
+                    "kind": "description"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Elizabeth"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 10,
+                  "text": "her sister"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 10,
+                  "text": "her sister"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 2,
+              "offset": 20
+            },
+            "committed": [
+              {
+                "analysis": "p2",
+                "candidate_id": "elizabeth",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 10,
+                    "text": "her sister",
+                    "kind": "description"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 10,
+                    "text": "her sister",
+                    "kind": "description"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Elizabeth"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 10,
+                  "text": "her sister"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 10,
+                  "text": "her sister"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 10,
+                  "text": "her sister"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "placeholder-labels-are-the-published-texts",
+      "rules": [
+        "I8"
+      ],
+      "description": "Lines of earlier chapters are published as the horizon leaves them; while none names a label, every published line's text stands in as a label, in source order. The name, once its line's end is reached, replaces them.",
+      "timelines": {
+        "only": [
+          {
+            "horizon": {
+              "chapter": 1,
+              "offset": 20
+            },
+            "committed": [
+              {
+                "analysis": "p2",
+                "candidate_id": "anna",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Anna"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 10,
+                    "text": "the girl",
+                    "kind": "description"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 30,
+                    "text": "the young lady",
+                    "kind": "description"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 40,
+                    "text": "Anna",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "the girl"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 10,
+                  "text": "the girl"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 10,
+                  "text": "the girl"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 30,
+                  "text": "the young lady"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 40,
+                  "text": "Anna"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 2,
+              "offset": 5
+            },
+            "committed": [
+              {
+                "analysis": "p2",
+                "candidate_id": "anna",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Anna"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 10,
+                    "text": "the girl",
+                    "kind": "description"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 30,
+                    "text": "the young lady",
+                    "kind": "description"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 40,
+                    "text": "Anna",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "the girl",
+                "the young lady"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 10,
+                  "text": "the girl"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 30,
+                  "text": "the young lady"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 10,
+                  "text": "the girl"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 30,
+                  "text": "the young lady"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 40,
+                  "text": "Anna"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 2,
+              "offset": 42
+            },
+            "committed": [
+              {
+                "analysis": "p2",
+                "candidate_id": "anna",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Anna"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 10,
+                    "text": "the girl",
+                    "kind": "description"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 30,
+                    "text": "the young lady",
+                    "kind": "description"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 40,
+                    "text": "Anna",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "the girl",
+                "the young lady"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 10,
+                  "text": "the girl"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 30,
+                  "text": "the young lady"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 10,
+                  "text": "the girl"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 30,
+                  "text": "the young lady"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 40,
+                  "text": "Anna"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 2,
+              "offset": 44
+            },
+            "committed": [
+              {
+                "analysis": "p2",
+                "candidate_id": "anna",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Anna"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 10,
+                    "text": "the girl",
+                    "kind": "description"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 30,
+                    "text": "the young lady",
+                    "kind": "description"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 40,
+                    "text": "Anna",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Anna"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 10,
+                  "text": "the girl"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 30,
+                  "text": "the young lady"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 40,
+                  "text": "Anna"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 10,
+                  "text": "the girl"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 30,
+                  "text": "the young lady"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 40,
+                  "text": "Anna"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
     {
       "id": "promotion-publishes-only-reached-lines",
       "rules": [
         "I3",
         "I8"
       ],
-      "description": "Marie of chapter 1's analysis and the chapters 1..2 analysis (which also calls her Mme Arnoux) are one derived identity. Hearing her second line in chapter 1 accepts her: the cast snapshot shows only the reached chapter-1 lines and the name they carry.",
-      "instances": [
-        {
-          "analysis": "p1",
-          "candidate_id": "marie-1",
-          "used_by": [
-            1
-          ],
-          "labels": [
-            "Marie"
-          ],
-          "evidence": [
-            {
+      "description": "Marie of chapter 1's analysis and the chapters 1..2 analysis (which also calls her Arnoux) are one derived identity. Hearing her second line in chapter 1 accepts her with all five lines for recognition; the cast snapshot shows the first line naming her and the name, then her chapter-1 lines once the horizon is in chapter 2, and Arnoux once its line's end is reached: labels in the order first named.",
+      "timelines": {
+        "only": [
+          {
+            "horizon": {
               "chapter": 1,
-              "offset": 0,
-              "text": "Marie",
-              "kind": "name"
+              "offset": 33
             },
-            {
-              "chapter": 1,
-              "offset": 27,
-              "text": "Marie",
-              "kind": "name"
-            },
-            {
-              "chapter": 1,
-              "offset": 45,
-              "text": "Marie",
-              "kind": "name"
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "marie-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Marie"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 0,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 27,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 45,
+                    "text": "Marie",
+                    "kind": "name"
+                  }
+                ]
+              },
+              {
+                "analysis": "p2",
+                "candidate_id": "marie-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Arnoux",
+                  "Marie"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 0,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 27,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 45,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 0,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 26,
+                    "text": "Arnoux",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Marie"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 0,
+                  "text": "Marie"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 0,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 27,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 45,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 0,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 26,
+                  "text": "Arnoux"
+                }
+              ]
             }
-          ]
-        },
-        {
-          "analysis": "p2",
-          "candidate_id": "marie-12",
-          "used_by": [
-            2
-          ],
-          "labels": [
-            "Marie",
-            "Mme Arnoux"
-          ],
-          "evidence": [
-            {
-              "chapter": 1,
-              "offset": 0,
-              "text": "Marie",
-              "kind": "name"
-            },
-            {
-              "chapter": 1,
-              "offset": 27,
-              "text": "Marie",
-              "kind": "name"
-            },
-            {
-              "chapter": 1,
-              "offset": 45,
-              "text": "Marie",
-              "kind": "name"
-            },
-            {
+          },
+          {
+            "horizon": {
               "chapter": 2,
-              "offset": 0,
-              "text": "Marie",
-              "kind": "name"
+              "offset": 30
             },
-            {
-              "chapter": 2,
-              "offset": 26,
-              "text": "Marie",
-              "kind": "name"
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "marie-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Marie"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 0,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 27,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 45,
+                    "text": "Marie",
+                    "kind": "name"
+                  }
+                ]
+              },
+              {
+                "analysis": "p2",
+                "candidate_id": "marie-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Arnoux",
+                  "Marie"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 0,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 27,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 45,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 0,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 26,
+                    "text": "Arnoux",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Marie"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 0,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 27,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 45,
+                  "text": "Marie"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 0,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 27,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 45,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 0,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 26,
+                  "text": "Arnoux"
+                }
+              ]
             }
-          ]
-        }
-      ],
-      "horizon": {
-        "chapter": 1,
-        "offset": 33
-      },
-      "expected": {
-        "labels": [
-          "Marie"
-        ],
-        "anchors": [
-          {
-            "chapter": 1,
-            "offset": 0,
-            "text": "Marie"
           },
           {
-            "chapter": 1,
-            "offset": 27,
-            "text": "Marie"
-          }
-        ],
-        "retained": [
-          {
-            "chapter": 1,
-            "offset": 45,
-            "text": "Marie"
-          },
-          {
-            "chapter": 2,
-            "offset": 0,
-            "text": "Marie"
-          },
-          {
-            "chapter": 2,
-            "offset": 26,
-            "text": "Marie"
+            "horizon": {
+              "chapter": 2,
+              "offset": 32
+            },
+            "committed": [
+              {
+                "analysis": "p1",
+                "candidate_id": "marie-1",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Marie"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 0,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 27,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 45,
+                    "text": "Marie",
+                    "kind": "name"
+                  }
+                ]
+              },
+              {
+                "analysis": "p2",
+                "candidate_id": "marie-12",
+                "used_by": [
+                  2
+                ],
+                "labels": [
+                  "Arnoux",
+                  "Marie"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 0,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 27,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 1,
+                    "offset": 45,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 0,
+                    "text": "Marie",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 2,
+                    "offset": 26,
+                    "text": "Arnoux",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Marie",
+                "Arnoux"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 0,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 27,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 45,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 26,
+                  "text": "Arnoux"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 0,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 27,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 1,
+                  "offset": 45,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 0,
+                  "text": "Marie"
+                },
+                {
+                  "chapter": 2,
+                  "offset": 26,
+                  "text": "Arnoux"
+                }
+              ]
+            }
           }
         ]
       }
@@ -3557,58 +6679,494 @@
       "id": "promotion-of-description-scoped-speaker",
       "rules": [
         "I3",
+        "I8",
         "I9"
       ],
       "description": "A description-only speaker heard in chapter 1 is accepted with its chapter-1 lines only.",
-      "instances": [
-        {
-          "analysis": "book",
-          "candidate_id": "someone",
-          "used_by": [
-            1
-          ],
-          "labels": [
-            "Marie",
-            "waiter"
-          ],
-          "evidence": [
-            {
-              "chapter": 1,
-              "offset": 0,
-              "text": "Marie",
-              "kind": "description"
-            },
-            {
-              "chapter": 3,
-              "offset": 4,
-              "text": "waiter",
-              "kind": "description"
-            },
-            {
-              "chapter": 3,
-              "offset": 33,
-              "text": "waiter",
-              "kind": "description"
-            }
-          ]
-        }
-      ],
-      "horizon": {
-        "chapter": 1,
-        "offset": 33
-      },
-      "expected": {
-        "labels": [
-          "Marie"
-        ],
-        "anchors": [
+      "timelines": {
+        "only": [
           {
-            "chapter": 1,
-            "offset": 0,
-            "text": "Marie"
+            "horizon": {
+              "chapter": 1,
+              "offset": 33
+            },
+            "committed": [
+              {
+                "analysis": "book",
+                "candidate_id": "someone",
+                "used_by": [
+                  1
+                ],
+                "labels": [
+                  "Marie",
+                  "waiter"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 0,
+                    "text": "Marie",
+                    "kind": "description"
+                  },
+                  {
+                    "chapter": 3,
+                    "offset": 4,
+                    "text": "waiter",
+                    "kind": "description"
+                  },
+                  {
+                    "chapter": 3,
+                    "offset": 33,
+                    "text": "waiter",
+                    "kind": "description"
+                  }
+                ]
+              }
+            ],
+            "expected": {
+              "labels": [
+                "Marie"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 0,
+                  "text": "Marie"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 0,
+                  "text": "Marie"
+                }
+              ]
+            }
           }
-        ],
-        "retained": []
+        ]
+      }
+    },
+    {
+      "id": "accept-cast-publishes-what-the-host-accepted",
+      "rules": [
+        "I4",
+        "I8"
+      ],
+      "description": "Known limitation: accept_cast publishes the accepted candidate's lines and the labels they name at once, also beyond the horizon (the host has read the analysis itself); the host's labels come first and no placeholder is shown. A candidate bound later publishes as the horizon reaches its lines, shown only: recognition stays the host's anchors.",
+      "timelines": {
+        "only": [
+          {
+            "horizon": {
+              "chapter": 1,
+              "offset": 20
+            },
+            "committed": [],
+            "host": {
+              "labels": [
+                "Lizzy"
+              ],
+              "candidate": {
+                "analysis": "p5",
+                "candidate_id": "eliza-5",
+                "used_by": [],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 5,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            },
+            "expected": {
+              "labels": [
+                "Lizzy",
+                "Elizabeth"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 5,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 5,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 3,
+              "offset": 12
+            },
+            "committed": [],
+            "bound": [
+              {
+                "analysis": "p3",
+                "candidate_id": "eliza-3",
+                "used_by": [
+                  3
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 3,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "host": {
+              "labels": [
+                "Lizzy"
+              ],
+              "candidate": {
+                "analysis": "p5",
+                "candidate_id": "eliza-5",
+                "used_by": [],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 5,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            },
+            "expected": {
+              "labels": [
+                "Lizzy",
+                "Elizabeth"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 5,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 5,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 4,
+              "offset": 0
+            },
+            "committed": [],
+            "bound": [
+              {
+                "analysis": "p3",
+                "candidate_id": "eliza-3",
+                "used_by": [
+                  3
+                ],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 3,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            ],
+            "host": {
+              "labels": [
+                "Lizzy"
+              ],
+              "candidate": {
+                "analysis": "p5",
+                "candidate_id": "eliza-5",
+                "used_by": [],
+                "labels": [
+                  "Elizabeth"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 1,
+                    "offset": 40,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  },
+                  {
+                    "chapter": 5,
+                    "offset": 10,
+                    "text": "Elizabeth",
+                    "kind": "name"
+                  }
+                ]
+              }
+            },
+            "expected": {
+              "labels": [
+                "Lizzy",
+                "Elizabeth"
+              ],
+              "anchors": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 3,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 5,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 1,
+                  "offset": 40,
+                  "text": "Elizabeth"
+                },
+                {
+                  "chapter": 5,
+                  "offset": 10,
+                  "text": "Elizabeth"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "host-labels-leave-no-placeholder",
+      "rules": [
+        "I8"
+      ],
+      "description": "A character the host accepted with its own label ('Miss A') shows no placeholder, even while none of its lines names a label: the earlier unnamed line (5,0) of a candidate bound later is not published in its chapter, only once the horizon leaves it, and the host's label stays the only one.",
+      "timelines": {
+        "only": [
+          {
+            "horizon": {
+              "chapter": 5,
+              "offset": 20
+            },
+            "committed": [],
+            "bound": [
+              {
+                "analysis": "p6",
+                "candidate_id": "anna-6",
+                "used_by": [
+                  5
+                ],
+                "labels": [
+                  "Anna"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 5,
+                    "offset": 0,
+                    "text": "She",
+                    "kind": "pronoun"
+                  },
+                  {
+                    "chapter": 5,
+                    "offset": 12,
+                    "text": "she",
+                    "kind": "pronoun"
+                  }
+                ]
+              }
+            ],
+            "host": {
+              "labels": [
+                "Miss A"
+              ],
+              "candidate": {
+                "analysis": "p5",
+                "candidate_id": "anna-5",
+                "used_by": [],
+                "labels": [
+                  "Anna"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 5,
+                    "offset": 12,
+                    "text": "she",
+                    "kind": "pronoun"
+                  }
+                ]
+              }
+            },
+            "expected": {
+              "labels": [
+                "Miss A"
+              ],
+              "anchors": [
+                {
+                  "chapter": 5,
+                  "offset": 12,
+                  "text": "she"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 5,
+                  "offset": 12,
+                  "text": "she"
+                }
+              ]
+            }
+          },
+          {
+            "horizon": {
+              "chapter": 6,
+              "offset": 0
+            },
+            "committed": [],
+            "bound": [
+              {
+                "analysis": "p6",
+                "candidate_id": "anna-6",
+                "used_by": [
+                  5
+                ],
+                "labels": [
+                  "Anna"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 5,
+                    "offset": 0,
+                    "text": "She",
+                    "kind": "pronoun"
+                  },
+                  {
+                    "chapter": 5,
+                    "offset": 12,
+                    "text": "she",
+                    "kind": "pronoun"
+                  }
+                ]
+              }
+            ],
+            "host": {
+              "labels": [
+                "Miss A"
+              ],
+              "candidate": {
+                "analysis": "p5",
+                "candidate_id": "anna-5",
+                "used_by": [],
+                "labels": [
+                  "Anna"
+                ],
+                "evidence": [
+                  {
+                    "chapter": 5,
+                    "offset": 12,
+                    "text": "she",
+                    "kind": "pronoun"
+                  }
+                ]
+              }
+            },
+            "expected": {
+              "labels": [
+                "Miss A"
+              ],
+              "anchors": [
+                {
+                  "chapter": 5,
+                  "offset": 0,
+                  "text": "She"
+                },
+                {
+                  "chapter": 5,
+                  "offset": 12,
+                  "text": "she"
+                }
+              ],
+              "recognition": [
+                {
+                  "chapter": 5,
+                  "offset": 12,
+                  "text": "she"
+                }
+              ]
+            }
+          }
+        ]
       }
     }
   ],
