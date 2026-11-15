@@ -1,7 +1,8 @@
 //! Portable processor wire adapter; this module does not open a book database.
 use crate::{
-    artifact::{canonical, ArtifactRef, Store},
+    artifact::{canonical, reference, ArtifactRef, Store},
     planner::{self, PlanPayload},
+    window_plan::{self, PlanWindowPayload},
     Error, Result,
 };
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
+pub const WINDOW_FEATURE: &str = "conductor.script_windows.v1";
 pub const FEATURES: [&str; 9] = [
     "conductor.chapter_selection.v1",
     "conductor.undo_correction.v1",
@@ -99,7 +101,18 @@ pub fn describe() -> Value {
         let id = format!("whisperbook.{name}");
         json!({"versions":crate::artifact::schema_versions(&id),"schema_id":id})
     };
-    json!({"wire_version":"1.2.0","adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"diagnostic":false,"operations":[{"operation_id":"conductor.plan","operation_versions":[1],"input_schema_versions":[schema("reading_book"),schema("segmentation"),schema("attribution"),schema("voice_assignment")],"output_schema_versions":[schema("script")],"features":FEATURES,"languages":["en","fr"],"media_types":["application/json"],"profiles":[{"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"model_assets":[],"settings":{}}]}]})
+    // Window planning accepts and emits version-1 artifacts only.
+    let window_schema =
+        |name: &str| json!({"schema_id":format!("whisperbook.{name}"),"versions":[1]});
+    let profile = json!({"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"model_assets":[],"settings":{}});
+    let mut book_features = FEATURES.to_vec();
+    book_features.push(WINDOW_FEATURE);
+    let mut window_profile = profile.clone();
+    window_profile["features"] = json!([WINDOW_FEATURE]);
+    json!({"wire_version":"1.2.0","adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"diagnostic":false,"operations":[
+        {"operation_id":"conductor.plan","operation_versions":[1],"input_schema_versions":[schema("reading_book"),schema("segmentation"),schema("attribution"),schema("voice_assignment")],"output_schema_versions":[schema("script")],"features":book_features,"languages":["en","fr"],"media_types":["application/json"],"profiles":[profile]},
+        {"operation_id":"conductor.plan_window","operation_versions":[1],"input_schema_versions":[window_schema("reading_book"),window_schema("segmentation"),window_schema("attribution"),window_schema("voice_assignment")],"output_schema_versions":[window_schema("script_fragment"),window_schema("script")],"features":[WINDOW_FEATURE],"languages":["en","fr"],"media_types":["application/json"],"profiles":[window_profile]}
+    ]})
 }
 pub fn execute(invocation: &Invocation, store: &Store) -> Vec<Value> {
     let context = ExecutionContext::new(store, invocation.limits.clone());
@@ -117,12 +130,27 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
             ));
         }
         let req = &inv.request;
-        if req.operation_id != "conductor.plan"
-            || req.operation_version != 1
-            || req
+        let is_window = req.operation_id == "conductor.plan_window";
+        if is_window
+            && !req
                 .required_features
                 .iter()
-                .any(|feature| !FEATURES.contains(&feature.as_str()))
+                .any(|feature| feature == WINDOW_FEATURE)
+        {
+            return Err(Error::domain(
+                "invalid_input",
+                "plan_window requires conductor.script_windows.v1",
+            ));
+        }
+        if (!is_window && req.operation_id != "conductor.plan")
+            || req.operation_version != 1
+            || req.required_features.iter().any(|feature| {
+                if is_window {
+                    feature != WINDOW_FEATURE
+                } else {
+                    !FEATURES.contains(&feature.as_str())
+                }
+            })
         {
             return Err(Error::domain(
                 "unsupported",
@@ -163,6 +191,53 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
         {
             return Err(Error::domain("resource_exhausted", "input byte limit"));
         }
+        if is_window {
+            let p: PlanWindowPayload = serde_json::from_value(req.payload.clone())?;
+            // Decide unsupported versions from references before opening any bytes.
+            for input in [
+                &p.reading_book,
+                &p.segmentation,
+                &p.attribution,
+                &p.voice_assignment,
+            ] {
+                if input.schema_version != 1 {
+                    return Err(Error::domain(
+                        "unsupported",
+                        "plan_window supports only version-1 inputs",
+                    ));
+                }
+            }
+            p.validate()?;
+            ctx.store
+                .verify_closure(&req.payload, &req.input_artifacts)?;
+            ctx.check(started)?;
+            let planned = window_plan::plan_window(
+                &p,
+                &ctx.store.json(&p.reading_book, &req.input_artifacts)?,
+                &ctx.store.json(&p.segmentation, &req.input_artifacts)?,
+                &ctx.store.json(&p.attribution, &req.input_artifacts)?,
+                &ctx.store.json(&p.voice_assignment, &req.input_artifacts)?,
+            )?;
+            let script_ref = reference(&planned.script)?;
+            let fragment = planned.fragment(&script_ref);
+            let output_bytes = script_ref
+                .byte_length
+                .checked_add(canonical(&fragment)?.len() as u64)
+                .ok_or_else(|| Error::domain("resource_exhausted", "output size overflow"))?;
+            if ctx
+                .limits
+                .max_output_bytes
+                .is_some_and(|limit| output_bytes > limit)
+            {
+                return Err(Error::domain("resource_exhausted", "output byte limit"));
+            }
+            ctx.check(started)?;
+            ctx.store.write_json(&planned.script)?;
+            let fragment_ref = ctx.store.write_json(&fragment)?;
+            let complete =
+                planned.start_ordinal == 0 && planned.end_ordinal == planned.total_utterances;
+            return Ok((vec![fragment_ref, script_ref], complete));
+        }
         let p: PlanPayload = serde_json::from_value(req.payload.clone())?;
         // conductor.plan dereferences its payload references only; a version-2
         // input's chapter_slice is verified by recomputation, never read.
@@ -186,15 +261,23 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
         }
         ctx.check(started)?;
         let output = ctx.store.write_json(&script)?;
-        Ok(output)
+        Ok((vec![output], true))
     })();
     match outcome {
-        Ok(output) => {
-            let mut artifact = base(0, "artifact");
-            artifact["artifact"] = json!(output);
-            let mut done = base(1, "completed");
-            done["result"] = json!({"input_dependencies":inv.request.input_artifacts,"output_refs":[output],"coverage":{"status":"complete"},"implementation_provenance":{"adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"execution_profile":inv.request.execution_profile,"diagnostic":false},"quality_observations":[{"code":"semantic_plan","message":"Ordered semantic script; no speech or model quality assertion.","severity":"info"}]});
-            vec![artifact, done]
+        Ok((outputs, complete)) => {
+            let mut events = outputs
+                .iter()
+                .enumerate()
+                .map(|(sequence, output)| {
+                    let mut artifact = base(sequence as u64, "artifact");
+                    artifact["artifact"] = json!(output);
+                    artifact
+                })
+                .collect::<Vec<_>>();
+            let mut done = base(events.len() as u64, "completed");
+            done["result"] = json!({"input_dependencies":inv.request.input_artifacts,"output_refs":outputs,"coverage":{"status":if complete {"complete"} else {"partial"}},"implementation_provenance":{"adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"execution_profile":inv.request.execution_profile,"diagnostic":false},"quality_observations":[{"code":"semantic_plan","message":"Ordered semantic script; no speech or model quality assertion.","severity":"info"}]});
+            events.push(done);
+            events
         }
         Err(error) => {
             let mut event = base(
@@ -207,6 +290,7 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
             );
             let code = match error.code() {
                 "unsupported" | "unsupported_feature" => "unsupported",
+                "stale_window" => "conflict",
                 "resource_exhausted" => "resource_exhausted",
                 "cancelled" => "cancelled",
                 "artifact_integrity" | "digest_collision" => "integrity_failure",

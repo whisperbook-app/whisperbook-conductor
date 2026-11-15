@@ -185,6 +185,14 @@ pub struct BookState {
     /// Additive and private: absent in older databases, never in snapshots.
     #[serde(default)]
     identity: register::IdentityState,
+    /// Script window coverage (src/authority_windows.rs). Once set, the book is
+    /// a window book: it keeps the rules of 1.1.0, and cast analysis, Script
+    /// version 2, the voice language policy and character identity do not
+    /// apply to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    windows: Option<windows::Windows>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    known_fragment_scripts: BTreeSet<ArtifactRef>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -231,6 +239,8 @@ impl BookState {
             analyses: BTreeMap::new(),
             voice_capabilities: None,
             identity: register::IdentityState::new(),
+            windows: None,
+            known_fragment_scripts: BTreeSet::new(),
         }
     }
 }
@@ -255,6 +265,14 @@ impl Conductor {
         Ok(Self { conn, store })
     }
     pub fn command(&mut self, command: BookCommand) -> Result<CommandReceipt> {
+        self.command_internal(command, None)
+            .map(|(receipt, _)| receipt)
+    }
+    fn command_internal(
+        &mut self,
+        command: BookCommand,
+        bounded_bytes: Option<usize>,
+    ) -> Result<(CommandReceipt, Option<Value>)> {
         if command.command_id.is_empty() || command.book_id.is_empty() {
             return Err(Error::domain("invalid_command", "IDs must not be empty"));
         }
@@ -286,7 +304,12 @@ impl Conductor {
                 )?;
                 expand_stored(&mut receipt.result, &serde_json::from_str(&raw)?)?;
             }
-            return Ok(receipt);
+            // The receipt artifact always holds the complete receipt: the
+            // compact stored form is expanded before it is published again.
+            let ack = bounded_bytes
+                .map(|max| bounded::receipt_ack(&receipt, store_required(store.as_ref())?, max))
+                .transpose()?;
+            return Ok((receipt, ack));
         }
         let raw: Option<String> = tx
             .query_row(
@@ -384,6 +407,10 @@ impl Conductor {
             result,
             error,
         };
+        // Published from the complete receipt, before its result is stored compactly.
+        let ack = bounded_bytes
+            .map(|max| bounded::receipt_ack(&receipt, store_required(store.as_ref())?, max))
+            .transpose()?;
         tx.execute(
             "INSERT INTO receipts(command_id,command_hash,receipt) VALUES(?1,?2,?3)",
             params![
@@ -396,13 +423,19 @@ impl Conductor {
             ],
         )?;
         tx.commit()?;
-        Ok(receipt)
+        Ok((receipt, ack))
     }
     pub fn observe(&self, book_id: &str, cursor: u64) -> Result<Observation> {
         // A read transaction keeps the snapshot and events from one database version.
         self.conn.execute_batch("BEGIN DEFERRED")?;
         let result = (|| {
             let state = self.load(book_id)?;
+            if state.windows.is_some() {
+                return Err(Error::domain(
+                    "unsupported_window_reader",
+                    "window books require head/page snapshot version 3",
+                ));
+            }
             let reset = cursor < state.compacted_through || cursor > state.event_cursor;
             let mut stmt = self.conn.prepare(
                 "SELECT event FROM book_events WHERE book_id=?1 AND cursor>?2 ORDER BY cursor",
@@ -435,7 +468,14 @@ impl Conductor {
         result
     }
     pub fn work(&self, book_id: &str) -> Result<Value> {
-        work_view(&self.load(book_id)?, self.store.as_ref())
+        let state = self.load(book_id)?;
+        if state.windows.is_some() {
+            return Err(Error::domain(
+                "unsupported_window_reader",
+                "window books require page(work)",
+            ));
+        }
+        work_view(&state, self.store.as_ref())
     }
     fn load(&self, book_id: &str) -> Result<BookState> {
         let raw: Option<String> = self
@@ -678,7 +718,17 @@ struct Alternative {
 }
 
 fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Result<Value> {
-    register::migrate(state, store)?;
+    // A window book keeps the rules of 1.1.0. What whole-Script books gained
+    // since (cast analysis, Script version 2 and the voice language policy,
+    // character identity) is refused where a command asks for it and is
+    // otherwise absent; see `windows::whole_script_only`.
+    if state.windows.is_some() {
+        if let Some(feature) = windows::whole_script_only(&cmd.command_type) {
+            return Err(windows::not_available(feature));
+        }
+    } else {
+        register::migrate(state, store)?;
+    }
     match cmd.command_type.as_str() {
         "open_book" => {
             let p: Open = decode(&cmd.payload)?;
@@ -709,6 +759,10 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     "artifacts must not be empty",
                 ));
             }
+            // Version-2 artifacts belong to features a window book does not have.
+            if state.windows.is_some() && p.artifacts.iter().any(|r| r.schema_version != 1) {
+                return Err(windows::not_available("version-2 artifacts"));
+            }
             let mut grants = p.input_artifacts;
             grants.extend(p.artifacts.clone());
             let s = store_required(store)?;
@@ -718,12 +772,36 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 s.verify_closure(&doc, &grants)?;
                 documents.push((r, doc));
             }
+            for r in grants
+                .iter()
+                .filter(|r| r.schema_id == "whisperbook.script_fragment")
+            {
+                let manifest =
+                    if let Some((_, doc)) = documents.iter().find(|(known, _)| *known == r) {
+                        doc.clone()
+                    } else {
+                        s.json(r, &grants)?
+                    };
+                if let Ok(inner) = decode::<ArtifactRef>(&manifest["script"]) {
+                    state.known_fragment_scripts.insert(inner);
+                }
+            }
+            for (r, _) in &documents {
+                if r.schema_id == "whisperbook.script" && state.known_fragment_scripts.contains(*r)
+                {
+                    return Err(Error::domain(
+                        "unsupported_fragment_adoption",
+                        "adopt the Script fragment manifest instead of its inner Script",
+                    ));
+                }
+            }
             // Reading precedes scripts regardless of arrival order inside one atomic command.
             for (r, doc) in &documents {
                 if r.schema_id == "whisperbook.reading_book" {
                     accept_reading(state, (*r).clone(), doc.clone(), s, &grants)?;
                 }
             }
+            windows::invalidate(state, &documents);
             for (r, doc) in &documents {
                 match r.schema_id.as_str() {
                     "whisperbook.script" => accept_script(state, (*r).clone(), doc.clone(), s)?,
@@ -747,6 +825,17 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             Ok(
                 json!({"accepted_artifacts":state.accepted_artifacts,"utterance_count":state.utterances.len()}),
             )
+        }
+        "adopt_script_fragment" => {
+            let store = store_required(store)?;
+            // The first fragment makes the book a window book.
+            if state.windows.is_none() {
+                register::ensure_fresh(state, store)?;
+                if let Some(feature) = windows::whole_script_state(state) {
+                    return Err(windows::not_available(feature));
+                }
+            }
+            windows::adopt(state, &cmd.payload, store)
         }
         "accept_cast" => {
             let p: Cast = decode(&cmd.payload)?;
@@ -787,6 +876,9 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             // every candidate's evidence.
             let mut anchor_inputs = AnchorInputs::new(st);
             let docs = register::Docs::new(&mut anchor_inputs);
+            if state.windows.is_some() {
+                return windows::accept_cast(state, p, &doc, &candidates, &docs, st);
+            }
             let placer = state
                 .reading
                 .as_ref()
@@ -1020,6 +1112,9 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             let mut p: Voice = decode(&cmd.payload)?;
             if p.voice_id.is_empty() {
                 return Err(Error::domain("invalid_voice", "empty voice"));
+            }
+            if state.windows.is_some() {
+                return windows::set_voice(state, p, store);
             }
             if !register::NOT_CHARACTERS.contains(&p.logical_character_id.as_str()) {
                 let id = register::resolve(state, &p.logical_character_id);
@@ -1276,6 +1371,9 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 ));
             }
             state.playback.logical_utterance_id = Some(p.logical_utterance_id);
+            if let Some(windows) = &mut state.windows {
+                windows.waiting = None;
+            }
             state.playback.sample_frame = p.sample_frame;
             state.pending_chapter_id = None;
             if !same_utterance {
@@ -1343,10 +1441,15 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
         "adopt_take" => adopt_take(state, decode(&cmd.payload)?, store_required(store)?),
         "request_work" => {
             let p: WorkRequest = decode(&cmd.payload)?;
-            if p.required_features
-                .iter()
-                .any(|feature| !crate::protocol::FEATURES.contains(&feature.as_str()))
-            {
+            // A window book can require the features it has, no others.
+            let known: &[&str] = if state.windows.is_some() {
+                &windows::BOOK_FEATURES
+            } else {
+                &crate::protocol::FEATURES
+            };
+            if p.required_features.iter().any(|feature| {
+                feature != crate::protocol::WINDOW_FEATURE && !known.contains(&feature.as_str())
+            }) {
                 return Err(Error::domain(
                     "unsupported_feature",
                     "required work features are not implemented",
@@ -1570,16 +1673,28 @@ fn frozen_speaker_voice(
             continue;
         }
         let candidate = field_str(item, "candidate_id")?;
-        // Explicitly bound for this analysis, or bound by its lines in this chapter.
-        let explicit = decode::<ArtifactRef>(&assignment["cast_candidates"])
-            .ok()
-            .and_then(|artifact| register::explicit_binding(s, &artifact, candidate))
-            .is_some_and(|id| id == logical_character_id);
-        let by_lines = script["chapter_id"].as_str().is_some_and(|chapter| {
-            register::chapter_speaker(s, chapter, candidate)
+        let bound = if s.windows.is_some() {
+            // A window book binds a candidate by its id, for the analysis it
+            // was accepted from.
+            s.candidate_bindings
+                .get(candidate)
                 .is_some_and(|id| id == logical_character_id)
-        });
-        if (explicit || by_lines)
+                && s.candidate_proposals
+                    .get(candidate)
+                    .is_some_and(|proposal| json!(proposal) == assignment["cast_candidates"])
+        } else {
+            // Explicitly bound for this analysis, or bound by its lines in this chapter.
+            let explicit = decode::<ArtifactRef>(&assignment["cast_candidates"])
+                .ok()
+                .and_then(|artifact| register::explicit_binding(s, &artifact, candidate))
+                .is_some_and(|id| id == logical_character_id);
+            let by_lines = script["chapter_id"].as_str().is_some_and(|chapter| {
+                register::chapter_speaker(s, chapter, candidate)
+                    .is_some_and(|id| id == logical_character_id)
+            });
+            explicit || by_lines
+        };
+        if bound
             && assigned
                 .insert(candidate, field_str(item, "voice_id")?)
                 .is_some()
@@ -1624,7 +1739,9 @@ fn speaker_voice(
         return Ok(voice);
     }
     // A heard character keeps the voice it was heard in (R7).
-    if let Some(voice) = register::character_voice(s, logical_character_id) {
+    if let Some(voice) =
+        register::character_voice(s, logical_character_id).filter(|_| s.windows.is_none())
+    {
         return Ok(voice);
     }
     if let Some(voice) = s
@@ -1635,9 +1752,7 @@ fn speaker_voice(
     {
         return Ok(voice);
     }
-    let script = s
-        .scripts
-        .get(chapter_id)
+    let script = windows::chapter_base(s, chapter_id)
         .ok_or_else(|| Error::domain("script_required", "missing chapter"))?;
     if let Some(voice) = frozen_speaker_voice(s, script, logical_character_id, store)? {
         return Ok(voice);
@@ -1650,7 +1765,7 @@ fn speaker_voice(
         if !visited.insert(u.chapter_id.as_str()) {
             continue;
         }
-        if let Some(script) = s.scripts.get(&u.chapter_id) {
+        if let Some(script) = windows::chapter_base(s, &u.chapter_id) {
             if let Some(voice) = frozen_speaker_voice(s, script, logical_character_id, store)? {
                 return Ok(voice);
             }
@@ -1690,7 +1805,22 @@ fn refresh_wanted(u: &mut Utterance, profile: &Value) -> Result<()> {
     Ok(())
 }
 fn cast_snapshot(s: &BookState) -> Value {
-    json!({"schema_id":"whisperbook.cast_snapshot","schema_version":1,"revision_id":format!("{}:cast:{}",s.book_id,s.cast_revision),"characters":s.characters.values().filter(|c|!["narrator","unknown"].contains(&c.logical_character_id.as_str())).map(|c|{let mut v=json!({"logical_character_id":c.logical_character_id,"labels":c.aliases,"anchors":c.anchors});if let Some(voice)=&c.voice_id{v["voice_id"]=json!(voice);}v}).collect::<Vec<_>>(),"bindings":register::published_bindings(s),"redirects":s.identity.redirects})
+    json!({"schema_id":"whisperbook.cast_snapshot","schema_version":1,"revision_id":format!("{}:cast:{}",s.book_id,s.cast_revision),"characters":s.characters.values().filter(|c|!["narrator","unknown"].contains(&c.logical_character_id.as_str())).map(|c|{let mut v=json!({"logical_character_id":c.logical_character_id,"labels":c.aliases,"anchors":c.anchors});if let Some(voice)=&c.voice_id{v["voice_id"]=json!(voice);}v}).collect::<Vec<_>>(),"bindings":cast_bindings(s),"redirects":cast_redirects(s)})
+}
+/// cast_snapshot bindings. A window book publishes one per candidate id, the
+/// last accepted; other books one per bound candidate of one analysis.
+fn cast_bindings(s: &BookState) -> Vec<Value> {
+    if s.windows.is_some() {
+        return s.candidate_bindings.iter().map(|(candidate, id)| json!({"candidate_id":candidate,"logical_character_id":id,"cast_candidates":s.candidate_proposals.get(candidate)})).collect();
+    }
+    register::published_bindings(s)
+}
+/// cast_snapshot redirects: the listener's confirmed merges. A window book has none.
+fn cast_redirects(s: &BookState) -> Value {
+    if s.windows.is_some() {
+        return json!([]);
+    }
+    json!(s.identity.redirects)
 }
 
 /// A candidate's evidence, strictly: every item must name a present mention
@@ -1735,7 +1865,9 @@ fn accept_reading(
             "reading belongs to a different original source",
         ));
     }
-    crate::language::validate_reading(&doc)?;
+    if s.windows.is_none() {
+        crate::language::validate_reading(&doc)?;
+    }
     let mut ids = BTreeSet::new();
     arr(&doc, "source_map")?;
     for block in arr(&doc, "blocks")? {
@@ -1778,7 +1910,9 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
             "read_as is set only by the Conductor in effective Scripts",
         ));
     }
-    let rule = read_as_rule(s)?;
+    // A whole Script accepted into a window book keeps the legacy rules.
+    let windowed = s.windows.is_some();
+    let rule = if windowed { None } else { read_as_rule(s)? };
     let mut voices = VoiceBindings::default();
     let previous = s.utterances.clone();
     if Some(decode::<ArtifactRef>(&doc["reading_book"])?) != s.reading_book {
@@ -1788,17 +1922,28 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
         ));
     }
     let chapter = field_str(&doc, "chapter_id")?.to_owned();
+    if s.windows
+        .as_ref()
+        .is_some_and(|w| w.chapters.contains_key(&chapter))
+    {
+        return Err(Error::domain(
+            "unsupported_fragment_adoption",
+            "whole Script cannot replace window coverage",
+        ));
+    }
     if s.reading.is_none() {
         return Err(Error::domain(
             "reading_required",
             "accept reading before script",
         ));
     }
-    // Who speaks each candidate's lines is decided with this Script among the
-    // accepted ones; a candidate nobody accepted stays a derived identity (R2).
-    s.scripts.insert(chapter.clone(), doc.clone());
-    s.identity.stale = true;
-    register::ensure_fresh(s, store)?;
+    if !windowed {
+        // Who speaks each candidate's lines is decided with this Script among the
+        // accepted ones; a candidate nobody accepted stays a derived identity (R2).
+        s.scripts.insert(chapter.clone(), doc.clone());
+        s.identity.stale = true;
+        register::ensure_fresh(s, store)?;
+    }
     let reading = s.reading.as_ref().expect("checked");
     let blocks: BTreeMap<&str, &Value> = arr(reading, "blocks")?
         .iter()
@@ -1836,13 +1981,18 @@ fn accept_script(s: &mut BookState, r: ArtifactRef, doc: Value, store: &Store) -
             "lu-{}",
             &key(&json!({"book":s.book_id,"block":block,"range":range}))?[..24]
         );
-        // A heard line keeps the speaker it was heard as (R7).
-        let logical_character_id = match register::heard_speaker(s, &id) {
-            Some(heard) => heard,
-            None => register::speaker(s, &chapter, item)?,
+        let (logical_character_id, chosen) = if windowed {
+            windows::accepted_speaker(s, item, "accept candidate mapping before script")?
+        } else {
+            // A heard line keeps the speaker it was heard as (R7).
+            let speaker = match register::heard_speaker(s, &id) {
+                Some(heard) => heard,
+                None => register::speaker(s, &chapter, item)?,
+            };
+            let voice = register::character_voice(s, &speaker);
+            (speaker, voice)
         };
-        let voice = register::character_voice(s, &logical_character_id)
-            .unwrap_or(field_str(item, "voice_id")?.to_owned());
+        let voice = chosen.unwrap_or(field_str(item, "voice_id")?.to_owned());
         let binding = crate::language::utterance_binding(
             voices.get(&doc, &voice, store)?,
             &doc,
@@ -2141,7 +2291,8 @@ fn apply_correction(
     if p.status != "attached" {
         return Ok(vec![]);
     }
-    let rule = read_as_rule(s)?;
+    let windowed = s.windows.is_some();
+    let rule = if windowed { None } else { read_as_rule(s)? };
     let block = p.block_id.as_ref().unwrap();
     let range = p.range.as_ref().unwrap();
     let targets = s
@@ -2149,7 +2300,10 @@ fn apply_correction(
         .iter()
         .enumerate()
         .filter(|(_, u)| {
-            &u.block_id == block && u.range.start <= range.start && u.range.end >= range.end
+            windows::covered(s, u)
+                && &u.block_id == block
+                && u.range.start <= range.start
+                && u.range.end >= range.end
         })
         .map(|(i, _)| i)
         .collect::<Vec<_>>();
@@ -2263,10 +2417,8 @@ fn apply_correction(
             _ => return Err(Error::domain("invalid_correction", "invalid kind")),
         }
         if c.kind == "voice" || c.kind == "speaker" {
-            let script = s
-                .scripts
-                .get(&u.chapter_id)
-                .ok_or_else(|| Error::domain("script_required", "missing chapter"))?;
+            // A window placement binds through its own base fragment.
+            let script = windows::base_parts(&s.scripts, s.windows.as_ref(), u)?;
             u.voice_binding = crate::language::utterance_binding(
                 voices.get(script, &u.voice_id, store_required(store)?)?,
                 script,
@@ -2316,38 +2468,43 @@ fn apply_chapter_selection(s: &mut BookState) {
 // Rebuild from accepted suggestions, then replay only live source-anchored edits.
 // Taking a correction out never writes a compensating edit over its old result.
 fn rebuild_overlays(s: &mut BookState, store: &Store) -> Result<()> {
-    register::ensure_fresh(s, store)?;
+    let windowed = s.windows.is_some();
+    if !windowed {
+        register::ensure_fresh(s, store)?;
+    }
     let previous = s.utterances.clone();
-    let rule = read_as_rule(s)?;
+    let rule = if windowed { None } else { read_as_rule(s)? };
     let mut voices = VoiceBindings::default();
+    // The base speaker and voice of every line. In a window book: the accepted
+    // candidate mapping and the listener's voice, for lines with current
+    // coverage only. Otherwise: the identity each line speaks as.
     let speakers = s
         .utterances
         .iter()
         .map(|u| {
-            let item = s
-                .scripts
-                .get(&u.chapter_id)
-                .ok_or_else(|| Error::domain("script_required", "missing chapter"))?["utterances"]
-                .as_array()
-                .and_then(|items| {
-                    items
-                        .iter()
-                        .find(|item| item["utterance_id"] == u.script_utterance_id)
-                })
+            if !windows::covered(s, u) {
+                return Ok(None);
+            }
+            let item = arr(windows::base(s, u)?, "utterances")?
+                .iter()
+                .find(|item| item["utterance_id"] == u.script_utterance_id)
                 .ok_or_else(|| Error::domain("invalid_script", "missing base utterance"))?;
+            if windowed {
+                return windows::accepted_speaker(s, item, "candidate no longer bound").map(Some);
+            }
             let speaker = match register::heard_speaker(s, &u.logical_utterance_id) {
                 Some(heard) => heard,
                 None => register::speaker(s, &u.chapter_id, item)?,
             };
             let voice = register::character_voice(s, &speaker);
-            Ok((speaker, voice))
+            Ok(Some((speaker, voice)))
         })
         .collect::<Result<Vec<_>>>()?;
-    for (u, (speaker, voice)) in s.utterances.iter_mut().zip(speakers) {
-        let script = s
-            .scripts
-            .get(&u.chapter_id)
-            .ok_or_else(|| Error::domain("script_required", "missing chapter"))?;
+    for (u, base) in s.utterances.iter_mut().zip(speakers) {
+        let Some((speaker, voice)) = base else {
+            continue;
+        };
+        let script = windows::base_parts(&s.scripts, s.windows.as_ref(), u)?;
         let item = arr(script, "utterances")?
             .iter()
             .find(|item| item["utterance_id"] == u.script_utterance_id)
@@ -2408,20 +2565,21 @@ fn rebuild_overlays(s: &mut BookState, store: &Store) -> Result<()> {
         let grants = vec![render_ref.clone(), script, map];
         // A previous preparation with a different current scope is simply a
         // retained undo candidate, never grounds to reject the user's edit.
-        let _ = bind_render(s, render_ref, &render, store, &grants);
+        let _ = bind_render_checked(s, render_ref, &render, store, &grants, true);
     }
     Ok(())
 }
 fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
-    if s.scripts.is_empty() {
+    if s.scripts.is_empty() && s.windows.is_none() {
         return Ok(());
     }
     let mut reading = s
         .reading
         .clone()
         .ok_or_else(|| Error::domain("reading_required", "reading required for projection"))?;
+    let windowed = s.windows.is_some();
     let book_language = reading["language"].as_str().unwrap_or_default().to_owned();
-    let rule = read_as_rule(s)?;
+    let rule = if windowed { None } else { read_as_rule(s)? };
     let mut edits: BTreeMap<String, Vec<(TextRange, String, String)>> = BTreeMap::new();
     for record in &s.corrections {
         if record.active
@@ -2462,11 +2620,21 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
                     ));
                 }
             }
-            let replaced = list
-                .iter()
-                .map(|(range, value, _)| (range.clone(), value.clone()))
-                .collect::<Vec<_>>();
-            *block = crate::language::project_block(&book_language, block, &replaced)?;
+            if windowed {
+                // No block languages to keep: only the text is replaced.
+                let mut text = field_str(block, "text")?.to_owned();
+                for (range, value, _) in list.iter().rev() {
+                    range.slice(&text)?;
+                    text.replace_range(range.start..range.end, value);
+                }
+                block["text"] = json!(text);
+            } else {
+                let replaced = list
+                    .iter()
+                    .map(|(range, value, _)| (range.clone(), value.clone()))
+                    .collect::<Vec<_>>();
+                *block = crate::language::project_block(&book_language, block, &replaced)?;
+            }
         }
     }
     if !edits.is_empty() {
@@ -2632,6 +2800,7 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
         s.script_refs.insert(chapter, reference.clone());
         s.script_ref = Some(reference);
     }
+    windows::refresh(s, &projected_reading, &edits, store)?;
     Ok(())
 }
 fn reading_chapter_ids(s: &BookState) -> Vec<String> {
@@ -2651,6 +2820,9 @@ fn chapter_selected(s: &BookState, chapter: &str) -> bool {
 fn chapter_waits_for_script(s: &BookState, chapter: &str) -> bool {
     if !chapter_selected(s, chapter) {
         return false;
+    }
+    if let Some(c) = s.windows.as_ref().and_then(|w| w.chapters.get(chapter)) {
+        return !c.complete();
     }
     if let Some(script) = s.scripts.get(chapter) {
         let utterances = s
@@ -2719,6 +2891,35 @@ fn resume_progressive_playback(s: &mut BookState) {
         if !chapter_selected(s, &chapter) {
             continue;
         }
+        let from = s
+            .windows
+            .as_ref()
+            .and_then(|w| w.waiting.as_ref())
+            .filter(|(id, _)| id == &chapter)
+            .map(|(_, ordinal)| *ordinal)
+            .unwrap_or(0);
+        if let Some(next) = windows::next(s, &chapter, from) {
+            match next {
+                windows::Next::Utterance(id) => {
+                    s.playback.logical_utterance_id = Some(id);
+                    s.playback.sample_frame = 0;
+                    s.pending_chapter_id = None;
+                    if let Some(w) = &mut s.windows {
+                        w.waiting = None;
+                    }
+                    return;
+                }
+                windows::Next::Gap(ordinal) => {
+                    s.pending_chapter_id = Some(chapter.clone());
+                    s.playback.sample_frame = 0;
+                    if let Some(w) = &mut s.windows {
+                        w.waiting = Some((chapter, ordinal));
+                    }
+                    return;
+                }
+                windows::Next::Complete => continue,
+            }
+        }
         if chapter_waits_for_script(s, &chapter) {
             s.pending_chapter_id = Some(chapter);
             s.playback.sample_frame = 0;
@@ -2738,6 +2939,36 @@ fn resume_progressive_playback(s: &mut BookState) {
 }
 fn advance_playback(s: &mut BookState, position: usize) {
     let chapter = s.utterances[position].chapter_id.clone();
+    if s.windows
+        .as_ref()
+        .is_some_and(|w| w.chapters.contains_key(&chapter))
+    {
+        let from = windows::ordinal(s, &s.utterances[position]) + 1;
+        s.playback.logical_utterance_id = None;
+        s.playback.sample_frame = 0;
+        s.playback.active_take = None;
+        match windows::next(s, &chapter, from) {
+            Some(windows::Next::Utterance(id)) => {
+                s.playback.logical_utterance_id = Some(id);
+                s.pending_chapter_id = None;
+            }
+            Some(windows::Next::Gap(ordinal)) => {
+                s.pending_chapter_id = Some(chapter.clone());
+                if let Some(w) = &mut s.windows {
+                    w.waiting = Some((chapter, ordinal));
+                }
+            }
+            _ => {
+                s.completed_through_chapter_id = Some(chapter);
+                s.pending_chapter_id = None;
+                if let Some(w) = &mut s.windows {
+                    w.waiting = None;
+                }
+                resume_progressive_playback(s);
+            }
+        }
+        return;
+    }
     s.playback.logical_utterance_id = s
         .utterances
         .iter()
@@ -2815,7 +3046,7 @@ fn record_playback(s: &mut BookState, p: PlaybackRange, store: Option<&Store>) -
         && take.semantic_text_sha256 == crate::artifact::digest(u.text.as_bytes());
     let complete = u.heard_complete;
     // Hearing a line commits its speaker's identity and voice (R2, R7).
-    if register::record_heard(s, &p.logical_utterance_id, store)? {
+    if s.windows.is_none() && register::record_heard(s, &p.logical_utterance_id, store)? {
         let store = store_required(store)?;
         rebuild_overlays(s, store)?;
         refresh_script(s, Some(store))?;
@@ -2868,6 +3099,7 @@ fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
     validate_render_profile(&render, &profile)?;
     let canonical_key = render_key(&render, &profile)?;
     if u.render_request.is_none()
+        || (s.windows.is_some() && u.render_request.as_ref() != Some(&render_ref))
         || u.wanted_key != canonical_key
         || p.derivation_key != canonical_key
     {
@@ -3117,13 +3349,16 @@ fn validate_audio(
     Ok(())
 }
 fn desired_work(s: &BookState) -> Result<Value> {
-    let policy = voice_policy(s)?;
+    // A window book keeps the legacy order and has no voice language policy.
+    let windowed = s.windows.is_some();
+    let policy = if windowed { None } else { voice_policy(s)? };
     let current = s.playback.logical_utterance_id.as_ref();
     let current_index = match current {
         Some(id) => s
             .utterances
             .iter()
             .position(|u| &u.logical_utterance_id == id),
+        None if windowed => None,
         None => awaited_index(s),
     };
     let scope: Scope = decode(&s.requested_scope)?;
@@ -3147,10 +3382,8 @@ fn desired_work(s: &BookState) -> Result<Value> {
     let mut work = vec![];
     for plan::Wanted { index, priority } in plan::voice_order(&facts, current_index) {
         let u = &s.utterances[index];
-        let script = s
-            .script_refs
-            .get(&u.chapter_id)
-            .ok_or_else(|| Error::domain("script_required", "missing accepted chapter script"))?;
+        // The whole chapter Script, or the exact window Script of this placement.
+        let script = windows::effective(s, u)?;
         let profile = work_profile(&s.profile, &u.variant_id);
         let (operation, payload) = if let Some(render) = &u.render_request {
             ("voice.synthesize", json!({"render_request":render}))
@@ -3282,6 +3515,10 @@ fn analysis_plan(
 /// artifact a request names is in the store when work returns.
 fn work_view(s: &BookState, store: Option<&Store>) -> Result<Value> {
     let mut view = desired_work(s)?;
+    // Cast analysis is not planned for a window book.
+    if s.windows.is_some() {
+        return Ok(view);
+    }
     let Some((plan, decision)) = analysis_plan(s, store)? else {
         return Ok(view);
     };
@@ -3495,6 +3732,16 @@ fn bind_render(
     store: &Store,
     grants: &[ArtifactRef],
 ) -> Result<()> {
+    bind_render_checked(s, reference, render, store, grants, false)
+}
+fn bind_render_checked(
+    s: &mut BookState,
+    reference: ArtifactRef,
+    render: &Value,
+    store: &Store,
+    grants: &[ArtifactRef],
+    retained: bool,
+) -> Result<()> {
     crate::validation::reference(&reference, "whisperbook.render_request", "application/json")?;
     crate::validation::render(render)?;
     let script_ref: ArtifactRef = decode(&render["script"])?;
@@ -3524,6 +3771,16 @@ fn bind_render(
         .position(|u| u.chapter_id == chapter && u.script_utterance_id == script_id)
         .ok_or_else(|| Error::domain("stale_render", "utterance placement no longer accepted"))?;
     let u = &s.utterances[index];
+    if !retained
+        && s.windows.is_some()
+        && windows::effective(s, u)? != &script_ref
+        && u.render_request.as_ref() != Some(&reference)
+    {
+        return Err(Error::domain(
+            "stale_render",
+            "prepared render must use this placement's exact effective window Script",
+        ));
+    }
     if !placement_current(s, u) {
         return Err(Error::domain(
             "stale_placement",
@@ -3573,6 +3830,9 @@ fn bind_render(
     Ok(())
 }
 fn placement_current(s: &BookState, u: &Utterance) -> bool {
+    if !windows::covered(s, u) {
+        return false;
+    }
     let Some(reading) = &s.reading else {
         return false;
     };
@@ -3675,6 +3935,7 @@ fn snapshot(mut state: BookState) -> Result<Value> {
     object.remove("pending_chapter_id");
     object.remove("completed_through_chapter_id");
     object.remove("identity");
+    object.remove("known_fragment_scripts");
     object.insert("identity_proposals".into(), identity_proposals);
     if let Some(policy) = voice_language_policy {
         object.insert("voice_language_policy".into(), json!(policy));
@@ -3709,3 +3970,15 @@ use anchor_inputs::AnchorInputs;
 #[cfg(test)]
 #[path = "anchor_tests.rs"]
 mod anchor_tests;
+
+#[path = "bounded_reader.rs"]
+mod bounded;
+#[path = "authority_windows.rs"]
+mod windows;
+pub use bounded::{PageCursor, PageQuery};
+#[cfg(test)]
+#[path = "window_authority_tests.rs"]
+mod window_authority_tests;
+#[cfg(test)]
+#[path = "window_boundary_tests.rs"]
+mod window_boundary_tests;

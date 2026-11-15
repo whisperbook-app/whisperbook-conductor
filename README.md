@@ -1,8 +1,9 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner, version 1.1.0.
+Independent Rust book authority and pure semantic script planner, version 1.2.0.
 It has no processor implementation dependencies, shared runtime, inference model
-or worker database access. Portable interfaces follow Whisperbook wire v1.1.0.
+or worker database access. Portable interfaces retain Whisperbook wire v1.1.0
+and add opt-in v1.2.0 Script windows.
 
 ```sh
 cargo test --locked
@@ -21,6 +22,41 @@ profile is pure and has empty settings/model assets. Unsupported operations,
 profiles, settings, required features and unenforceable memory limits fail
 explicitly. The library execution context provides cancellation and byte/time
 limits; hosts own process isolation and hard memory enforcement.
+
+`conductor.plan_window` version 1 is opt-in through
+`conductor.script_windows.v1`. It emits an ordinary Script v1 with at most 64
+utterances and 131072 canonical UTF-8 bytes, plus a `script_fragment` manifest
+binding the complete original input references and canonical chapter ordinals.
+The execution profile remains version 1.0.0; the package version does not alter
+legacy pinned planner derivations. Window planning accepts version-1 inputs only.
+
+After accepting the four planning inputs and required Cast mappings, use
+`adopt_script_fragment {fragment,input_artifacts}` to merge disjoint windows.
+Exact manifests are idempotent; conflicting overlaps and stale bases reject
+atomically. A final tail does not complete chapter coverage. Every placement
+keeps its exact effective window Script; later windows retain earlier takes,
+heard evidence, corrections and sounding playback. Automatic playback and
+contiguous readiness stop at missing coverage; explicit distant seeks remain
+available. Explicit reading/analysis/assignment updates invalidate old coverage
+while retaining its historical evidence.
+
+The local `call` / C JSON surface provides `head` (snapshot version 3), `page`
+and `command_bounded`. Pages have revision-bound structured cursors, at most 64
+complete rows, and a 131072-byte maximum for the complete canonical success
+envelope. Revision changes and expired cursors return explicit reset responses;
+an indivisible oversized row returns `resource_exhausted`. Bounded command
+acknowledgements point to the complete original receipt in CAS, published and
+budget-checked before the SQLite commit. Window books reject legacy full
+`observe`/`work`; whole-Script books retain their existing snapshot and receipt
+bytes. Known fragment-inner Scripts and whole replacements of window chapters
+must use manifest adoption. An unmarked Script with no known manifest retains
+legacy acceptance rules.
+
+These bounds apply to delivered JSON and selected planner output. Native book
+state and required verified input artifacts may still grow with the book;
+full command results remain available in receipt artifacts. Voice v1.1
+prepare/synthesize operations and model selection are unchanged. Device latency,
+speech quality and peak Android memory require separate host acceptance.
 
 Artifacts live at `STORE/objects/SHA256`. Reads verify the complete reference
 tuple, bytes, canonical JSON and all transitively declared grants. JSON is RFC
@@ -298,4 +334,4 @@ Implementation release 1.0.2 avoids cloning the loaded book state before applyin
 
 Implementation release 1.0.3 reuses verified immutable anchor inputs only within one `accept_cast` command. Full ArtifactRef keys retain schema/media/length distinctions; first-match ID and source-map indexes preserve original evidence order, duplicate behavior and errors. All source-map, UTF-8, quote, context and original-source checks remain in place for every anchor. A 128 MiB serialized-input and index budget evicts oldest entries or bypasses oversized entries without rejecting otherwise valid inputs; caller-owned immutable data stays valid after eviction. Cached data is discarded when the command returns, and subsequent commands verify bytes again. No anchors or evidence are dropped, and the published planner execution identity remains 1.0.0.
 
-Implementation release 1.1.0 adds cast analysis by chapter slice, per-utterance language, character identity and the listening horizon (proposed wire 1.2.0, see above) on top of 1.0.3. The pure planner keeps its published execution identity `1.0.0`; the new behaviour is selected by required features, not by that version. The check that accepted artefacts only grow keeps a copy of the earlier reference list alone, so a command still applies without cloning the loaded reading. Cast acceptance and the identity passes resolve evidence through the verified inputs of 1.0.3, one cache per pass, so an input that many evidence entries cite is read and verified once per pass.
+Implementation release 1.2.0 adds cast analysis by chapter slice, per-utterance language, character identity and the listening horizon (proposed wire 1.2.0, see above) on top of 1.1.0, the Script windows release. These features apply to whole-Script books and are not available in window books yet. A window book keeps the rules of 1.1.0: it refuses the commands and version-2 artifacts of these features, plans no cast analysis and derives no identities, and a book that already uses them cannot adopt a Script fragment. The pure planner keeps its published execution identity `1.0.0`; the new behaviour is selected by required features, not by that version. The check that accepted artefacts only grow keeps a copy of the earlier reference list alone, so a command still applies without cloning the loaded reading. Cast acceptance and the identity passes resolve evidence through the verified inputs of 1.0.3, one cache per pass, so an input that many evidence entries cite is read and verified once per pass.

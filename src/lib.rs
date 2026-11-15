@@ -12,6 +12,7 @@ pub mod planner;
 pub mod protocol;
 pub mod scheduler;
 mod validation;
+pub mod window_plan;
 
 pub use authority::{BookCommand, CommandReceipt, Conductor, Observation};
 
