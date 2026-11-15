@@ -91,12 +91,15 @@ impl<'a> ExecutionContext<'a> {
         Ok(())
     }
 }
+// Implementation patches retain the published pure-planner execution identity.
+// This version participates in pinned derivations and proposal provenance.
+const EXECUTION_VERSION: &str = "1.0.0";
 pub fn describe() -> Value {
     let schema = |name: &str| {
         let id = format!("whisperbook.{name}");
         json!({"versions":crate::artifact::schema_versions(&id),"schema_id":id})
     };
-    json!({"wire_version":"1.2.0","adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"diagnostic":false,"operations":[{"operation_id":"conductor.plan","operation_versions":[1],"input_schema_versions":[schema("reading_book"),schema("segmentation"),schema("attribution"),schema("voice_assignment")],"output_schema_versions":[schema("script")],"features":FEATURES,"languages":["en","fr"],"media_types":["application/json"],"profiles":[{"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"model_assets":[],"settings":{}}]}]})
+    json!({"wire_version":"1.2.0","adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"diagnostic":false,"operations":[{"operation_id":"conductor.plan","operation_versions":[1],"input_schema_versions":[schema("reading_book"),schema("segmentation"),schema("attribution"),schema("voice_assignment")],"output_schema_versions":[schema("script")],"features":FEATURES,"languages":["en","fr"],"media_types":["application/json"],"profiles":[{"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"model_assets":[],"settings":{}}]}]})
 }
 pub fn execute(invocation: &Invocation, store: &Store) -> Vec<Value> {
     let context = ExecutionContext::new(store, invocation.limits.clone());
@@ -128,7 +131,7 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
         }
         let profile = &req.execution_profile;
         if profile.adapter_id != "whisperbook-conductor"
-            || profile.adapter_version != env!("CARGO_PKG_VERSION")
+            || profile.adapter_version != EXECUTION_VERSION
             || profile.profile_id != "default"
             || !profile.model_assets.is_empty()
             || !profile.settings.is_empty()
@@ -190,7 +193,7 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
             let mut artifact = base(0, "artifact");
             artifact["artifact"] = json!(output);
             let mut done = base(1, "completed");
-            done["result"] = json!({"input_dependencies":inv.request.input_artifacts,"output_refs":[output],"coverage":{"status":"complete"},"implementation_provenance":{"adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"execution_profile":inv.request.execution_profile,"diagnostic":false},"quality_observations":[{"code":"semantic_plan","message":"Ordered semantic script; no speech or model quality assertion.","severity":"info"}]});
+            done["result"] = json!({"input_dependencies":inv.request.input_artifacts,"output_refs":[output],"coverage":{"status":"complete"},"implementation_provenance":{"adapter_id":"whisperbook-conductor","adapter_version":EXECUTION_VERSION,"execution_profile":inv.request.execution_profile,"diagnostic":false},"quality_observations":[{"code":"semantic_plan","message":"Ordered semantic script; no speech or model quality assertion.","severity":"info"}]});
             vec![artifact, done]
         }
         Err(error) => {

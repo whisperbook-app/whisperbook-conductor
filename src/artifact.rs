@@ -270,12 +270,11 @@ impl Store {
             Value::Object(map) if map.contains_key("sha256") && map.contains_key("schema_id") => {
                 let r: ArtifactRef = serde_json::from_value(value.clone())?;
                 if seen.insert(r.clone()) {
-                    let bytes = self.read(&r, grants)?;
                     if r.media_type == "application/json" {
                         let doc = self.json(&r, grants)?;
                         self.verify_value(&doc, grants, seen)?;
                     } else {
-                        drop(bytes);
+                        self.read(&r, grants)?;
                     }
                 }
             }
@@ -334,5 +333,90 @@ fn publish_no_clobber(temp: &Path, path: &Path) -> std::io::Result<()> {
         Ok(())
     } else {
         Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(test)]
+mod closure_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn closure_preserves_transitive_grants_full_refs_canonical_envelope_and_binary_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        let child = store
+            .write_json(&json!({"schema_id":"whisperbook.source_snapshot","schema_version":1}))
+            .unwrap();
+        let parent =
+            json!({"schema_id":"whisperbook.raw_book","schema_version":1,"source_snapshot":child});
+        store
+            .verify_closure(&parent, std::slice::from_ref(&child))
+            .unwrap();
+        assert_eq!(
+            store.verify_closure(&parent, &[]).unwrap_err().code(),
+            "artifact_not_granted"
+        );
+        let mut alias = child.clone();
+        alias.schema_id = "whisperbook.raw_book".into();
+        assert_eq!(
+            store
+                .verify_closure(&json!([child, alias]), &[child.clone(), alias])
+                .unwrap_err()
+                .code(),
+            "artifact_integrity"
+        );
+        let noncanonical = br#"{ "schema_id":"whisperbook.source_snapshot", "schema_version":1 }"#;
+        let noncanonical_ref = ArtifactRef {
+            schema_id: "whisperbook.source_snapshot".into(),
+            schema_version: 1,
+            sha256: digest(noncanonical),
+            media_type: "application/json".into(),
+            byte_length: noncanonical.len() as u64,
+        };
+        store.write(&noncanonical_ref, noncanonical).unwrap();
+        assert_eq!(
+            store
+                .verify_closure(
+                    &json!({"child":noncanonical_ref}),
+                    std::slice::from_ref(&noncanonical_ref)
+                )
+                .unwrap_err()
+                .code(),
+            "artifact_integrity"
+        );
+        let binary = b"authored binary";
+        let binary_ref = ArtifactRef {
+            schema_id: "whisperbook.source_bytes".into(),
+            schema_version: 1,
+            sha256: digest(binary),
+            media_type: "application/octet-stream".into(),
+            byte_length: binary.len() as u64,
+        };
+        store.write(&binary_ref, binary).unwrap();
+        let binary_parent = json!({"child":binary_ref});
+        store
+            .verify_closure(&binary_parent, std::slice::from_ref(&binary_ref))
+            .unwrap();
+        std::fs::write(
+            store.root().join("objects").join(&binary_ref.sha256),
+            b"corrupt!binary!",
+        )
+        .unwrap();
+        assert_eq!(
+            store
+                .verify_closure(&binary_parent, std::slice::from_ref(&binary_ref))
+                .unwrap_err()
+                .code(),
+            "artifact_integrity"
+        );
+        std::fs::write(store.root().join("objects").join(&child.sha256), b"corrupt").unwrap();
+        assert_eq!(
+            store
+                .verify_closure(&parent, std::slice::from_ref(&child))
+                .unwrap_err()
+                .code(),
+            "artifact_integrity"
+        );
     }
 }

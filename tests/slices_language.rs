@@ -774,7 +774,7 @@ fn plan_language_script(book: &mut Book, features: &[&str]) -> ArtifactRef {
     ]))
     .unwrap();
     let grants = book.store.closure(&roots).unwrap();
-    let invocation: Invocation = serde_json::from_value(json!({"execution_id":"plan","attempt_id":"1","request":{"operation_id":"conductor.plan","operation_version":1,"payload":payload,"input_artifacts":grants,"required_features":features,"execution_profile":{"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"model_assets":[],"settings":{}}}})).unwrap();
+    let invocation: Invocation = serde_json::from_value(json!({"execution_id":"plan","attempt_id":"1","request":{"operation_id":"conductor.plan","operation_version":1,"payload":payload,"input_artifacts":grants,"required_features":features,"execution_profile":{"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":"1.0.0","model_assets":[],"settings":{}}}})).unwrap();
     let events = protocol::execute(&invocation, &book.store);
     assert_eq!(events.last().unwrap()["type"], "completed", "{events:?}");
     serde_json::from_value(events[0]["artifact"].clone()).unwrap()
@@ -1115,7 +1115,7 @@ fn slice_bound_analysis_plans_through_the_wire_and_rejects_foreign_slices() {
     .unwrap();
     let grants = book.store.closure(&roots).unwrap();
     let invoke = |features: Value| {
-        let invocation: Invocation = serde_json::from_value(json!({"execution_id":"plan","attempt_id":"1","request":{"operation_id":"conductor.plan","operation_version":1,"payload":payload,"input_artifacts":grants,"required_features":features,"execution_profile":{"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":env!("CARGO_PKG_VERSION"),"model_assets":[],"settings":{}}}})).unwrap();
+        let invocation: Invocation = serde_json::from_value(json!({"execution_id":"plan","attempt_id":"1","request":{"operation_id":"conductor.plan","operation_version":1,"payload":payload,"input_artifacts":grants,"required_features":features,"execution_profile":{"profile_id":"default","adapter_id":"whisperbook-conductor","adapter_version":"1.0.0","model_assets":[],"settings":{}}}})).unwrap();
         protocol::execute(&invocation, &book.store)
     };
     // Version-2 analysis needs the negotiated feature.

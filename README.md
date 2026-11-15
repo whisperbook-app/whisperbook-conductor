@@ -1,6 +1,6 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner, version 1.0.0.
+Independent Rust book authority and pure semantic script planner, version 1.1.0.
 It has no processor implementation dependencies, shared runtime, inference model
 or worker database access. Portable interfaces follow Whisperbook wire v1.1.0.
 
@@ -289,3 +289,11 @@ integration validation. There is no claim of byte-deterministic model output.
 Published contract fixtures are copied under `tests/fixtures`; they are data,
 not a shared runtime or build dependency. No source checkout of another
 Whisperbook implementation is needed to build or run this repository.
+
+### Implementation release and planner identity
+
+Implementation release 1.0.1 reduces temporary allocations for complete observations. Reading and script DOMs move from the owned loaded state into the snapshot after derived readiness and playback calculations; observation and C response envelopes likewise move their existing values. The full snapshot, events, cursor/reset behavior and public JSON schemas remain unchanged. This patch adds no reader-specific API and changes no command rollback behavior. The pure planner retains its published `adapter_version: "1.0.0"` execution profile, capability metadata and implementation provenance so pinned requests and script artifacts stay compatible.
+
+Implementation release 1.0.2 avoids cloning the loaded book state before applying a command. Accepted state and events are still persisted only after successful validation; rejected receipts retain the original revision and cursor and leave the database row untouched. Artifact closure verification reads each JSON dependency once through the same grant, byte/hash, envelope and canonical JSON checks, followed by the same full dependency traversal. This introduces no shared book cache or validation shortcut. Planner execution profiles, provenance and artifact identities remain at the published 1.0.0 identity.
+
+Implementation release 1.1.0 adds cast analysis by chapter slice, per-utterance language, character identity and the listening horizon (proposed wire 1.2.0, see above) on top of 1.0.2. The pure planner keeps its published execution identity `1.0.0`; the new behaviour is selected by required features, not by that version. The check that accepted artefacts only grow keeps a copy of the earlier reference list alone, so a command still applies without cloning the loaded reading.

@@ -300,7 +300,15 @@ impl Conductor {
             .map(|s| serde_json::from_str(&s))
             .transpose()?
             .unwrap_or_else(|| BookState::new(&command.book_id));
-        let mut candidate = state.clone();
+        // The database row remains unchanged until apply succeeds. Retain only
+        // the original receipt metadata for rejection; a rejected local state
+        // is discarded, so rollback needs no second copy of the reading DOM.
+        let original_revision = state.revision;
+        let original_cursor = state.event_cursor;
+        // The compact stored form relies on accepted_artifacts only growing (see
+        // `compact_stored`). Checking that needs the earlier list alone: references,
+        // not the reading DOM.
+        let original_accepted = state.accepted_artifacts.clone();
         let outcome = if !existed && command.command_type != "open_book" {
             Err(Error::domain("book_not_found", "open_book is required"))
         } else if !matches!(
@@ -313,12 +321,8 @@ impl Conductor {
                 format!("current revision {}", state.revision),
             ))
         } else {
-            apply(&mut candidate, &command, store.as_ref()).and_then(|result| {
-                // The compact stored form below relies on this; see `compact_stored`.
-                if candidate
-                    .accepted_artifacts
-                    .starts_with(&state.accepted_artifacts)
-                {
+            apply(&mut state, &command, store.as_ref()).and_then(|result| {
+                if state.accepted_artifacts.starts_with(&original_accepted) {
                     Ok(result)
                 } else {
                     Err(Error::domain(
@@ -331,12 +335,11 @@ impl Conductor {
         let mut stored_result = Value::Null;
         let (accepted, result, error) = match outcome {
             Ok(mut result) => {
-                candidate.revision += 1;
-                candidate.event_cursor += 1;
+                state.revision += 1;
+                state.event_cursor += 1;
                 if command.command_type == "request_work" {
-                    result["revision"] = json!(candidate.revision);
+                    result["revision"] = json!(state.revision);
                 }
-                state = candidate;
                 let event = BookEvent {
                     cursor: state.event_cursor,
                     revision: state.revision,
@@ -368,8 +371,16 @@ impl Conductor {
             command_id: command.command_id,
             book_id: command.book_id,
             accepted,
-            revision: state.revision,
-            event_cursor: state.event_cursor,
+            revision: if accepted {
+                state.revision
+            } else {
+                original_revision
+            },
+            event_cursor: if accepted {
+                state.event_cursor
+            } else {
+                original_cursor
+            },
             result,
             error,
         };
@@ -411,11 +422,12 @@ impl Conductor {
                 })
                 .collect::<Result<Vec<_>>>()?
             };
+            let event_cursor = state.event_cursor;
             Ok(Observation {
                 schema_version: 1,
-                snapshot: snapshot(&state)?,
+                snapshot: snapshot(state)?,
                 events,
-                cursor: state.event_cursor,
+                cursor: event_cursor,
                 reset_required: reset,
             })
         })();
@@ -3559,24 +3571,17 @@ fn placement_current(s: &BookState, u: &Utterance) -> bool {
             })
         })
 }
-fn snapshot(s: &BookState) -> Result<Value> {
-    let mut value = serde_json::to_value(s)?;
-    value.as_object_mut().unwrap().remove("pending_chapter_id");
-    value
-        .as_object_mut()
-        .unwrap()
-        .remove("completed_through_chapter_id");
-    value.as_object_mut().unwrap().remove("identity");
+fn snapshot(mut state: BookState) -> Result<Value> {
+    // Derive placements from the unchanged accepted state before taking any
+    // owned DOMs. The full public snapshot retains every original field.
+    let s = &state;
+    let cast = cast_snapshot(s);
+    let cast_ref = crate::artifact::reference(&cast)?;
     // conductor.character_identity.v1: the merge proposals the listener may
     // see now (reached, ranked, capped), present even when there are none.
-    value["identity_proposals"] = json!(register::visible_proposals(s));
-    value["schema_version"] = json!(2);
-    if let Some(policy) = voice_policy(s)? {
-        value["voice_language_policy"] = json!(policy);
-    }
-    value["cast_snapshot"] = cast_snapshot(s);
-    value["cast_snapshot_ref"] = json!(crate::artifact::reference(&cast_snapshot(s))?);
-    value["readiness"]=json!(s.utterances.iter().map(|u|{
+    let identity_proposals = json!(register::visible_proposals(s));
+    let voice_language_policy = voice_policy(s)?;
+    let readiness=Value::Array(s.utterances.iter().map(|u|{
         let take=u.adopted_take.as_ref().filter(|t|t.wanted_key==u.wanted_key && placement_current(s,u));
         json!({"logical_utterance_id":u.logical_utterance_id,"status":if !u.included{"skipped"}else if take.is_some(){"ready"}else{"missing_audio"},"timing_ready":take.is_some_and(|t|t.timing.is_some()),"heard_complete":u.heard_complete,"wanted_key":u.wanted_key,"placement_epoch":u.placement_epoch})
     }).collect::<Vec<_>>());
@@ -3593,12 +3598,12 @@ fn snapshot(s: &BookState) -> Result<Value> {
                     .as_ref()
                     .is_some_and(|t| t.wanted_key == u.wanted_key)
         });
-    value["playback"]["can_play"] = json!(s.playback.intent == "playing" && available);
-    value["playback"]["finish_current_utterance"] = json!(s
+    let can_play = s.playback.intent == "playing" && available;
+    let finish_current_utterance = s
         .playback
         .active_take
         .as_ref()
-        .is_some_and(|t| current.is_some_and(|u| t.wanted_key != u.wanted_key)));
+        .is_some_and(|t| current.is_some_and(|u| t.wanted_key != u.wanted_key));
     let start = current.and_then(|u| {
         s.utterances
             .iter()
@@ -3636,6 +3641,41 @@ fn snapshot(s: &BookState) -> Result<Value> {
             contiguous += 1;
         }
     }
-    value["contiguous_ready_utterances"] = json!(contiguous);
+    // serde_json::to_value serializes by reference even for an owned input.
+    // Take the large pre-existing DOMs first and move them into the result;
+    // leave serialization of the remaining typed state unchanged.
+    let reading = state.reading.take().unwrap_or(Value::Null);
+    let script = state.script.take().unwrap_or(Value::Null);
+    let scripts = std::mem::take(&mut state.scripts);
+    let mut value = serde_json::to_value(state)?;
+    let object = value.as_object_mut().unwrap();
+    object.remove("pending_chapter_id");
+    object.remove("completed_through_chapter_id");
+    object.remove("identity");
+    object.insert("identity_proposals".into(), identity_proposals);
+    if let Some(policy) = voice_language_policy {
+        object.insert("voice_language_policy".into(), json!(policy));
+    }
+    object.insert("reading".into(), reading);
+    object.insert("script".into(), script);
+    object.insert(
+        "scripts".into(),
+        Value::Object(scripts.into_iter().collect()),
+    );
+    object.insert("schema_version".into(), json!(2));
+    object.insert("cast_snapshot".into(), cast);
+    object.insert("cast_snapshot_ref".into(), json!(cast_ref));
+    object.insert("readiness".into(), readiness);
+    object.insert("contiguous_ready_utterances".into(), json!(contiguous));
+    value["playback"]["can_play"] = json!(can_play);
+    value["playback"]["finish_current_utterance"] = json!(finish_current_utterance);
     Ok(value)
 }
+
+#[cfg(test)]
+#[path = "observation_tests.rs"]
+mod observation_tests;
+
+#[cfg(test)]
+#[path = "command_allocation_tests.rs"]
+mod command_allocation_tests;
