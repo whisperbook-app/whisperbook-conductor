@@ -2947,10 +2947,23 @@ fn chapter_waits_for_script(s: &BookState, chapter: &str) -> bool {
                 })
         })
 }
-fn resume_progressive_playback(s: &mut BookState) {
-    if s.playback.logical_utterance_id.is_some() {
-        return;
-    }
+/// Where playback goes on from its marks while it holds no line.
+enum Onward {
+    /// The next line of a window chapter.
+    WindowLine(String),
+    /// A window chapter with nothing planned at this ordinal: playback waits there.
+    Gap(String, u64),
+    /// A chapter whose Script is awaited.
+    Script(String),
+    /// The first line not heard through of a chapter with a whole Script.
+    Line(String),
+    /// Nothing is left to play or to wait for.
+    Nothing,
+}
+/// Reads the marks only: from the chapter playback waits at, else after the
+/// last chapter heard through, else from the first, the first selected chapter
+/// that still has something to play or to wait for.
+fn onward(s: &BookState) -> Onward {
     let chapters = reading_chapter_ids(s);
     let start = s
         .pending_chapter_id
@@ -2975,42 +2988,59 @@ fn resume_progressive_playback(s: &mut BookState) {
             .unwrap_or(0);
         if let Some(next) = windows::next(s, &chapter, from) {
             match next {
-                windows::Next::Utterance(id) => {
-                    s.playback.logical_utterance_id = Some(id);
-                    s.playback.sample_frame = 0;
-                    s.pending_chapter_id = None;
-                    if let Some(w) = &mut s.windows {
-                        w.waiting = None;
-                    }
-                    return;
-                }
-                windows::Next::Gap(ordinal) => {
-                    s.pending_chapter_id = Some(chapter.clone());
-                    s.playback.sample_frame = 0;
-                    if let Some(w) = &mut s.windows {
-                        w.waiting = Some((chapter, ordinal));
-                    }
-                    return;
-                }
+                windows::Next::Utterance(id) => return Onward::WindowLine(id),
+                windows::Next::Gap(ordinal) => return Onward::Gap(chapter, ordinal),
                 windows::Next::Complete => continue,
             }
         }
         if chapter_waits_for_script(s, &chapter) {
-            s.pending_chapter_id = Some(chapter);
-            s.playback.sample_frame = 0;
-            return;
+            return Onward::Script(chapter);
         }
         if let Some(u) = s.utterances.iter().find(|u| {
             u.chapter_id == chapter && u.included && !u.heard_complete && placement_current(s, u)
         }) {
-            s.playback.logical_utterance_id = Some(u.logical_utterance_id.clone());
-            s.playback.sample_frame = 0;
-            s.pending_chapter_id = None;
-            return;
+            return Onward::Line(u.logical_utterance_id.clone());
         }
     }
-    s.pending_chapter_id = None;
+    Onward::Nothing
+}
+fn resume_progressive_playback(s: &mut BookState) {
+    if s.playback.logical_utterance_id.is_some() {
+        return;
+    }
     s.playback.sample_frame = 0;
+    match onward(s) {
+        Onward::WindowLine(id) => {
+            s.playback.logical_utterance_id = Some(id);
+            s.pending_chapter_id = None;
+            if let Some(w) = &mut s.windows {
+                w.waiting = None;
+            }
+        }
+        Onward::Gap(chapter, ordinal) => {
+            s.pending_chapter_id = Some(chapter.clone());
+            if let Some(w) = &mut s.windows {
+                w.waiting = Some((chapter, ordinal));
+            }
+        }
+        Onward::Script(chapter) => s.pending_chapter_id = Some(chapter),
+        Onward::Line(id) => {
+            s.playback.logical_utterance_id = Some(id);
+            s.pending_chapter_id = None;
+        }
+        Onward::Nothing => s.pending_chapter_id = None,
+    }
+}
+/// The story was heard to its end: playback holds no line because the last
+/// line of a chapter was heard through, and no selected chapter after it has
+/// anything left to play or to wait for. A book never played is not at its
+/// end: it has heard no chapter through. Selecting a place again ends the
+/// state; lines skipped on the way do not prevent it. The bounded head
+/// publishes it as `playback_ended`; the snapshot keeps its released shape.
+pub(crate) fn playback_ended(s: &BookState) -> bool {
+    s.playback.logical_utterance_id.is_none()
+        && s.completed_through_chapter_id.is_some()
+        && matches!(onward(s), Onward::Nothing)
 }
 fn advance_playback(s: &mut BookState, position: usize) {
     let chapter = s.utterances[position].chapter_id.clone();

@@ -408,6 +408,9 @@ impl Conductor {
         if s.character_identity {
             head["character_identity"] = json!(true);
         }
+        if playback_ended(&s) {
+            head["playback_ended"] = json!(true);
+        }
         enforce(head, max_bytes)
     }
     pub fn page(&self, q: PageQuery) -> Result<Value> {

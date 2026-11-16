@@ -352,6 +352,117 @@ fn automatic_playback_stops_inside_chapter_gap_but_explicit_far_seek_is_allowed(
     );
 }
 
+/// Has every listed line heard from its first frame to its last, in order.
+fn hear_through(f: &mut Fixture, lines: std::ops::Range<usize>) {
+    for index in lines {
+        let take = f.prepare_take(index);
+        let id = f.state().utterances[index].logical_utterance_id.clone();
+        f.ok(
+            "record_playback",
+            json!({"logical_utterance_id":id,"take":take,"start_frame":0,"end_frame":100}),
+        );
+    }
+}
+fn head_says_ended(f: &Fixture) -> Option<Value> {
+    f.conductor
+        .head("book", &[3], 131072)
+        .unwrap()
+        .get("playback_ended")
+        .cloned()
+}
+
+#[test]
+fn a_window_book_heard_through_its_last_line_reports_playback_ended_in_the_head() {
+    let mut f = Fixture::new(3);
+    let whole = f.fragment(0, 3);
+    assert_eq!(f.adopt(whole).result["coverage_complete"], true);
+    f.ok("set_playback", json!({"intent":"playing"}));
+    assert_eq!(head_says_ended(&f), None);
+    hear_through(&mut f, 0..2);
+    assert_eq!(head_says_ended(&f), None, "one line is still to be heard");
+    hear_through(&mut f, 2..3);
+    assert!(f.state().playback.logical_utterance_id.is_none());
+    assert_eq!(head_says_ended(&f), Some(json!(true)));
+    f.restart();
+    assert_eq!(head_says_ended(&f), Some(json!(true)));
+    let first = f.state().utterances[0].logical_utterance_id.clone();
+    f.ok(
+        "set_listening_position",
+        json!({"logical_utterance_id":first,"sample_frame":0}),
+    );
+    assert_eq!(head_says_ended(&f), None, "the story is being heard again");
+}
+
+#[test]
+fn a_window_chapter_with_text_still_to_plan_is_not_at_its_end() {
+    let mut f = Fixture::new(5);
+    let first = f.fragment(0, 2);
+    f.adopt(first);
+    f.ok("set_playback", json!({"intent":"playing"}));
+    hear_through(&mut f, 0..2);
+    assert!(f.state().playback.logical_utterance_id.is_none());
+    assert_eq!(
+        head_says_ended(&f),
+        None,
+        "three more passages have no window yet"
+    );
+}
+
+#[test]
+fn a_window_book_with_a_later_chapter_still_to_come_is_not_at_its_end() {
+    let mut f = Fixture::new(3);
+    let mut reading = f
+        .store
+        .json(&f.payload.reading_book, &f.inventory())
+        .unwrap();
+    reading["chapters"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"chapter_id":"c2","title":"Second","block_ids":["b2"]}));
+    reading["blocks"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"block_id":"b2","text":"Élodie 3 😀.","role":"narration","source_ranges":[]}));
+    let reading = f.put(reading);
+    let mut segmentation = f
+        .store
+        .json(&f.payload.segmentation, &f.inventory())
+        .unwrap();
+    segmentation["reading_book"] = json!(reading);
+    let segmentation = f.put(segmentation);
+    let mut attribution = f
+        .store
+        .json(&f.payload.attribution, &f.inventory())
+        .unwrap();
+    attribution["reading_book"] = json!(reading);
+    attribution["segmentation"] = json!(segmentation);
+    let attribution = f.put(attribution);
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[reading,segmentation,attribution],"input_artifacts":f.inventory()}),
+    );
+    f.payload.reading_book = reading;
+    f.payload.segmentation = segmentation;
+    f.payload.attribution = attribution;
+    let first_chapter = f.fragment(0, 3);
+    assert_eq!(f.adopt(first_chapter).result["coverage_complete"], true);
+    f.ok("set_playback", json!({"intent":"playing"}));
+    hear_through(&mut f, 0..3);
+    assert!(f.state().playback.logical_utterance_id.is_none());
+    assert_eq!(f.state().completed_through_chapter_id.as_deref(), Some("c"));
+    assert_eq!(
+        head_says_ended(&f),
+        None,
+        "the second chapter has no script yet"
+    );
+    f.ok("set_chapter_selection", json!({"chapter_ids":["c"]}));
+    assert_eq!(
+        head_says_ended(&f),
+        Some(json!(true)),
+        "with the second chapter left out, the first was the last"
+    );
+}
+
 #[test]
 fn bounded_receipt_is_full_cas_replay_and_late_publication_failure_rolls_back() {
     let mut f = Fixture::new(3);

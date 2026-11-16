@@ -1570,6 +1570,132 @@ fn reaching_the_end_reports_zero_contiguous_prepared_utterances() {
     assert_eq!(f.snap()["contiguous_ready_utterances"], 0);
 }
 
+// The end of the story: `playback_ended: true` in the bounded head, present only while playback
+// holds no line because nothing is left after the last chapter heard through. The snapshot keeps
+// its released shape and never carries it.
+
+/// Records line `index` and has it heard from its first frame to its last.
+fn hear(f: &mut Fixture, index: usize) {
+    let (render, key) = f.prepare(index);
+    let take = f.take(&render, &format!("heard-{index}"));
+    assert!(f.adopt(index, take.clone(), &key).accepted);
+    f.ok(
+        "record_playback",
+        json!({"logical_utterance_id":f.id(index),"take":take,"start_frame":0,"end_frame":100}),
+    );
+}
+fn ended(f: &Fixture) -> Option<Value> {
+    assert!(f.snap().get("playback_ended").is_none());
+    f.authority
+        .head("book", &[3], 131072)
+        .unwrap()
+        .get("playback_ended")
+        .cloned()
+}
+const ENDED: Option<Value> = Some(Value::Bool(true));
+
+#[test]
+fn a_book_heard_through_its_last_line_reports_playback_ended() {
+    let mut f = Fixture::new(false);
+    f.ok("set_playback", json!({"intent":"playing"}));
+    for index in 0..3 {
+        assert_eq!(ended(&f), None, "before line {index}");
+        hear(&mut f, index);
+    }
+    assert_eq!(f.snap()["playback"]["logical_utterance_id"], Value::Null);
+    assert_eq!(ended(&f), ENDED);
+}
+
+#[test]
+fn the_end_survives_a_restart() {
+    let mut f = Fixture::new(false);
+    f.ok("set_playback", json!({"intent":"playing"}));
+    for index in 0..3 {
+        hear(&mut f, index);
+    }
+    f.authority =
+        Conductor::open_with_store(f.dir.path().join("book.db"), f.store.clone()).unwrap();
+    assert_eq!(ended(&f), ENDED);
+}
+
+#[test]
+fn a_book_made_ready_but_never_played_does_not_report_playback_ended() {
+    let mut f = Fixture::new(false);
+    for index in 0..3 {
+        let (render, key) = f.prepare(index);
+        let take = f.take(&render, &format!("ready-{index}"));
+        assert!(f.adopt(index, take, &key).accepted);
+    }
+    // Accepting a Script already places playback on its first line.
+    assert_eq!(f.snap()["playback"]["logical_utterance_id"], f.id(0));
+    assert_eq!(ended(&f), None);
+    f.ok("set_playback", json!({"intent":"playing"}));
+    assert_eq!(ended(&f), None);
+}
+
+#[test]
+fn waiting_for_the_next_chapters_script_is_not_the_end() {
+    let (mut f, scripts) = Fixture::progressive(false);
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[scripts[0]],"input_artifacts":f.grants()}),
+    );
+    f.ok("set_playback", json!({"intent":"playing"}));
+    hear(&mut f, 0);
+    assert_eq!(f.snap()["playback"]["logical_utterance_id"], Value::Null);
+    assert_eq!(ended(&f), None, "chapters two and three are still to come");
+    for (index, script) in scripts.iter().enumerate().skip(1) {
+        f.ok(
+            "accept_artifacts",
+            json!({"artifacts":[script],"input_artifacts":f.grants()}),
+        );
+        assert_eq!(ended(&f), None);
+        hear(&mut f, index);
+    }
+    assert_eq!(ended(&f), ENDED);
+}
+
+#[test]
+fn hearing_the_story_again_clears_the_end_until_it_is_reached_again() {
+    let mut f = Fixture::new(false);
+    f.ok("set_playback", json!({"intent":"playing"}));
+    for index in 0..3 {
+        hear(&mut f, index);
+    }
+    assert_eq!(ended(&f), ENDED);
+    f.ok(
+        "set_listening_position",
+        json!({"logical_utterance_id":f.id(0),"sample_frame":0}),
+    );
+    assert_eq!(ended(&f), None);
+    let snap = f.snap();
+    for index in 0..3 {
+        let take = snap["utterances"][index]["adopted_take"]["take"].clone();
+        f.ok(
+            "record_playback",
+            json!({"logical_utterance_id":f.id(index),"take":take,"start_frame":0,"end_frame":100}),
+        );
+    }
+    assert_eq!(ended(&f), ENDED);
+}
+
+#[test]
+fn a_chapter_left_out_after_the_last_one_heard_does_not_hold_the_end_back() {
+    let (mut f, scripts) = Fixture::progressive(false);
+    for script in &scripts {
+        f.ok(
+            "accept_artifacts",
+            json!({"artifacts":[script],"input_artifacts":f.grants()}),
+        );
+    }
+    f.ok("set_chapter_selection", json!({"chapter_ids":["c1","c2"]}));
+    f.ok("set_playback", json!({"intent":"playing"}));
+    hear(&mut f, 0);
+    assert_eq!(ended(&f), None);
+    hear(&mut f, 1);
+    assert_eq!(ended(&f), ENDED);
+}
+
 #[test]
 fn progressive_append_resumes_unheard_chapter_and_preserves_a_live_cursor_and_correction() {
     let (mut f, scripts) = Fixture::progressive(false);
