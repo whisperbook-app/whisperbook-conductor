@@ -27,7 +27,7 @@ const FIELDS: [&str; 4] = [
 const NOT_AVAILABLE: &str = "is not available in a window book";
 
 /// The contract's conformance file: the copy under tests/fixtures (the bytes
-/// of contract commit 0b9c5a9), or the contract tree named by WB_CONTRACT_DIR.
+/// of contract commit 8c6923f), or the contract tree named by WB_CONTRACT_DIR.
 fn vectors() -> Value {
     let path = match std::env::var("WB_CONTRACT_DIR") {
         Ok(dir) => std::path::Path::new(&dir).join("conformance/script-windows.json"),
@@ -1811,5 +1811,237 @@ fn a_window_book_holds_a_whole_version_2_script_for_a_chapter_without_windows() 
             json!({"fragment":outputs[0].0,"input_artifacts":grants}),
         );
         assert_eq!(receipt.error.unwrap()["code"], "conflict", "{name}");
+    }
+}
+
+// ------------------------------------------------- contract round 7 vectors
+
+/// The four accepted inputs, the conductor.plan Script and its reference of a
+/// plan of the section, or of the version-1 vectors (`version-1-fixture`).
+fn book_inputs(world: &World, name: &str) -> (Value, Value, Value) {
+    let source = if name == "version-1-fixture" {
+        &world.file
+    } else {
+        world.plan(name)
+    };
+    (
+        source["inputs"].clone(),
+        source["whole_script"].clone(),
+        source["whole_script_ref"].clone(),
+    )
+}
+
+/// The 11 `policy_cases`: what `head.voice_language_policy` is for a window
+/// book and for a whole-Script book. Under `supported` every chapter with an
+/// accepted Script or current fragments has an entry, zero included;
+/// capabilities recorded before the first fragment do not block it; a window
+/// book over a version-1 reading reports the policy only once capabilities
+/// are recorded, over a version-2 reading always.
+#[test]
+fn policy_cases_report_the_policy_of_each_kind_of_book_with_zero_entries() {
+    let mut world = World::new();
+    let cases = world.section()["policy_cases"]["cases"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(cases.len(), 11);
+    let (mut zero_window, mut zero_whole, mut silent, mut before) = (0, 0, 0, 0);
+    for case in &cases {
+        let name = case["id"].as_str().unwrap();
+        let (inputs, whole, whole_ref) = book_inputs(&world, case["inputs"].as_str().unwrap());
+        let mut book = Book::open(&world, name, &inputs);
+        let voices = &case["voice_languages"];
+        let windowed = match case["book"].as_str().unwrap() {
+            "window" => {
+                if case["recorded"] == "before_first_fragment" {
+                    before += 1;
+                    book.record_voice(voices);
+                    assert_eq!(book.head()["script_mode"], "whole", "{name}");
+                }
+                for id in strings(&case["adopted"]) {
+                    let window = world.stored(&id);
+                    let receipt = book.adopt(&world, &window["fragment_ref"]);
+                    assert!(receipt.accepted, "{name}: {:?}", receipt.error);
+                }
+                if case["recorded"] == "after_adoption" {
+                    book.record_voice(voices);
+                }
+                assert_eq!(case["recorded"].is_null(), voices.is_null(), "{name}");
+                true
+            }
+            "whole_script" => {
+                let script = world.put(&whole);
+                assert_eq!(json!(script), whole_ref, "{name}");
+                book.ok(
+                    "accept_artifacts",
+                    json!({"artifacts":[script],"input_artifacts":world.all}),
+                );
+                if !voices.is_null() {
+                    book.record_voice(voices);
+                }
+                false
+            }
+            other => panic!("unknown book {other}"),
+        };
+        let head = book.head();
+        assert_eq!(
+            head["script_mode"],
+            if windowed { "windowed" } else { "whole" },
+            "{name}"
+        );
+        let expected = &case["expected_head_policy"];
+        match head.get("voice_language_policy") {
+            None => {
+                assert!(expected.is_null(), "{name}: the head carries no policy");
+                silent += 1;
+            }
+            Some(policy) => {
+                assert_eq!(policy, expected, "{name}");
+                let zero = policy["read_as_by_chapter"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .any(|count| count == 0);
+                zero_window += usize::from(zero && windowed);
+                zero_whole += usize::from(zero && !windowed);
+            }
+        }
+    }
+    assert_eq!((zero_window, zero_whole, silent, before), (3, 2, 1, 2));
+}
+
+/// The 8 `request_work` cases: a window book accepts the tokens of the
+/// features it has, and refuses any other without changing anything.
+#[test]
+fn request_work_cases_accept_the_tokens_a_window_book_has() {
+    let mut world = World::new();
+    let requested = world.section()["request_work"].clone();
+    let (inputs, _, _) = book_inputs(&world, requested["book"]["inputs"].as_str().unwrap());
+    let mut book = Book::open(&world, "request-work", &inputs);
+    for id in strings(&requested["book"]["adopted"]) {
+        let window = world.stored(&id);
+        assert!(book.adopt(&world, &window["fragment_ref"]).accepted);
+    }
+    assert_eq!(book.head()["script_mode"], "windowed");
+    let cases = requested["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 8);
+    for case in cases {
+        let payload = json!({"scope":{"chapter_ids":[],"utterance_ids":[]},"required_features":case["required_features"]});
+        match case["expected"].as_str().unwrap() {
+            "accept" => {
+                let receipt = book.send("request_work", payload);
+                assert!(receipt.accepted, "{}: {:?}", case["id"], receipt.error);
+            }
+            "unsupported" => book.refused(
+                "request_work",
+                payload,
+                "unsupported",
+                "required work features are not implemented",
+            ),
+            other => panic!("unknown outcome {other}"),
+        }
+    }
+}
+
+/// The 4 `adoption_order` cases: a manifest that fails several checks is
+/// refused for its versions first, then for the state of the book, then for
+/// its content.
+#[test]
+fn adoption_order_cases_decide_the_state_of_the_book_before_the_content() {
+    let mut world = World::new();
+    let ordered = world.section()["adoption_order"].clone();
+    let wrong = &ordered["wrong_plan_key"];
+    world.stored(wrong["window"].as_str().unwrap());
+    assert_eq!(json!(world.put(&wrong["fragment"])), wrong["fragment_ref"]);
+    let mut manifests =
+        BTreeMap::from([("wrong_plan_key".to_owned(), wrong["fragment_ref"].clone())]);
+    for case in world.section()["manifest_version_cases"]
+        .as_array()
+        .unwrap()
+        .clone()
+    {
+        world.put(&case["script"]);
+        let fragment = world.put(&case["fragment"]);
+        manifests.insert(case["id"].as_str().unwrap().to_owned(), json!(fragment));
+    }
+    let cases = ordered["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 4);
+    for case in cases {
+        let name = case["id"].as_str().unwrap();
+        let (inputs, _, _) = book_inputs(&world, case["inputs"].as_str().unwrap());
+        let mut book = Book::open(&world, name, &inputs);
+        for id in strings(&case["adopted"]) {
+            let window = world.stored(&id);
+            assert!(
+                book.adopt(&world, &window["fragment_ref"]).accepted,
+                "{name}"
+            );
+        }
+        let before = (book.rows("fragments"), book.rows("utterances"));
+        let receipt = book.adopt(&world, &manifests[case["manifest"].as_str().unwrap()]);
+        assert!(!receipt.accepted, "{name}");
+        let error = receipt.error.unwrap();
+        assert_eq!(error["code"], case["expected"], "{name}: {error}");
+        // The refusal is the one the order names.
+        let needle = match case["decided_by"].as_str().unwrap() {
+            "versions" => "manifest, Script and reading_book versions must be equal",
+            "book" if case["adopted"].as_array().unwrap().is_empty() => {
+                "fragment reading is no longer accepted"
+            }
+            "book" => "a different plan cannot replace current coverage",
+            "content" => "manifest and Script are not the exact canonical interval",
+            other => panic!("unknown stage {other}"),
+        };
+        assert!(
+            error["message"].as_str().unwrap().contains(needle),
+            "{name}: {error}"
+        );
+        assert_eq!((book.rows("fragments"), book.rows("utterances")), before);
+    }
+}
+
+/// The 2 `slice_mismatch` cases: a chapter slice that does not recompute is
+/// invalid_input naming dependency_mismatch, in planning and at adoption.
+#[test]
+fn slice_mismatch_cases_name_dependency_mismatch_in_planning_and_adoption() {
+    let mut world = World::new();
+    let mismatch = world.section()["slice_mismatch"].clone();
+    let names = mismatch["names"].as_str().unwrap();
+    assert_eq!(names, "dependency_mismatch");
+    let cases = mismatch["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 2);
+    for case in cases {
+        let error = match case["stage"].as_str().unwrap() {
+            "planning" => {
+                let request = world.section()["planning_rejections"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|rejection| rejection["id"] == case["planning_rejection"])
+                    .unwrap()["request"]
+                    .clone();
+                let events = world.execute(&request);
+                assert_eq!(events.len(), 1, "{events:?}");
+                assert_eq!(events[0]["type"], "failed");
+                events[0]["error"].clone()
+            }
+            "adoption" => {
+                assert_eq!(json!(world.put(&case["script"])), case["script_ref"]);
+                assert_eq!(json!(world.put(&case["fragment"])), case["fragment_ref"]);
+                // The book accepts exactly the inputs the manifest names:
+                // its basis is not stale.
+                let mut book = Book::open(&world, "slice-mismatch", &case["accepted_inputs"]);
+                let receipt = book.adopt(&world, &case["fragment_ref"]);
+                assert!(!receipt.accepted);
+                assert_eq!(book.head()["script_mode"], "whole");
+                receipt.error.unwrap()
+            }
+            other => panic!("unknown stage {other}"),
+        };
+        assert_eq!(error["code"], case["expected"], "{error}");
+        assert!(
+            error["message"].as_str().unwrap().contains(names),
+            "{error}"
+        );
     }
 }

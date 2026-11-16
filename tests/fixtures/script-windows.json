@@ -10084,6 +10084,610 @@
         "expected_voice_work": "planned"
       }
     ],
+    "policy_cases": {
+      "description": "The voice language policy a book reports, by kind of book (docs/script-windows.md, \"Voice languages and read_as\"; docs/conductor-api.md, \"Voice languages\"). `inputs` names a plan of this section, or `version-1-fixture` for the inputs of the version-1 vectors. A window book adopts the windows of `adopted`; a whole-Script book accepts the whole Script of the plan. `recorded` says when set_voice_capabilities was sent to a window book. `expected_head_policy` is head.voice_language_policy, null when the head carries none.",
+      "cases": [
+        {
+          "id": "window-version-1-reading-nothing-recorded",
+          "book": "window",
+          "inputs": "version-1-fixture",
+          "adopted": [
+            "version-1-fixture-0"
+          ],
+          "voice_languages": null,
+          "recorded": null,
+          "expected_head_policy": null
+        },
+        {
+          "id": "window-version-1-reading-recorded",
+          "book": "window",
+          "inputs": "version-1-fixture",
+          "adopted": [
+            "version-1-fixture-0"
+          ],
+          "voice_languages": [
+            "fr"
+          ],
+          "recorded": "after_adoption",
+          "expected_head_policy": {
+            "status": "supported",
+            "book_language": "fr",
+            "text_languages": [
+              "fr"
+            ],
+            "voice_languages": [
+              "fr"
+            ],
+            "missing_languages": [],
+            "read_as_by_chapter": {
+              "original-chapter": 0
+            }
+          }
+        },
+        {
+          "id": "window-version-1-reading-recorded-before-first-fragment",
+          "book": "window",
+          "inputs": "version-1-fixture",
+          "adopted": [
+            "version-1-fixture-0"
+          ],
+          "voice_languages": [
+            "fr"
+          ],
+          "recorded": "before_first_fragment",
+          "expected_head_policy": {
+            "status": "supported",
+            "book_language": "fr",
+            "text_languages": [
+              "fr"
+            ],
+            "voice_languages": [
+              "fr"
+            ],
+            "missing_languages": [],
+            "read_as_by_chapter": {
+              "original-chapter": 0
+            }
+          }
+        },
+        {
+          "id": "window-version-2-reading-nothing-recorded",
+          "book": "window",
+          "inputs": "language-slices",
+          "adopted": [
+            "language-3-6"
+          ],
+          "voice_languages": null,
+          "recorded": null,
+          "expected_head_policy": {
+            "status": "unverified",
+            "book_language": "fr",
+            "text_languages": [
+              "en",
+              "fr"
+            ],
+            "voice_languages": null,
+            "missing_languages": [],
+            "read_as_by_chapter": {}
+          }
+        },
+        {
+          "id": "window-version-2-reading-recorded-before-first-fragment",
+          "book": "window",
+          "inputs": "language-slices",
+          "adopted": [
+            "language-3-6"
+          ],
+          "voice_languages": [
+            "fr"
+          ],
+          "recorded": "before_first_fragment",
+          "expected_head_policy": {
+            "status": "supported",
+            "book_language": "fr",
+            "text_languages": [
+              "en",
+              "fr"
+            ],
+            "voice_languages": [
+              "fr"
+            ],
+            "missing_languages": [],
+            "read_as_by_chapter": {
+              "chapitre-lettre": 1
+            }
+          }
+        },
+        {
+          "id": "window-version-2-reading-zero-entry",
+          "book": "window",
+          "inputs": "language-slices",
+          "adopted": [
+            "language-3-6"
+          ],
+          "voice_languages": [
+            "EN",
+            "fr"
+          ],
+          "recorded": "after_adoption",
+          "expected_head_policy": {
+            "status": "supported",
+            "book_language": "fr",
+            "text_languages": [
+              "en",
+              "fr"
+            ],
+            "voice_languages": [
+              "EN",
+              "fr"
+            ],
+            "missing_languages": [],
+            "read_as_by_chapter": {
+              "chapitre-lettre": 0
+            }
+          }
+        },
+        {
+          "id": "window-version-2-reading-unsupported",
+          "book": "window",
+          "inputs": "language-slices",
+          "adopted": [
+            "language-3-6"
+          ],
+          "voice_languages": [
+            "en"
+          ],
+          "recorded": "after_adoption",
+          "expected_head_policy": {
+            "status": "unsupported",
+            "book_language": "fr",
+            "text_languages": [
+              "en",
+              "fr"
+            ],
+            "voice_languages": [
+              "en"
+            ],
+            "missing_languages": [
+              "fr"
+            ],
+            "read_as_by_chapter": {}
+          }
+        },
+        {
+          "id": "whole-script-version-2-zero-entry",
+          "book": "whole_script",
+          "inputs": "language-slices",
+          "voice_languages": [
+            "EN",
+            "fr"
+          ],
+          "expected_head_policy": {
+            "status": "supported",
+            "book_language": "fr",
+            "text_languages": [
+              "en",
+              "fr"
+            ],
+            "voice_languages": [
+              "EN",
+              "fr"
+            ],
+            "missing_languages": [],
+            "read_as_by_chapter": {
+              "chapitre-lettre": 0
+            }
+          }
+        },
+        {
+          "id": "whole-script-version-2-read-as",
+          "book": "whole_script",
+          "inputs": "language-slices",
+          "voice_languages": [
+            "fr"
+          ],
+          "expected_head_policy": {
+            "status": "supported",
+            "book_language": "fr",
+            "text_languages": [
+              "en",
+              "fr"
+            ],
+            "voice_languages": [
+              "fr"
+            ],
+            "missing_languages": [],
+            "read_as_by_chapter": {
+              "chapitre-lettre": 2
+            }
+          }
+        },
+        {
+          "id": "whole-script-version-1-zero-entry",
+          "book": "whole_script",
+          "inputs": "version-1-fixture",
+          "voice_languages": [
+            "fr"
+          ],
+          "expected_head_policy": {
+            "status": "supported",
+            "book_language": "fr",
+            "text_languages": [
+              "fr"
+            ],
+            "voice_languages": [
+              "fr"
+            ],
+            "missing_languages": [],
+            "read_as_by_chapter": {
+              "original-chapter": 0
+            }
+          }
+        },
+        {
+          "id": "whole-script-version-1-nothing-recorded",
+          "book": "whole_script",
+          "inputs": "version-1-fixture",
+          "voice_languages": null,
+          "expected_head_policy": {
+            "status": "unverified",
+            "book_language": "fr",
+            "text_languages": [
+              "fr"
+            ],
+            "voice_languages": null,
+            "missing_languages": [],
+            "read_as_by_chapter": {}
+          }
+        }
+      ]
+    },
+    "request_work": {
+      "description": "request_work in a window book: the tokens of the features the book has are accepted, any other is unsupported and the command changes nothing (docs/script-windows.md, \"Work features in a window book\").",
+      "book": {
+        "inputs": "language-slices",
+        "adopted": [
+          "language-3-6"
+        ]
+      },
+      "cases": [
+        {
+          "id": "slice-token",
+          "required_features": [
+            "cast.chapter_slice.v1"
+          ],
+          "expected": "accept"
+        },
+        {
+          "id": "language-token",
+          "required_features": [
+            "reading.block_language.v1"
+          ],
+          "expected": "accept"
+        },
+        {
+          "id": "voice-languages-token",
+          "required_features": [
+            "conductor.voice_languages.v1"
+          ],
+          "expected": "accept"
+        },
+        {
+          "id": "every-feature-of-a-window-book",
+          "required_features": [
+            "conductor.script_windows.v1",
+            "conductor.chapter_selection.v1",
+            "conductor.undo_correction.v1",
+            "conductor.snapshot.v2",
+            "cast.chapter_slice.v1",
+            "reading.block_language.v1",
+            "conductor.voice_languages.v1"
+          ],
+          "expected": "accept"
+        },
+        {
+          "id": "cast-analysis-token",
+          "required_features": [
+            "conductor.cast_analysis.v1"
+          ],
+          "expected": "unsupported"
+        },
+        {
+          "id": "character-identity-token",
+          "required_features": [
+            "conductor.character_identity.v1"
+          ],
+          "expected": "unsupported"
+        },
+        {
+          "id": "unknown-token",
+          "required_features": [
+            "conductor.unknown.v9"
+          ],
+          "expected": "unsupported"
+        },
+        {
+          "id": "one-token-the-book-lacks-refuses-the-command",
+          "required_features": [
+            "reading.block_language.v1",
+            "conductor.cast_analysis.v1"
+          ],
+          "expected": "unsupported"
+        }
+      ]
+    },
+    "adoption_order": {
+      "description": "A manifest that fails several checks gets the first refusal of this order (docs/script-windows.md, \"Order of refusals\"): an unsupported version or feature; versions that do not agree; the state of the book (a stale basis, a plan key other than that of the current coverage, an overlap); then the content, which needs the inputs read and the interval recomputed. `manifest` names the manifest below or a case of manifest_version_cases.",
+      "wrong_plan_key": {
+        "window": "language-0-3",
+        "plan_key_of": "language-whole-book-analysis",
+        "fragment": {
+          "schema_id": "whisperbook.script_fragment",
+          "schema_version": 2,
+          "inputs": {
+            "reading_book": {
+              "schema_id": "whisperbook.reading_book",
+              "schema_version": 2,
+              "sha256": "22b4173e497f7f1f0bdbe8e374505dcb061a13365c0a55a96f76330aa3513fd7",
+              "media_type": "application/json",
+              "byte_length": 1429
+            },
+            "segmentation": {
+              "schema_id": "whisperbook.segmentation",
+              "schema_version": 2,
+              "sha256": "cb612ecb165a1be1468bd326a0bf1867181673f1f7a5f78f5cf5db9d64c3ef4b",
+              "media_type": "application/json",
+              "byte_length": 801
+            },
+            "attribution": {
+              "schema_id": "whisperbook.attribution",
+              "schema_version": 2,
+              "sha256": "4a191bede912bce7878a3d6073c098b25db60bf2eb0dc3e63bc5d4402118acc1",
+              "media_type": "application/json",
+              "byte_length": 1311
+            },
+            "voice_assignment": {
+              "schema_id": "whisperbook.voice_assignment",
+              "schema_version": 1,
+              "sha256": "e6f217fca1169ef0778f5a392d0b34f8438c7357b4691056ffcded6a56759273",
+              "media_type": "application/json",
+              "byte_length": 602
+            }
+          },
+          "plan_key": "072947053d8911cd818b3c9e6ea7bbfd43c681ddc49cee15603d44deb011c345",
+          "chapter_id": "chapitre-lettre",
+          "start_ordinal": 0,
+          "end_ordinal": 3,
+          "total_utterances": 8,
+          "status": "partial",
+          "next_cursor": {
+            "plan_key": "072947053d8911cd818b3c9e6ea7bbfd43c681ddc49cee15603d44deb011c345",
+            "ordinal": 3
+          },
+          "script": {
+            "schema_id": "whisperbook.script",
+            "schema_version": 2,
+            "sha256": "4b5b14302080ecbd15bb763c1e94b7d6acda11a6a975d60e09b7a1e1df748924",
+            "media_type": "application/json",
+            "byte_length": 1553
+          }
+        },
+        "fragment_ref": {
+          "schema_id": "whisperbook.script_fragment",
+          "schema_version": 2,
+          "sha256": "f6865255e724fadfde879540fd0a585a52665ee6c46922c11c18033f8cf2c1a1",
+          "media_type": "application/json",
+          "byte_length": 1364
+        }
+      },
+      "cases": [
+        {
+          "id": "wrong-plan-key-current-basis",
+          "inputs": "language-slices",
+          "adopted": [],
+          "manifest": "wrong_plan_key",
+          "expected": "invalid_input",
+          "decided_by": "content"
+        },
+        {
+          "id": "wrong-plan-key-stale-basis",
+          "inputs": "version-1-fixture",
+          "adopted": [],
+          "manifest": "wrong_plan_key",
+          "expected": "conflict",
+          "decided_by": "book"
+        },
+        {
+          "id": "wrong-plan-key-beside-current-coverage",
+          "inputs": "language-slices",
+          "adopted": [
+            "language-3-6"
+          ],
+          "manifest": "wrong_plan_key",
+          "expected": "conflict",
+          "decided_by": "book"
+        },
+        {
+          "id": "unequal-versions-stale-basis",
+          "inputs": "version-1-fixture",
+          "adopted": [],
+          "manifest": "version-1-manifest-names-version-2-reading",
+          "expected": "invalid_input",
+          "decided_by": "versions"
+        }
+      ]
+    },
+    "slice_mismatch": {
+      "description": "Version-2 segmentation and attribution whose chapter slice is not the projection of the reading_book are an input link that does not match: invalid_input naming dependency_mismatch, in planning and at adoption, never the stale-basis conflict (docs/script-windows.md, \"Version-2 inputs\" and \"Fragment adoption and gaps\"). The adoption case is sent to a book whose accepted inputs are the four references of the manifest.",
+      "names": "dependency_mismatch",
+      "cases": [
+        {
+          "id": "planning",
+          "stage": "planning",
+          "planning_rejection": "slice-does-not-recompute-from-reading",
+          "expected": "invalid_input"
+        },
+        {
+          "id": "adoption",
+          "stage": "adoption",
+          "accepted_inputs": {
+            "reading_book": {
+              "schema_id": "whisperbook.reading_book",
+              "schema_version": 1,
+              "sha256": "7b432b115ab628798731a2c588c4015ee400af08ee75be1a7938802115a20efe",
+              "media_type": "application/json",
+              "byte_length": 908
+            },
+            "segmentation": {
+              "schema_id": "whisperbook.segmentation",
+              "schema_version": 2,
+              "sha256": "3a89275da27d3c19384a458e7eac9fe5e43bddc5c753d7df8c813c7114687b17",
+              "media_type": "application/json",
+              "byte_length": 806
+            },
+            "attribution": {
+              "schema_id": "whisperbook.attribution",
+              "schema_version": 2,
+              "sha256": "396ab08ccfce05ed9ed464c640cec7fabb936a993d36047b5032b228d44151ce",
+              "media_type": "application/json",
+              "byte_length": 1253
+            },
+            "voice_assignment": {
+              "schema_id": "whisperbook.voice_assignment",
+              "schema_version": 1,
+              "sha256": "fbdbdca306be2594f91517f1ed15528877578c53776f8d315e07cc0ecd18409c",
+              "media_type": "application/json",
+              "byte_length": 524
+            }
+          },
+          "fragment": {
+            "schema_id": "whisperbook.script_fragment",
+            "schema_version": 1,
+            "inputs": {
+              "reading_book": {
+                "schema_id": "whisperbook.reading_book",
+                "schema_version": 1,
+                "sha256": "7b432b115ab628798731a2c588c4015ee400af08ee75be1a7938802115a20efe",
+                "media_type": "application/json",
+                "byte_length": 908
+              },
+              "segmentation": {
+                "schema_id": "whisperbook.segmentation",
+                "schema_version": 2,
+                "sha256": "3a89275da27d3c19384a458e7eac9fe5e43bddc5c753d7df8c813c7114687b17",
+                "media_type": "application/json",
+                "byte_length": 806
+              },
+              "attribution": {
+                "schema_id": "whisperbook.attribution",
+                "schema_version": 2,
+                "sha256": "396ab08ccfce05ed9ed464c640cec7fabb936a993d36047b5032b228d44151ce",
+                "media_type": "application/json",
+                "byte_length": 1253
+              },
+              "voice_assignment": {
+                "schema_id": "whisperbook.voice_assignment",
+                "schema_version": 1,
+                "sha256": "fbdbdca306be2594f91517f1ed15528877578c53776f8d315e07cc0ecd18409c",
+                "media_type": "application/json",
+                "byte_length": 524
+              }
+            },
+            "plan_key": "fcee4ff0b7b08f6611aace0999d4a3aa85568b5814fc66a7f4881650c68314f1",
+            "chapter_id": "original-chapter",
+            "start_ordinal": 0,
+            "end_ordinal": 2,
+            "total_utterances": 6,
+            "status": "partial",
+            "next_cursor": {
+              "plan_key": "fcee4ff0b7b08f6611aace0999d4a3aa85568b5814fc66a7f4881650c68314f1",
+              "ordinal": 2
+            },
+            "script": {
+              "schema_id": "whisperbook.script",
+              "schema_version": 1,
+              "sha256": "3b0d5c280cf117df6942b3284b90524d90a307cdd47bc146bcd5464b43cfc200",
+              "media_type": "application/json",
+              "byte_length": 1295
+            }
+          },
+          "fragment_ref": {
+            "schema_id": "whisperbook.script_fragment",
+            "schema_version": 1,
+            "sha256": "48f84946c2c05c6b33e9f29ddca724092da63bc33d745f2b3b95fbd221756c11",
+            "media_type": "application/json",
+            "byte_length": 1364
+          },
+          "script": {
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "reading_book": {
+              "schema_id": "whisperbook.reading_book",
+              "schema_version": 1,
+              "sha256": "7b432b115ab628798731a2c588c4015ee400af08ee75be1a7938802115a20efe",
+              "media_type": "application/json",
+              "byte_length": 908
+            },
+            "segmentation": {
+              "schema_id": "whisperbook.segmentation",
+              "schema_version": 2,
+              "sha256": "3a89275da27d3c19384a458e7eac9fe5e43bddc5c753d7df8c813c7114687b17",
+              "media_type": "application/json",
+              "byte_length": 806
+            },
+            "attribution": {
+              "schema_id": "whisperbook.attribution",
+              "schema_version": 2,
+              "sha256": "396ab08ccfce05ed9ed464c640cec7fabb936a993d36047b5032b228d44151ce",
+              "media_type": "application/json",
+              "byte_length": 1253
+            },
+            "voice_assignment": {
+              "schema_id": "whisperbook.voice_assignment",
+              "schema_version": 1,
+              "sha256": "fbdbdca306be2594f91517f1ed15528877578c53776f8d315e07cc0ecd18409c",
+              "media_type": "application/json",
+              "byte_length": 524
+            },
+            "chapter_id": "original-chapter",
+            "utterances": [
+              {
+                "utterance_id": "u-3ebfef8cbcc7e562528a0f33",
+                "block_id": "b0",
+                "range": {
+                  "start": 0,
+                  "end": 16
+                },
+                "text": "Élodie sourit. ",
+                "speaker_kind": "narrator",
+                "voice_id": "fr-authored",
+                "pause_after_ms": 250
+              },
+              {
+                "utterance_id": "u-b1fa76cf0d4403145def74d4",
+                "block_id": "b0",
+                "range": {
+                  "start": 16,
+                  "end": 37
+                },
+                "text": "La lumière revient. ",
+                "speaker_kind": "narrator",
+                "voice_id": "fr-authored",
+                "pause_after_ms": 250
+              }
+            ]
+          },
+          "script_ref": {
+            "schema_id": "whisperbook.script",
+            "schema_version": 1,
+            "sha256": "3b0d5c280cf117df6942b3284b90524d90a307cdd47bc146bcd5464b43cfc200",
+            "media_type": "application/json",
+            "byte_length": 1295
+          },
+          "expected": "invalid_input"
+        }
+      ]
+    },
     "example": {
       "directory": "examples/script-windows-language",
       "window": "language-3-6",
