@@ -287,3 +287,25 @@ fn exact_reading_seed_still_verifies_every_transitive_grant_and_fresh_dependency
     assert_eq!(old.json(), new.json());
     assert_eq!(new.code(), "artifact_integrity");
 }
+
+#[test]
+fn dependencies_that_are_not_roots_are_scanned_never_decoded() {
+    let _scope = crate::artifact::DecodeCacheScope::new(0);
+    let f = Fixture::new();
+    let roots = &f.roots[..1];
+    let closure = f.store.closure(roots).unwrap();
+    crate::artifact::take_decode_counts();
+    crate::artifact::take_scan_counts();
+    f.session(roots, &f.grants).unwrap();
+    let decoded = crate::artifact::take_decode_counts();
+    let scanned = crate::artifact::take_scan_counts();
+    assert_eq!(decoded.keys().collect::<Vec<_>>(), vec![&roots[0]]);
+    let json = closure
+        .iter()
+        .filter(|r| r.media_type == "application/json" && !roots.contains(r))
+        .collect::<Vec<_>>();
+    assert!(json.len() >= 5);
+    for r in json {
+        assert_eq!(scanned.get(r), Some(&1), "{}", r.schema_id);
+    }
+}

@@ -1,5 +1,6 @@
-//! Context-free decoded content or canonical-byte proofs. Store::json_shared always
-//! authorizes and hashes fresh bytes before consulting this process cache.
+//! Context-free decoded content or canonical-byte proofs. Store::json_shared and
+//! Store::json_refs always authorize and hash fresh bytes before consulting this
+//! process cache.
 use super::{owned_value_bytes, ArtifactRef};
 use serde_json::Value;
 use std::{
@@ -37,7 +38,7 @@ impl Cache {
             None => Hit::Canonical,
         })
     }
-    fn insert(&mut self, r: ArtifactRef, value: Arc<Value>) {
+    fn insert(&mut self, r: ArtifactRef, value: Option<Arc<Value>>) {
         if self.limit == 0 || self.entries.contains_key(&r) {
             return;
         }
@@ -50,12 +51,17 @@ impl Cache {
         if key_bytes > self.limit {
             return;
         }
-        let owned_bytes = owned_value_bytes(&value).saturating_add(key_bytes);
-        let (value, bytes) = if owned_bytes <= self.limit {
-            (Some(value), owned_bytes)
-        } else {
-            // Keep only the completed context-free proof, never an oversized DOM.
-            (None, key_bytes)
+        let (value, bytes) = match value {
+            Some(value) => {
+                let owned_bytes = owned_value_bytes(&value).saturating_add(key_bytes);
+                if owned_bytes <= self.limit {
+                    (Some(value), owned_bytes)
+                } else {
+                    // Keep only the completed context-free proof, never an oversized DOM.
+                    (None, key_bytes)
+                }
+            }
+            None => (None, key_bytes),
         };
         while self.bytes.saturating_add(bytes) > self.limit {
             let Some(old) = self.order.pop_front() else {
@@ -86,7 +92,14 @@ pub(super) fn get(r: &ArtifactRef) -> Option<Hit> {
 }
 pub(super) fn insert(r: ArtifactRef, value: Arc<Value>) {
     if let Ok(mut cache) = process_cache().lock() {
-        cache.insert(r, value);
+        cache.insert(r, Some(value));
+    }
+}
+/// Record only the proof: these exact bytes are canonical and carry the
+/// reference's schema envelope. A decoded value already cached is kept.
+pub(super) fn prove(r: ArtifactRef) {
+    if let Ok(mut cache) = process_cache().lock() {
+        cache.insert(r, None);
     }
 }
 

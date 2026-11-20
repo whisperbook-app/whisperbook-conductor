@@ -11,6 +11,8 @@ use std::{
 #[path = "artifact_verification.rs"]
 mod verification;
 pub(crate) use verification::VerificationSession;
+#[path = "canonical_refs.rs"]
+mod canonical_refs;
 #[path = "decoded_json.rs"]
 mod decoded;
 #[cfg(test)]
@@ -212,6 +214,42 @@ impl Store {
         self.decode_verified_json(artifact, &bytes)
             .map(VerifiedJson::Shared)
     }
+    /// The references a JSON artifact names, after the checks `json` makes: a
+    /// JSON reference, its grant, its length and digest, its schema envelope
+    /// and canonical bytes. They come in the order a walk of the decoded value
+    /// meets them, each read as an `ArtifactRef` (or the error that reading
+    /// gives), and an object that names a reference is not looked into.
+    ///
+    /// Canonical bytes are read where they lie: no `Value` of the artifact is
+    /// built, and only one artifact's bytes are held at a time. Bytes the scan
+    /// does not read (not canonical, or nested very deep) are decoded as by
+    /// `json`, with its errors.
+    pub(crate) fn json_refs(
+        &self,
+        artifact: &ArtifactRef,
+        grants: &[ArtifactRef],
+    ) -> Result<Vec<serde_json::Result<ArtifactRef>>> {
+        if artifact.media_type != "application/json" {
+            return Err(Error::domain("invalid_artifact", "expected JSON"));
+        }
+        let bytes = self.read(artifact, grants)?;
+        if let Some(decoded::Hit::Decoded(value)) = decoded::get(artifact) {
+            return Ok(refs_in(&*value));
+        }
+        #[cfg(test)]
+        SCAN_COUNTS.with(|counts| *counts.borrow_mut().entry(artifact.clone()).or_default() += 1);
+        if let Some(scan) = canonical_refs::scan(&bytes) {
+            if !scan.names(artifact) {
+                return Err(Error::domain(
+                    "artifact_integrity",
+                    "JSON identity/canonicalization mismatch",
+                ));
+            }
+            decoded::prove(artifact.clone());
+            return Ok(scan.refs);
+        }
+        Ok(refs_in(&*self.decode_verified_json(artifact, &bytes)?))
+    }
     fn decode_verified_json(
         &self,
         artifact: &ArtifactRef,
@@ -407,32 +445,29 @@ impl Store {
         seen: &mut std::collections::BTreeSet<ArtifactRef>,
         nested: bool,
     ) -> Result<()> {
-        match value {
-            Value::Object(map) if map.contains_key("sha256") && map.contains_key("schema_id") => {
-                let r: ArtifactRef = serde_json::from_value(value.clone())?;
-                if nested && !grants.contains(&r) {
-                    return Ok(());
+        for r in refs_in(value) {
+            self.verify_granted_ref(r?, grants, seen, nested)?;
+        }
+        Ok(())
+    }
+    fn verify_granted_ref(
+        &self,
+        r: ArtifactRef,
+        grants: &[ArtifactRef],
+        seen: &mut std::collections::BTreeSet<ArtifactRef>,
+        nested: bool,
+    ) -> Result<()> {
+        if nested && !grants.contains(&r) {
+            return Ok(());
+        }
+        if seen.insert(r.clone()) {
+            if r.media_type == "application/json" {
+                for child in self.json_refs(&r, grants)? {
+                    self.verify_granted_ref(child?, grants, seen, true)?;
                 }
-                if seen.insert(r.clone()) {
-                    if r.media_type == "application/json" {
-                        let doc = self.json(&r, grants)?;
-                        self.verify_granted(&doc, grants, seen, true)?;
-                    } else {
-                        self.read(&r, grants)?;
-                    }
-                }
+            } else {
+                self.read(&r, grants)?;
             }
-            Value::Object(map) => {
-                for v in map.values() {
-                    self.verify_granted(v, grants, seen, nested)?;
-                }
-            }
-            Value::Array(list) => {
-                for v in list {
-                    self.verify_granted(v, grants, seen, nested)?;
-                }
-            }
-            _ => {}
         }
         Ok(())
     }
@@ -446,10 +481,9 @@ impl Store {
                 continue;
             }
             if r.media_type == "application/json" {
-                let doc = self.json(&r, std::slice::from_ref(&r))?;
-                let mut nested = vec![];
-                collect_refs(&doc, &mut nested)?;
-                queue.extend(nested);
+                for nested in self.json_refs(&r, std::slice::from_ref(&r))? {
+                    queue.push_back(nested?);
+                }
             }
             out.push(r);
         }
@@ -461,44 +495,46 @@ impl Store {
         grants: &[ArtifactRef],
         seen: &mut std::collections::BTreeSet<ArtifactRef>,
     ) -> Result<()> {
-        match value {
-            Value::Object(map) if map.contains_key("sha256") && map.contains_key("schema_id") => {
-                let r: ArtifactRef = serde_json::from_value(value.clone())?;
-                if seen.insert(r.clone()) {
-                    if r.media_type == "application/json" {
-                        let doc = self.json(&r, grants)?;
-                        self.verify_value(&doc, grants, seen)?;
-                    } else {
-                        self.read(&r, grants)?;
-                    }
+        for r in refs_in(value) {
+            self.verify_ref(r?, grants, seen)?;
+        }
+        Ok(())
+    }
+    fn verify_ref(
+        &self,
+        r: ArtifactRef,
+        grants: &[ArtifactRef],
+        seen: &mut std::collections::BTreeSet<ArtifactRef>,
+    ) -> Result<()> {
+        if seen.insert(r.clone()) {
+            if r.media_type == "application/json" {
+                for child in self.json_refs(&r, grants)? {
+                    self.verify_ref(child?, grants, seen)?;
                 }
+            } else {
+                self.read(&r, grants)?;
             }
-            Value::Object(map) => {
-                for v in map.values() {
-                    self.verify_value(v, grants, seen)?;
-                }
-            }
-            Value::Array(list) => {
-                for v in list {
-                    self.verify_value(v, grants, seen)?;
-                }
-            }
-            _ => {}
         }
         Ok(())
     }
 }
 
-fn collect_refs(value: &Value, out: &mut Vec<ArtifactRef>) -> Result<()> {
-    match value {
-        Value::Object(map) if map.contains_key("sha256") && map.contains_key("schema_id") => {
-            out.push(serde_json::from_value(value.clone())?);
+/// The references a walk of `value` meets, in order, each read as an
+/// `ArtifactRef`; an object that names a reference is not looked into.
+pub(crate) fn refs_in(value: &Value) -> Vec<serde_json::Result<ArtifactRef>> {
+    fn walk(value: &Value, out: &mut Vec<serde_json::Result<ArtifactRef>>) {
+        match value {
+            Value::Object(map) if map.contains_key("sha256") && map.contains_key("schema_id") => {
+                out.push(serde_json::from_value(value.clone()));
+            }
+            Value::Object(map) => map.values().for_each(|v| walk(v, out)),
+            Value::Array(list) => list.iter().for_each(|v| walk(v, out)),
+            _ => {}
         }
-        Value::Object(map) => map.values().try_for_each(|v| collect_refs(v, out))?,
-        Value::Array(list) => list.iter().try_for_each(|v| collect_refs(v, out))?,
-        _ => {}
     }
-    Ok(())
+    let mut out = vec![];
+    walk(value, &mut out);
+    out
 }
 
 fn checked_canonical(value: &Value, artifact: &ArtifactRef) -> Result<Vec<u8>> {
@@ -753,6 +789,11 @@ thread_local! {
     static READ_COUNTS: std::cell::RefCell<std::collections::BTreeMap<ArtifactRef, usize>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     static DECODE_COUNTS: std::cell::RefCell<std::collections::BTreeMap<ArtifactRef, usize>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     static CANONICAL_COUNTS: std::cell::RefCell<std::collections::BTreeMap<ArtifactRef, usize>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    static SCAN_COUNTS: std::cell::RefCell<std::collections::BTreeMap<ArtifactRef, usize>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+#[cfg(test)]
+pub(crate) fn take_scan_counts() -> std::collections::BTreeMap<ArtifactRef, usize> {
+    SCAN_COUNTS.with(|counts| std::mem::take(&mut *counts.borrow_mut()))
 }
 #[cfg(test)]
 pub(crate) fn take_canonical_counts() -> std::collections::BTreeMap<ArtifactRef, usize> {

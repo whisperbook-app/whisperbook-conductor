@@ -140,6 +140,20 @@ budget. Cache bypass or eviction rechecks root bytes, and every new command
 starts fresh. Existing root documents, native book state and transitive inputs
 remain book-sized; this is not a process-memory limit or an authority cache.
 
+From 1.4.1 a referenced JSON artifact that is not a supplied root is checked
+from its bytes and never decoded into a DOM: after the grant, length and SHA-256
+checks, one pass confirms that the bytes are exactly what decoding and RFC 8785
+serialization would reproduce, checks the envelope, and lists the references
+they name, in the order the decoded walk met them. Only that list stays alive
+while those references are checked in turn, and one artifact's bytes at a time.
+Bytes this pass does not read (not canonical, not an object, nested deeper than
+100) are decoded as before, so every error is the one 1.4.0 gave. The same
+check serves `verify_closure`, `verify_granted_closure` and `closure`. On a
+2,390-page PDF, 1.4.0 held the closure of the cast candidates as decoded trees
+(reading book 25 MB, mentions 16 MB, raw book 15 MB, segmentation 10 MB) and
+ran out of mappings on a phone; `tests/verification_memory.rs` bounds a
+synthetic long book's closure check to its largest artifact.
+
 The book capability `conductor.utterance_anchor.v1` permits
 `page(utterances)` with `anchor_logical_utterance_id` instead of a cursor.
 An anchored page starts at that exact current covered row and returns

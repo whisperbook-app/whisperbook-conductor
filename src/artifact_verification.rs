@@ -1,6 +1,9 @@
 //! One command's verified artifact graph. Full-reference keys preserve grant
 //! and envelope checks; only future supplied roots may retain a bounded DOM.
-use super::{owned_value_bytes, ArtifactRef, Result, Store};
+//! Every other referenced JSON artifact is checked from its bytes
+//! (`Store::json_refs`): it is never decoded into a `Value`, and only the list
+//! of references it names stays alive while those are checked in turn.
+use super::{owned_value_bytes, refs_in, ArtifactRef, Result, Store};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -69,22 +72,8 @@ impl<'a> VerificationSession<'a> {
         self.value(value)
     }
     fn value(&mut self, value: &Value) -> Result<()> {
-        match value {
-            Value::Object(map) if map.contains_key("sha256") && map.contains_key("schema_id") => {
-                let reference: ArtifactRef = serde_json::from_value(value.clone())?;
-                self.reference(&reference)?;
-            }
-            Value::Object(map) => {
-                for value in map.values() {
-                    self.value(value)?;
-                }
-            }
-            Value::Array(values) => {
-                for value in values {
-                    self.value(value)?;
-                }
-            }
-            _ => {}
+        for reference in refs_in(value) {
+            self.reference(&reference?)?;
         }
         Ok(())
     }
@@ -94,14 +83,17 @@ impl<'a> VerificationSession<'a> {
         }
         self.visiting.insert(reference.clone());
         let outcome: Result<()> = (|| {
-            if reference.media_type == "application/json" {
+            if reference.media_type != "application/json" {
+                self.store.read(reference, self.grants)?;
+            } else if self.future_roots.contains(reference) {
+                // `root` will return this one decoded: decode it once, here.
                 let value = self.store.json_seeded(reference, self.grants, self.seed)?;
                 self.value(&value)?;
-                if self.future_roots.contains(reference) {
-                    self.cache(reference.clone(), &value);
-                }
+                self.cache(reference.clone(), &value);
             } else {
-                self.store.read(reference, self.grants)?;
+                for nested in self.store.json_refs(reference, self.grants)? {
+                    self.reference(&nested?)?;
+                }
             }
             Ok(())
         })();
