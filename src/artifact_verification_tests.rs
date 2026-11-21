@@ -309,3 +309,37 @@ fn dependencies_that_are_not_roots_are_scanned_never_decoded() {
         assert_eq!(scanned.get(r), Some(&1), "{}", r.schema_id);
     }
 }
+
+/// A reference met while it is still being verified has not seen its closure
+/// completed below whatever names it: that one is verified for the command,
+/// and not recorded for later commands.
+#[cfg(unix)]
+#[test]
+fn what_names_a_reference_still_being_verified_is_not_recorded_for_later_commands() {
+    use super::super::process_verified::recorded;
+    let f = Fixture::new();
+    let segmentation = &f.roots[2];
+    // Only settled files are recorded.
+    std::thread::sleep(std::time::Duration::from_millis(2150));
+    let mut session = VerificationSession::new(&f.store, &f.grants, &[]);
+    session.visiting.insert(f.reading.clone());
+    session.closure(&json!([segmentation])).unwrap();
+    assert_eq!(session.unfinished, 1);
+    assert!(session.verified.contains(segmentation));
+    assert!(!recorded(f.store.root(), segmentation));
+    assert!(!recorded(f.store.root(), &f.reading));
+    drop(session);
+    // Verified with its whole closure, it is recorded, and so is the closure.
+    let mut session = VerificationSession::new(&f.store, &f.grants, &[]);
+    session.closure(&json!([segmentation])).unwrap();
+    assert_eq!(session.unfinished, 0);
+    for r in [segmentation, &f.reading, &f.source] {
+        assert!(recorded(f.store.root(), r), "{}", r.schema_id);
+    }
+    // The next command reads none of it.
+    take_read_counts();
+    VerificationSession::new(&f.store, &f.grants, &[])
+        .closure(&json!([segmentation]))
+        .unwrap();
+    assert!(take_read_counts().is_empty());
+}

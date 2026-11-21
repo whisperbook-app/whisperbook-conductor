@@ -4312,6 +4312,9 @@ mod bounded;
 mod windows;
 pub use bounded::{PageCursor, PageQuery};
 #[cfg(test)]
+#[path = "verify_once_tests.rs"]
+mod verify_once_tests;
+#[cfg(test)]
 #[path = "window_authority_tests.rs"]
 mod window_authority_tests;
 #[cfg(test)]

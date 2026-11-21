@@ -137,8 +137,9 @@ full-closure path.
 keyed by complete artifact references. Shared dependencies are checked once;
 future supplied-root JSON may be reused under a 128 MiB conservative ownership
 budget. Cache bypass or eviction rechecks root bytes, and every new command
-starts fresh. Existing root documents, native book state and transitive inputs
-remain book-sized; this is not a process-memory limit or an authority cache.
+starts a new graph (what a process does not read twice is described below).
+Existing root documents, native book state and transitive inputs remain
+book-sized; this is not a process-memory limit or an authority cache.
 
 From 1.4.1 a referenced JSON artifact that is not a supplied root is checked
 from its bytes and never decoded into a DOM: after the grant, length and SHA-256
@@ -186,6 +187,37 @@ bounds each call on a synthetic 3.3 MB reading by the same call on a 40-block
 book: in a debug build 1.4.1 peaked 47 MB and took 189 ms per `set_playback`,
 1.4.2 10 KB and 0.3 ms. A database written by 1.4.2 cannot be read by 1.4.1,
 which finds no reading in the state.
+
+After 1.4.3 a process verifies an unchanged artifact once. Every passage of a
+book names the same closure, the book's JSON and the speech model's files, and
+`accept_artifacts` and `adopt_take` each read and hashed all of it: on a
+2,390-page PDF about 230 MB, and about 1.3 s a command on a phone. A command's
+graph now takes a reference as verified, with its whole closure, when this
+process verified every member before and each member's file is still the same
+file: the same device, inode, length, modification time and change time of a
+regular file, examined with one `lstat` and not read. Grants are not kept. The
+command at hand must grant every member, and a closure with a member it does
+not grant is verified in full, which gives that verification's error. A
+changed, replaced, truncated or symlinked file is read and verified in full
+again. An artifact is recorded when its bytes and everything it names were
+verified, its file had been left unchanged for two seconds before it was read
+and is unchanged after it. The two seconds are there because a filesystem
+stamps files from a clock that ticks: a change made after a settled file was
+read always carries a later time. The record holds at most 16,384 artifacts by
+store path and full reference, the oldest out first, and no bytes, no decoded
+JSON and no grant; where files have no such identity (not Unix) it holds
+nothing. A root of the command is still read, since it is decoded, and so is
+whatever a command reads for its content, such as a render request's Script
+and realization map or a take's audio: `Store::read`, `json`,
+`verify_closure`, `verify_granted_closure` and `closure` check bytes on every
+call, as before. Results are unchanged: `src/verify_once_tests.rs` compares
+every receipt, the stored rows and the bounded reads of two books, one of
+which forgets the record before every call. `tests/verify_once_timing.rs`
+(ignored; a release build on a laptop) sends ten passages over a synthetic
+closure of 51 MB of JSON and 51 MB of model files: their twenty commands took
+4,055 ms before, about 200 ms each, and 464 and 478 ms after (two runs), of
+which the first command 231 ms and each later one 10 to 15 ms. Not yet
+measured on a device.
 
 The book capability `conductor.utterance_anchor.v1` permits
 `page(utterances)` with `anchor_logical_utterance_id` instead of a cursor.

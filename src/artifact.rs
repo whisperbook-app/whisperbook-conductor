@@ -17,6 +17,11 @@ mod canonical_refs;
 mod decoded;
 #[cfg(test)]
 pub(crate) use decoded::TestScope as DecodeCacheScope;
+#[path = "process_verified.rs"]
+mod process_verified;
+#[cfg(test)]
+pub(crate) use process_verified::forget_store as forget_verified;
+pub(crate) use process_verified::Fingerprint;
 
 /// An immutable command input, borrowed only after its exact fresh bytes match.
 pub(crate) enum VerifiedJson<'a> {
@@ -194,11 +199,63 @@ impl Store {
         }
         #[cfg(test)]
         READ_COUNTS.with(|counts| *counts.borrow_mut().entry(artifact.clone()).or_default() += 1);
-        let bytes = fs::read(self.root.join("objects").join(&artifact.sha256))?;
+        #[cfg(test)]
+        count_store_read(&self.root, &artifact.sha256);
+        let bytes = fs::read(self.object(artifact))?;
         if bytes.len() as u64 != artifact.byte_length || digest(&bytes) != artifact.sha256 {
             return Err(Error::domain("artifact_integrity", artifact.sha256.clone()));
         }
         Ok(bytes)
+    }
+    fn object(&self, artifact: &ArtifactRef) -> PathBuf {
+        self.root.join("objects").join(&artifact.sha256)
+    }
+    /// The file of `artifact` as it is now, when it can be recorded once its
+    /// bytes are verified: a regular file whose last change is settled
+    /// (src/process_verified.rs). Taken before the read that verifies it.
+    pub(crate) fn settled(&self, artifact: &ArtifactRef) -> Option<Fingerprint> {
+        artifact.validate().ok()?;
+        process_verified::settled(&self.object(artifact))
+    }
+    /// Records that this process verified `artifact` from `file`: its bytes
+    /// against its reference (for JSON, its envelope and canonical form too)
+    /// and, with their own closures, every reference in `names`, which are all
+    /// it names. Nothing is recorded when the file is no longer `file`.
+    pub(crate) fn record_verified(
+        &self,
+        artifact: &ArtifactRef,
+        file: Fingerprint,
+        names: &[ArtifactRef],
+    ) {
+        if process_verified::fingerprint(&self.object(artifact)) == Some(file) {
+            process_verified::record(&self.root, artifact, file, names);
+        }
+    }
+    /// `artifact` and its whole closure, when this process verified every one
+    /// of them from a file that is still the same file, and every one is
+    /// `allowed` (the caller's grants: none is kept here). A member in
+    /// `verified` is the caller's and is not looked into. None means: verify
+    /// `artifact` in full, which gives every error a full verification gives.
+    /// No artifact is read, only examined (one `lstat` each).
+    pub(crate) fn verified_before(
+        &self,
+        artifact: &ArtifactRef,
+        verified: &std::collections::BTreeSet<ArtifactRef>,
+        allowed: impl FnMut(&ArtifactRef) -> bool,
+    ) -> Option<Vec<ArtifactRef>> {
+        let members = process_verified::closure(&self.root, artifact, verified, allowed)?;
+        for (member, file) in &members {
+            if process_verified::fingerprint(&self.object(member)) != Some(*file) {
+                process_verified::forget(&self.root, member);
+                return None;
+            }
+        }
+        Some(
+            members
+                .into_iter()
+                .map(|(member, _)| (*member).clone())
+                .collect(),
+        )
     }
     pub fn json(&self, artifact: &ArtifactRef, grants: &[ArtifactRef]) -> Result<Value> {
         let shared = self.json_shared(artifact, grants)?;
@@ -796,6 +853,29 @@ thread_local! {
     static DECODE_COUNTS: std::cell::RefCell<std::collections::BTreeMap<ArtifactRef, usize>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     static CANONICAL_COUNTS: std::cell::RefCell<std::collections::BTreeMap<ArtifactRef, usize>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     static SCAN_COUNTS: std::cell::RefCell<std::collections::BTreeMap<ArtifactRef, usize>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+/// Test only: how often this process read each artifact's bytes from a store,
+/// by store root and digest. Unlike the thread's counts above, it tells apart
+/// the stores of tests that run side by side.
+#[cfg(test)]
+static STORE_READS: std::sync::Mutex<std::collections::BTreeMap<(PathBuf, String), usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+#[cfg(test)]
+fn count_store_read(root: &Path, sha256: &str) {
+    *STORE_READS
+        .lock()
+        .unwrap()
+        .entry((root.to_path_buf(), sha256.to_owned()))
+        .or_default() += 1;
+}
+#[cfg(test)]
+pub(crate) fn store_reads(root: &Path, sha256: &str) -> usize {
+    STORE_READS
+        .lock()
+        .unwrap()
+        .get(&(root.to_path_buf(), sha256.to_owned()))
+        .copied()
+        .unwrap_or(0)
 }
 #[cfg(test)]
 pub(crate) fn take_scan_counts() -> std::collections::BTreeMap<ArtifactRef, usize> {
