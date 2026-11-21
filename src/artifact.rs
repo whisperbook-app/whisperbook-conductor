@@ -109,6 +109,31 @@ impl ArtifactRef {
         Ok(())
     }
 }
+/// The decoded JSON of `bytes`, which the caller has checked are the
+/// artifact's (grant, length and SHA-256): its envelope and canonical form are
+/// checked, through the process's decoded-JSON cache.
+pub(crate) fn verified_json(artifact: &ArtifactRef, bytes: &[u8]) -> Result<std::sync::Arc<Value>> {
+    let canonical_proven = match decoded::get(artifact) {
+        Some(decoded::Hit::Decoded(value)) => return Ok(value),
+        Some(decoded::Hit::Canonical) => true,
+        None => false,
+    };
+    #[cfg(test)]
+    DECODE_COUNTS.with(|counts| *counts.borrow_mut().entry(artifact.clone()).or_default() += 1);
+    let value: Value = serde_json::from_slice(bytes)?;
+    if value["schema_id"] != artifact.schema_id
+        || value["schema_version"] != artifact.schema_version
+        || (!canonical_proven && checked_canonical(&value, artifact)? != bytes)
+    {
+        return Err(Error::domain(
+            "artifact_integrity",
+            "JSON identity/canonicalization mismatch",
+        ));
+    }
+    let value = std::sync::Arc::new(value);
+    decoded::insert(artifact.clone(), value.clone());
+    Ok(value)
+}
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
@@ -255,26 +280,7 @@ impl Store {
         artifact: &ArtifactRef,
         bytes: &[u8],
     ) -> Result<std::sync::Arc<Value>> {
-        let canonical_proven = match decoded::get(artifact) {
-            Some(decoded::Hit::Decoded(value)) => return Ok(value),
-            Some(decoded::Hit::Canonical) => true,
-            None => false,
-        };
-        #[cfg(test)]
-        DECODE_COUNTS.with(|counts| *counts.borrow_mut().entry(artifact.clone()).or_default() += 1);
-        let value: Value = serde_json::from_slice(bytes)?;
-        if value["schema_id"] != artifact.schema_id
-            || value["schema_version"] != artifact.schema_version
-            || (!canonical_proven && checked_canonical(&value, artifact)? != bytes)
-        {
-            return Err(Error::domain(
-                "artifact_integrity",
-                "JSON identity/canonicalization mismatch",
-            ));
-        }
-        let value = std::sync::Arc::new(value);
-        decoded::insert(artifact.clone(), value.clone());
-        Ok(value)
+        verified_json(artifact, bytes)
     }
     pub fn write_json(&self, value: &Value) -> Result<ArtifactRef> {
         let artifact = reference(value)?;

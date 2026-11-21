@@ -146,7 +146,7 @@ impl Fixture {
         state.source_snapshot = Some(snapshot);
         state.source_text = Some(source_ref);
         state.reading_book = Some(reading_ref);
-        state.reading = Some(reading.clone());
+        state.set_reading(reading.clone());
         state.revision = 2;
         state.event_cursor = 2;
         Self {
@@ -457,10 +457,9 @@ fn current_reading_seed_borrows_exact_dom_and_keeps_lazy_error_order_and_frozen_
         (0..32).map(|i| json!(format!("m{i}"))).collect(),
     );
     let expected = legacy_candidate_anchors(&f.state, &candidate, &f.store).unwrap();
-    let mut inputs = AnchorInputs::seeded(
-        &f.store,
-        f.state.reading_book.as_ref().zip(f.state.reading.as_ref()),
-    );
+    let tree = f.state.reading_tree();
+    let mut inputs =
+        AnchorInputs::seeded(&f.store, f.state.reading_book.as_ref().zip(tree.as_deref()));
     crate::artifact::take_read_counts();
     crate::artifact::take_decode_counts();
     let actual = candidate_anchors(&f.state, &candidate, &mut inputs).unwrap();
@@ -472,12 +471,13 @@ fn current_reading_seed_borrows_exact_dom_and_keeps_lazy_error_order_and_frozen_
     assert_eq!(crate::artifact::take_read_counts()[r], 1);
     assert!(!crate::artifact::take_decode_counts().contains_key(r));
     let checked = inputs.json(r).unwrap();
-    assert!(std::ptr::eq(&**checked, f.state.reading.as_ref().unwrap()));
+    assert!(std::ptr::eq(&**checked, &*f.state.reading_tree().unwrap()));
     let mut stale = f.state.clone();
-    stale.reading.as_mut().unwrap()["language"] = json!("und");
+    stale.reading_tree_mut().unwrap()["language"] = json!("und");
+    let stale_tree = stale.reading_tree();
     let mut fallback = AnchorInputs::seeded(
         &f.store,
-        stale.reading_book.as_ref().zip(stale.reading.as_ref()),
+        stale.reading_book.as_ref().zip(stale_tree.as_deref()),
     );
     let actual = candidate_anchors(&stale, &candidate, &mut fallback).unwrap();
     assert_eq!(
@@ -486,10 +486,8 @@ fn current_reading_seed_borrows_exact_dom_and_keeps_lazy_error_order_and_frozen_
     );
     std::fs::write(f.store.root().join("objects").join(&r.sha256), b"corrupt").unwrap();
     let absent = f.candidate(&f.mentions_ref, vec![json!("absent")]);
-    let mut inputs = AnchorInputs::seeded(
-        &f.store,
-        f.state.reading_book.as_ref().zip(f.state.reading.as_ref()),
-    );
+    let mut inputs =
+        AnchorInputs::seeded(&f.store, f.state.reading_book.as_ref().zip(tree.as_deref()));
     assert_eq!(
         candidate_anchors(&f.state, &absent, &mut inputs)
             .unwrap_err()
@@ -545,7 +543,8 @@ fn dense_cast_reading_seed_ownership_benchmark() {
     state.source_snapshot = Some(snapshot);
     state.source_text = Some(source_ref);
     state.reading_book = Some(reading_ref.clone());
-    state.reading = Some(reading);
+    state.set_reading(reading);
+    let tree = state.reading_tree();
     let candidate = json!({"candidate_id":"synthetic","evidence":(0..9184).map(|i|json!({"mentions":mentions,"mention_id":format!("m{i}")})).collect::<Vec<_>>()});
     let mode = std::env::var("CONDUCTOR_SEED_BENCH_MODE").unwrap_or_else(|_| "both".into());
     let mut previous = None;
@@ -556,7 +555,7 @@ fn dense_cast_reading_seed_ownership_benchmark() {
         let mut inputs = AnchorInputs::seeded(
             &store,
             if seeded {
-                state.reading_book.as_ref().zip(state.reading.as_ref())
+                state.reading_book.as_ref().zip(tree.as_deref())
             } else {
                 None
             },
@@ -579,10 +578,10 @@ fn dense_cast_reading_seed_ownership_benchmark() {
         assert_eq!(crate::artifact::take_read_counts()[&reading_ref], 1);
         let checked = inputs.json(&reading_ref).unwrap();
         assert_eq!(
-            std::ptr::eq(&**checked, state.reading.as_ref().unwrap()),
+            std::ptr::eq(&**checked, &*state.reading_tree().unwrap()),
             seeded
         );
-        println!("dense_cast seeded={seeded} blocks={block_count} maps={raw_count} evidence={} canonical_reading_bytes={} conservative_reading_bytes={} reading_decodes={decodes} elapsed_ms={} anchor_digest={checksum}",anchors.len(),reading_ref.byte_length,crate::artifact::owned_value_bytes(state.reading.as_ref().unwrap()),began.elapsed().as_millis());
+        println!("dense_cast seeded={seeded} blocks={block_count} maps={raw_count} evidence={} canonical_reading_bytes={} conservative_reading_bytes={} reading_decodes={decodes} elapsed_ms={} anchor_digest={checksum}",anchors.len(),reading_ref.byte_length,crate::artifact::owned_value_bytes(&state.reading_tree().unwrap()),began.elapsed().as_millis());
         #[cfg(unix)]
         {
             let mut usage: libc::rusage = unsafe { std::mem::zeroed() };

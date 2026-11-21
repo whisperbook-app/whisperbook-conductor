@@ -197,17 +197,17 @@ fn work_indices(s: &BookState, chapter: Option<&str>) -> Result<Vec<(u64, usize)
 fn collection_count(s: &BookState, collection: &str, chapter: Option<&str>) -> Result<u64> {
     Ok(match collection {
         "chapters" => s
-            .reading
+            .reading_facts()
             .as_ref()
-            .and_then(|r| r["chapters"].as_array())
+            .and_then(|r| r.outline()["chapters"].as_array())
             .into_iter()
             .flatten()
             .filter(|c| chapter.is_none_or(|id| c["chapter_id"] == id))
             .count() as u64,
         "reading_blocks" => s
-            .reading
+            .reading_facts()
             .as_ref()
-            .and_then(|r| r["chapters"].as_array())
+            .and_then(|r| r.outline()["chapters"].as_array())
             .into_iter()
             .flatten()
             .filter(|c| chapter.is_none_or(|id| c["chapter_id"] == id))
@@ -297,9 +297,9 @@ fn contiguous(s: &BookState) -> u64 {
 fn planning_locator(s: &BookState) -> Option<Value> {
     let valid = |chapter: &str| {
         chapter_selected(s, chapter)
-            && s.reading
+            && s.reading_facts()
                 .as_ref()
-                .and_then(|reading| reading["chapters"].as_array())
+                .and_then(|reading| reading.outline()["chapters"].as_array())
                 .is_some_and(|chapters| chapters.iter().any(|c| c["chapter_id"] == chapter))
     };
     windows::planning_gap(s)
@@ -345,17 +345,22 @@ impl Conductor {
             ));
         }
         let s = self.load(book_id)?;
-        let cast = publish_cast(&s, store_required(self.store.as_ref())?)?;
+        // A failure to load the reading is the answer, whatever came of it.
+        let head = self.head_of(&s, max_bytes);
+        checked(&s, head)
+    }
+    fn head_of(&self, s: &BookState, max_bytes: usize) -> Result<Value> {
+        let cast = publish_cast(s, store_required(self.store.as_ref())?)?;
         let current = s
             .playback
             .logical_utterance_id
             .as_ref()
             .and_then(|id| s.utterances.iter().find(|u| &u.logical_utterance_id == id));
-        let locator=current.filter(|u|windows::covered(&s,u)).map(|u|json!({"chapter_id":u.chapter_id,"ordinal":windows::ordinal(&s,u),"utterance_offset":s.utterances.iter().filter(|v|windows::covered(&s,v)).position(|v|v.logical_utterance_id==u.logical_utterance_id).unwrap_or(0)}));
+        let locator=current.filter(|u|windows::covered(s,u)).map(|u|json!({"chapter_id":u.chapter_id,"ordinal":windows::ordinal(s,u),"utterance_offset":s.utterances.iter().filter(|v|windows::covered(s,v)).position(|v|v.logical_utterance_id==u.logical_utterance_id).unwrap_or(0)}));
         let available = current.is_some() && s.playback.active_take.is_some()
             || current.is_some_and(|u| {
                 u.included
-                    && placement_current(&s, u)
+                    && placement_current(s, u)
                     && u.adopted_take
                         .as_ref()
                         .is_some_and(|t| t.wanted_key == u.wanted_key)
@@ -369,7 +374,7 @@ impl Conductor {
         let count = s
             .utterances
             .iter()
-            .filter(|u| windows::covered(&s, u))
+            .filter(|u| windows::covered(s, u))
             .count();
         let fragments = s
             .windows
@@ -382,7 +387,9 @@ impl Conductor {
                     .sum::<usize>()
             })
             .unwrap_or(0);
-        let chapters = s.reading.as_ref().and_then(|r| r["chapters"].as_array());
+        let facts = s.reading_facts();
+        let outline = facts.as_ref().map(|f| f.outline());
+        let chapters = outline.and_then(|r| r["chapters"].as_array());
         let blocks = chapters
             .into_iter()
             .flatten()
@@ -392,23 +399,23 @@ impl Conductor {
         let analysis = if s.windows.is_some() {
             None
         } else {
-            analysis_plan(&s, self.store.as_ref())?
+            analysis_plan(s, self.store.as_ref())?
         };
         let (analysis_requests, analysis_ready) = analysis
             .as_ref()
             .map(|(plan, _)| (plan.pending(&s.analyses).count(), plan.ready.len()))
             .unwrap_or((0, 0));
-        let mut head = json!({"schema_version":3,"view_type":"conductor.book_head","book_id":s.book_id,"revision":s.revision,"event_cursor":s.event_cursor,"compacted_through":s.compacted_through,"script_mode":if s.windows.is_some(){"windowed"}else{"whole"},"source_snapshot":s.source_snapshot,"reading_book":s.reading_book,"cast_snapshot_ref":cast,"cast_revision":s.cast_revision,"playback_locator":locator,"planning_locator":planning_locator(&s),"profile":s.profile,"playback":playback,"conditions":s.conditions,"chapter_selection_mode":if s.chapter_selection.is_some(){"explicit"}else{"all"},"counts":{"chapters":chapters.map(Vec::len).unwrap_or(0),"utterances":count,"readiness":count,"characters":s.characters.len(),"candidate_bindings":cast_bindings(&s).len(),"corrections":s.corrections.len(),"events":s.event_cursor-s.compacted_through,"work":work_rows(&s,None)?.len(),"fragments":fragments,"accepted_artifacts":s.accepted_artifacts.len(),"identity_proposals":identity_proposals(&s).len(),"reading_blocks":blocks,"analysis_requests":analysis_requests,"analysis_ready":analysis_ready},"contiguous_ready_utterances":contiguous(&s),"language":s.reading.as_ref().and_then(|r|r["language"].as_str()).unwrap_or("und")});
+        let mut head = json!({"schema_version":3,"view_type":"conductor.book_head","book_id":s.book_id,"revision":s.revision,"event_cursor":s.event_cursor,"compacted_through":s.compacted_through,"script_mode":if s.windows.is_some(){"windowed"}else{"whole"},"source_snapshot":s.source_snapshot,"reading_book":s.reading_book,"cast_snapshot_ref":cast,"cast_revision":s.cast_revision,"playback_locator":locator,"planning_locator":planning_locator(s),"profile":s.profile,"playback":playback,"conditions":s.conditions,"chapter_selection_mode":if s.chapter_selection.is_some(){"explicit"}else{"all"},"counts":{"chapters":chapters.map(Vec::len).unwrap_or(0),"utterances":count,"readiness":count,"characters":s.characters.len(),"candidate_bindings":cast_bindings(s).len(),"corrections":s.corrections.len(),"events":s.event_cursor-s.compacted_through,"work":work_rows(s,None)?.len(),"fragments":fragments,"accepted_artifacts":s.accepted_artifacts.len(),"identity_proposals":identity_proposals(s).len(),"reading_blocks":blocks,"analysis_requests":analysis_requests,"analysis_ready":analysis_ready},"contiguous_ready_utterances":contiguous(s),"language":outline.and_then(|r|r["language"].as_str()).unwrap_or("und")});
         // Optional fields: the policy of a book that has one (a window book
         // over a version-1 reading only once voice capabilities are
         // recorded), and the flag of a book switched to character identity.
-        if let Some(policy) = book_voice_policy(&s)? {
+        if let Some(policy) = book_voice_policy(s)? {
             head["voice_language_policy"] = json!(policy);
         }
         if s.character_identity {
             head["character_identity"] = json!(true);
         }
-        if playback_ended(&s) {
+        if playback_ended(s) {
             head["playback_ended"] = json!(true);
         }
         enforce(head, max_bytes)
@@ -465,305 +472,312 @@ impl Conductor {
         self.conn.execute_batch("BEGIN DEFERRED")?;
         let result = (|| {
             let s = self.load(&q.book_id)?;
-            let initial = if q.collection == "events" {
-                s.compacted_through
-            } else {
-                0
-            };
-            let resolved = if s.revision == q.revision {
-                q.anchor_logical_utterance_id.as_ref().and_then(|anchor| {
-                    s.utterances
-                        .iter()
-                        .filter(|u| {
-                            windows::covered(&s, u)
-                                && q.chapter_id.as_deref().is_none_or(|id| id == u.chapter_id)
-                        })
-                        .position(|u| &u.logical_utterance_id == anchor)
-                        .map(|offset| offset as u64)
-                })
-            } else {
-                None
-            };
-            let offset = resolved
-                .or_else(|| q.cursor.as_ref().map(|c| c.offset))
-                .unwrap_or(initial);
-            let envelope = |items: Vec<Value>, next: Option<u64>, reset: Option<&str>| {
-                let cursor=next.map(|offset|json!({"book_id":q.book_id,"revision":s.revision,"collection":q.collection,"chapter_id":q.chapter_id,"offset":offset}));
-                let mut v = json!({"schema_version":1,"view_type":"conductor.book_page","book_id":q.book_id,"revision":s.revision,"collection":q.collection,"chapter_id":q.chapter_id,"items":items,"next_cursor":cursor,"has_more":next.is_some(),"reset_required":reset.is_some(),"reset_reason":reset});
-                if q.collection == "work" {
-                    v["runnable"] = json!(runnable(&s));
-                }
-                if reset.is_none() {
-                    if let Some(offset) = resolved {
-                        v["resolved_cursor"] = json!({"book_id":q.book_id,"revision":s.revision,"collection":q.collection,"chapter_id":q.chapter_id,"offset":offset});
-                    }
-                }
-                v
-            };
-            if s.revision != q.revision {
-                return enforce(
-                    envelope(vec![], None, Some("revision_changed")),
-                    q.max_bytes,
-                );
-            }
-            if q.anchor_logical_utterance_id.is_some() && resolved.is_none() {
-                return enforce(envelope(vec![], None, Some("anchor_missing")), q.max_bytes);
-            }
-            if q.collection == "events" && offset < s.compacted_through {
-                return enforce(
-                    envelope(vec![], None, Some("events_compacted")),
-                    q.max_bytes,
-                );
-            }
-            if q.collection == "events" && offset > s.event_cursor {
-                return enforce(envelope(vec![], None, Some("cursor_ahead")), q.max_bytes);
-            }
-            let chapter = q.chapter_id.as_deref();
-            // Collections that follow from the work view or the identity
-            // rules are derived once, then counted and paged from their rows.
-            let work = if q.collection == "work" {
-                work_rows(&s, chapter)?
-            } else {
-                vec![]
-            };
-            let analysis = if q.collection.starts_with("analysis_") {
-                AnalysisView::of(&s, self.store.as_ref())?
-            } else {
-                None
-            };
-            let (analysis_requests, analysis_ready) = analysis_rows(&s, analysis.as_ref(), chapter);
-            let proposals = if q.collection == "identity_proposals" {
-                identity_proposals(&s)
-            } else {
-                vec![]
-            };
-            let bindings = if q.collection == "candidate_bindings" {
-                cast_bindings(&s)
-            } else {
-                vec![]
-            };
-            let total = match q.collection.as_str() {
-                "work" => work.len() as u64,
-                "analysis_requests" => analysis_requests.len() as u64,
-                "analysis_ready" => analysis_ready.len() as u64,
-                "identity_proposals" => proposals.len() as u64,
-                "candidate_bindings" => bindings.len() as u64,
-                _ => collection_count(&s, &q.collection, chapter)?,
-            };
-            if q.collection != "events" && offset > total {
-                return enforce(envelope(vec![], None, Some("cursor_ahead")), q.max_bytes);
-            }
-            let mut items = vec![];
-            let mut seen = if resolved.is_some() { offset } else { 0 };
-            let mut last = offset;
-            let mut has_more = false;
-            // A candidate is fully preserved. Its exact metadata/cursor envelope
-            // is measured before acceptance; an oversized first row is an error.
-            let mut push = |row: Value, event_cursor: Option<u64>| -> Result<bool> {
-                let row_offset = event_cursor.unwrap_or(seen + 1);
-                if event_cursor.is_none() {
-                    seen += 1;
-                    if seen <= offset {
-                        return Ok(true);
-                    }
-                }
-                if items.len() == q.max_items {
-                    has_more = true;
-                    return Ok(false);
-                }
-                items.push(row);
-                let remaining = if event_cursor.is_some() {
-                    row_offset < s.event_cursor
-                } else {
-                    seen < total
-                };
-                let test = envelope(items.clone(), remaining.then_some(row_offset), None);
-                if !fits(&test, q.max_bytes)? {
-                    items.pop();
-                    has_more = true;
-                    if items.is_empty() {
-                        return Err(Error::domain(
-                            "resource_exhausted",
-                            "indivisible page row exceeds byte budget",
-                        ));
-                    }
-                    return Ok(false);
-                }
-                last = row_offset;
-                Ok(true)
-            };
-            match q.collection.as_str() {
-                "chapters" => {
-                    if let Some(reading) = &s.reading {
-                        for c in arr(reading, "chapters")? {
-                            let id = field_str(c, "chapter_id")?;
-                            if chapter.is_some_and(|v| v != id) {
-                                continue;
-                            }
-                            if !push(
-                                json!({"chapter_id":id,"title":c["title"].as_str().unwrap_or(""),"block_count":arr(c,"block_ids")?.len(),"selected":chapter_selected(&s,id),"coverage":windows::coverage(&s,id),"ready":windows::ready(&s,id)}),
-                                None,
-                            )? {
-                                break;
-                            }
-                        }
-                    }
-                }
-                "reading_blocks" => {
-                    if let Some(reading) = &s.reading {
-                        'chapters: for c in arr(reading, "chapters")? {
-                            let id = field_str(c, "chapter_id")?;
-                            if chapter.is_some_and(|v| v != id) {
-                                continue;
-                            }
-                            for b in arr(c, "block_ids")? {
-                                let block = arr(reading, "blocks")?
-                                    .iter()
-                                    .find(|v| v["block_id"] == *b)
-                                    .ok_or_else(|| {
-                                        Error::domain("invalid_reading", "chapter block absent")
-                                    })?;
-                                let maps = arr(reading, "source_map")?
-                                    .iter()
-                                    .filter(|m| m["block_id"] == *b)
-                                    .collect::<Vec<_>>();
-                                if !push(
-                                    json!({"chapter_id":id,"block":block,"source_map":maps}),
-                                    None,
-                                )? {
-                                    break 'chapters;
-                                }
-                            }
-                        }
-                    }
-                }
-                "utterances" | "readiness" => {
-                    for u in s
-                        .utterances
-                        .iter()
-                        .filter(|u| {
-                            windows::covered(&s, u) && chapter.is_none_or(|id| id == u.chapter_id)
-                        })
-                        .skip(if resolved.is_some() {
-                            offset as usize
-                        } else {
-                            0
-                        })
-                    {
-                        let v = if q.collection == "utterances" {
-                            json!({"utterance":u,"script":windows::effective(&s,u)?,"ordinal":windows::ordinal(&s,u)})
-                        } else {
-                            readiness(&s, u)
-                        };
-                        if !push(v, None)? {
-                            break;
-                        }
-                    }
-                }
-                "characters" => {
-                    for (id, c) in &s.characters {
-                        if !push(json!({"logical_character_id":id,"character":c}), None)? {
-                            break;
-                        }
-                    }
-                }
-                // The exact cast_snapshot.bindings rows: by candidate id in a
-                // book that is not switched, by candidate and analysis in a
-                // switched one.
-                "candidate_bindings" => {
-                    for binding in bindings {
-                        if !push(binding, None)? {
-                            break;
-                        }
-                    }
-                }
-                "identity_proposals" => {
-                    for proposal in proposals {
-                        if !push(proposal, None)? {
-                            break;
-                        }
-                    }
-                }
-                // The rows of the work view's analysis.requests, each complete
-                // with its grants, and of analysis.ready.
-                "analysis_requests" => {
-                    if let Some(analysis) = &analysis {
-                        for request in analysis_requests {
-                            if !push(json!(analysis.request(request, self.store.as_ref())?), None)?
-                            {
-                                break;
-                            }
-                        }
-                    }
-                }
-                "analysis_ready" => {
-                    for ready in analysis_ready {
-                        if !push(json!(ready), None)? {
-                            break;
-                        }
-                    }
-                }
-                "corrections" => {
-                    for c in &s.corrections {
-                        if !push(serde_json::to_value(c)?, None)? {
-                            break;
-                        }
-                    }
-                }
-                "accepted_artifacts" => {
-                    for r in &s.accepted_artifacts {
-                        if !push(json!(r), None)? {
-                            break;
-                        }
-                    }
-                }
-                "fragments" => {
-                    if let Some(w) = &s.windows {
-                        'fragments: for (id, c) in &w.chapters {
-                            if !c.active || chapter.is_some_and(|v| v != id) {
-                                continue;
-                            }
-                            for f in c.fragments.values() {
-                                if !push(json!(f.reference), None)? {
-                                    break 'fragments;
-                                }
-                            }
-                        }
-                    }
-                }
-                "work" => {
-                    for (priority, index) in work {
-                        if !push(voice_work_item(&s, priority, index)?, None)? {
-                            break;
-                        }
-                    }
-                }
-                "events" => {
-                    let mut stmt=self.conn.prepare("SELECT event FROM book_events WHERE book_id=?1 AND cursor>?2 ORDER BY cursor")?;
-                    let mut rows =
-                        stmt.query(params![q.book_id, offset.min(i64::MAX as u64) as i64])?;
-                    while let Some(row) = rows.next()? {
-                        let raw: String = row.get(0)?;
-                        let mut event: Value = serde_json::from_str(&raw)?;
-                        // Rows are stored compactly; a page carries the complete event.
-                        if let Some(payload) = event.get_mut("payload") {
-                            expand_stored(payload, &s)?;
-                        }
-                        let cursor = field_u64(&event, "cursor")?;
-                        if !push(event, Some(cursor))? {
-                            break;
-                        }
-                    }
-                }
-                _ => {}
-            }
-            if q.collection != "events" && seen < offset {
-                return enforce(envelope(vec![], None, Some("cursor_ahead")), q.max_bytes);
-            }
-            enforce(envelope(items, has_more.then_some(last), None), q.max_bytes)
+            // A failure to load the reading is the answer, whatever came of it.
+            let page = self.page_of(&s, &q);
+            checked(&s, page)
         })();
         self.conn.execute_batch("ROLLBACK")?;
         result
+    }
+    fn page_of(&self, s: &BookState, q: &PageQuery) -> Result<Value> {
+        let initial = if q.collection == "events" {
+            s.compacted_through
+        } else {
+            0
+        };
+        let resolved = if s.revision == q.revision {
+            q.anchor_logical_utterance_id.as_ref().and_then(|anchor| {
+                s.utterances
+                    .iter()
+                    .filter(|u| {
+                        windows::covered(s, u)
+                            && q.chapter_id.as_deref().is_none_or(|id| id == u.chapter_id)
+                    })
+                    .position(|u| &u.logical_utterance_id == anchor)
+                    .map(|offset| offset as u64)
+            })
+        } else {
+            None
+        };
+        let offset = resolved
+            .or_else(|| q.cursor.as_ref().map(|c| c.offset))
+            .unwrap_or(initial);
+        let envelope = |items: Vec<Value>, next: Option<u64>, reset: Option<&str>| {
+            let cursor=next.map(|offset|json!({"book_id":q.book_id,"revision":s.revision,"collection":q.collection,"chapter_id":q.chapter_id,"offset":offset}));
+            let mut v = json!({"schema_version":1,"view_type":"conductor.book_page","book_id":q.book_id,"revision":s.revision,"collection":q.collection,"chapter_id":q.chapter_id,"items":items,"next_cursor":cursor,"has_more":next.is_some(),"reset_required":reset.is_some(),"reset_reason":reset});
+            if q.collection == "work" {
+                v["runnable"] = json!(runnable(s));
+            }
+            if reset.is_none() {
+                if let Some(offset) = resolved {
+                    v["resolved_cursor"] = json!({"book_id":q.book_id,"revision":s.revision,"collection":q.collection,"chapter_id":q.chapter_id,"offset":offset});
+                }
+            }
+            v
+        };
+        if s.revision != q.revision {
+            return enforce(
+                envelope(vec![], None, Some("revision_changed")),
+                q.max_bytes,
+            );
+        }
+        if q.anchor_logical_utterance_id.is_some() && resolved.is_none() {
+            return enforce(envelope(vec![], None, Some("anchor_missing")), q.max_bytes);
+        }
+        if q.collection == "events" && offset < s.compacted_through {
+            return enforce(
+                envelope(vec![], None, Some("events_compacted")),
+                q.max_bytes,
+            );
+        }
+        if q.collection == "events" && offset > s.event_cursor {
+            return enforce(envelope(vec![], None, Some("cursor_ahead")), q.max_bytes);
+        }
+        let chapter = q.chapter_id.as_deref();
+        // Collections that follow from the work view or the identity
+        // rules are derived once, then counted and paged from their rows.
+        let work = if q.collection == "work" {
+            work_rows(s, chapter)?
+        } else {
+            vec![]
+        };
+        let analysis = if q.collection.starts_with("analysis_") {
+            AnalysisView::of(s, self.store.as_ref())?
+        } else {
+            None
+        };
+        let (analysis_requests, analysis_ready) = analysis_rows(s, analysis.as_ref(), chapter);
+        let proposals = if q.collection == "identity_proposals" {
+            identity_proposals(s)
+        } else {
+            vec![]
+        };
+        let bindings = if q.collection == "candidate_bindings" {
+            cast_bindings(s)
+        } else {
+            vec![]
+        };
+        let total = match q.collection.as_str() {
+            "work" => work.len() as u64,
+            "analysis_requests" => analysis_requests.len() as u64,
+            "analysis_ready" => analysis_ready.len() as u64,
+            "identity_proposals" => proposals.len() as u64,
+            "candidate_bindings" => bindings.len() as u64,
+            _ => collection_count(s, &q.collection, chapter)?,
+        };
+        if q.collection != "events" && offset > total {
+            return enforce(envelope(vec![], None, Some("cursor_ahead")), q.max_bytes);
+        }
+        let mut items = vec![];
+        let mut seen = if resolved.is_some() { offset } else { 0 };
+        let mut last = offset;
+        let mut has_more = false;
+        // A candidate is fully preserved. Its exact metadata/cursor envelope
+        // is measured before acceptance; an oversized first row is an error.
+        let mut push = |row: Value, event_cursor: Option<u64>| -> Result<bool> {
+            let row_offset = event_cursor.unwrap_or(seen + 1);
+            if event_cursor.is_none() {
+                seen += 1;
+                if seen <= offset {
+                    return Ok(true);
+                }
+            }
+            if items.len() == q.max_items {
+                has_more = true;
+                return Ok(false);
+            }
+            items.push(row);
+            let remaining = if event_cursor.is_some() {
+                row_offset < s.event_cursor
+            } else {
+                seen < total
+            };
+            let test = envelope(items.clone(), remaining.then_some(row_offset), None);
+            if !fits(&test, q.max_bytes)? {
+                items.pop();
+                has_more = true;
+                if items.is_empty() {
+                    return Err(Error::domain(
+                        "resource_exhausted",
+                        "indivisible page row exceeds byte budget",
+                    ));
+                }
+                return Ok(false);
+            }
+            last = row_offset;
+            Ok(true)
+        };
+        match q.collection.as_str() {
+            "chapters" => {
+                if let Some(reading) = s.reading_facts() {
+                    for c in arr(reading.outline(), "chapters")? {
+                        let id = field_str(c, "chapter_id")?;
+                        if chapter.is_some_and(|v| v != id) {
+                            continue;
+                        }
+                        if !push(
+                            json!({"chapter_id":id,"title":c["title"].as_str().unwrap_or(""),"block_count":arr(c,"block_ids")?.len(),"selected":chapter_selected(s,id),"coverage":windows::coverage(s,id),"ready":windows::ready(s,id)}),
+                            None,
+                        )? {
+                            break;
+                        }
+                    }
+                }
+            }
+            "reading_blocks" => {
+                if let Some(reading) = s.reading_tree() {
+                    let reading = &*reading;
+                    'chapters: for c in arr(reading, "chapters")? {
+                        let id = field_str(c, "chapter_id")?;
+                        if chapter.is_some_and(|v| v != id) {
+                            continue;
+                        }
+                        for b in arr(c, "block_ids")? {
+                            let block = arr(reading, "blocks")?
+                                .iter()
+                                .find(|v| v["block_id"] == *b)
+                                .ok_or_else(|| {
+                                    Error::domain("invalid_reading", "chapter block absent")
+                                })?;
+                            let maps = arr(reading, "source_map")?
+                                .iter()
+                                .filter(|m| m["block_id"] == *b)
+                                .collect::<Vec<_>>();
+                            if !push(
+                                json!({"chapter_id":id,"block":block,"source_map":maps}),
+                                None,
+                            )? {
+                                break 'chapters;
+                            }
+                        }
+                    }
+                }
+            }
+            "utterances" | "readiness" => {
+                for u in s
+                    .utterances
+                    .iter()
+                    .filter(|u| {
+                        windows::covered(s, u) && chapter.is_none_or(|id| id == u.chapter_id)
+                    })
+                    .skip(if resolved.is_some() {
+                        offset as usize
+                    } else {
+                        0
+                    })
+                {
+                    let v = if q.collection == "utterances" {
+                        json!({"utterance":u,"script":windows::effective(s,u)?,"ordinal":windows::ordinal(s,u)})
+                    } else {
+                        readiness(s, u)
+                    };
+                    if !push(v, None)? {
+                        break;
+                    }
+                }
+            }
+            "characters" => {
+                for (id, c) in &s.characters {
+                    if !push(json!({"logical_character_id":id,"character":c}), None)? {
+                        break;
+                    }
+                }
+            }
+            // The exact cast_snapshot.bindings rows: by candidate id in a
+            // book that is not switched, by candidate and analysis in a
+            // switched one.
+            "candidate_bindings" => {
+                for binding in bindings {
+                    if !push(binding, None)? {
+                        break;
+                    }
+                }
+            }
+            "identity_proposals" => {
+                for proposal in proposals {
+                    if !push(proposal, None)? {
+                        break;
+                    }
+                }
+            }
+            // The rows of the work view's analysis.requests, each complete
+            // with its grants, and of analysis.ready.
+            "analysis_requests" => {
+                if let Some(analysis) = &analysis {
+                    for request in analysis_requests {
+                        if !push(json!(analysis.request(request, self.store.as_ref())?), None)? {
+                            break;
+                        }
+                    }
+                }
+            }
+            "analysis_ready" => {
+                for ready in analysis_ready {
+                    if !push(json!(ready), None)? {
+                        break;
+                    }
+                }
+            }
+            "corrections" => {
+                for c in &s.corrections {
+                    if !push(serde_json::to_value(c)?, None)? {
+                        break;
+                    }
+                }
+            }
+            "accepted_artifacts" => {
+                for r in &s.accepted_artifacts {
+                    if !push(json!(r), None)? {
+                        break;
+                    }
+                }
+            }
+            "fragments" => {
+                if let Some(w) = &s.windows {
+                    'fragments: for (id, c) in &w.chapters {
+                        if !c.active || chapter.is_some_and(|v| v != id) {
+                            continue;
+                        }
+                        for f in c.fragments.values() {
+                            if !push(json!(f.reference), None)? {
+                                break 'fragments;
+                            }
+                        }
+                    }
+                }
+            }
+            "work" => {
+                for (priority, index) in work {
+                    if !push(voice_work_item(s, priority, index)?, None)? {
+                        break;
+                    }
+                }
+            }
+            "events" => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT event FROM book_events WHERE book_id=?1 AND cursor>?2 ORDER BY cursor",
+                )?;
+                let mut rows =
+                    stmt.query(params![q.book_id, offset.min(i64::MAX as u64) as i64])?;
+                while let Some(row) = rows.next()? {
+                    let raw: String = row.get(0)?;
+                    let mut event: Value = serde_json::from_str(&raw)?;
+                    // Rows are stored compactly; a page carries the complete event.
+                    if let Some(payload) = event.get_mut("payload") {
+                        expand_stored(payload, s)?;
+                    }
+                    let cursor = field_u64(&event, "cursor")?;
+                    if !push(event, Some(cursor))? {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+        if q.collection != "events" && seen < offset {
+            return enforce(envelope(vec![], None, Some("cursor_ahead")), q.max_bytes);
+        }
+        enforce(envelope(items, has_more.then_some(last), None), q.max_bytes)
     }
     pub fn command_bounded(&mut self, command: BookCommand, max_bytes: usize) -> Result<Value> {
         budget(max_bytes)?;

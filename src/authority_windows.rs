@@ -176,10 +176,9 @@ pub(super) fn accept_cast(
 ) -> Result<Value> {
     // One command-local cache of verified inputs, borrowing the loaded reading
     // instead of reading it again.
-    let mut anchor_inputs = AnchorInputs::seeded(
-        store,
-        state.reading_book.as_ref().zip(state.reading.as_ref()),
-    );
+    let seed = state.loaded_reading_tree();
+    let mut anchor_inputs =
+        AnchorInputs::seeded(store, state.reading_book.as_ref().zip(seed.as_deref()));
     let docs = register::Docs::new(&mut anchor_inputs);
     let docs = &docs;
     let mut seen = BTreeSet::new();
@@ -708,19 +707,27 @@ pub(super) fn adopt(
         max_script_bytes: 131072,
     };
     payload.validate()?;
+    // Planning reads the accepted reading (the manifest's, checked above):
+    // verification keeps the tree it checks, or borrows one already loaded.
     let keep = BTreeSet::from([
         m.script.clone(),
+        m.inputs.reading_book.clone(),
         m.inputs.segmentation.clone(),
         m.inputs.attribution.clone(),
         m.inputs.voice_assignment.clone(),
     ]);
+    let seed = s.loaded_reading_tree();
     let mut docs = verified_inputs(
         store,
         &doc,
         &p.input_artifacts,
         &keep,
-        s.reading_book.as_ref().zip(s.reading.as_ref()),
+        s.reading_book.as_ref().zip(seed.as_deref()),
     )?;
+    let reading = docs
+        .remove(&m.inputs.reading_book)
+        .ok_or_else(|| Error::domain("reading_required", "reading required"))?;
+    s.reading.give(reading.clone());
     let script = docs
         .remove(&m.script)
         .ok_or_else(|| Error::domain("invalid_window", "missing Script"))?;
@@ -739,9 +746,7 @@ pub(super) fn adopt(
     };
     let output = plan_window(
         &payload,
-        s.reading
-            .as_ref()
-            .ok_or_else(|| Error::domain("reading_required", "reading required"))?,
+        &reading,
         get(&m.inputs.segmentation)?,
         get(&m.inputs.attribution)?,
         get(&m.inputs.voice_assignment)?,
@@ -934,8 +939,8 @@ fn result(reference: &ArtifactRef, m: &Manifest, c: &Chapter, added: u64) -> Val
 }
 fn sort(s: &mut BookState) -> Result<()> {
     let mut order = BTreeMap::new();
-    if let Some(reading) = &s.reading {
-        for (ci, c) in arr(reading, "chapters")?.iter().enumerate() {
+    if let Some(reading) = s.reading_facts() {
+        for (ci, c) in arr(reading.outline(), "chapters")?.iter().enumerate() {
             for (bi, b) in arr(c, "block_ids")?.iter().enumerate() {
                 if let Some(b) = b.as_str() {
                     order.insert(

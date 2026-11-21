@@ -5,6 +5,9 @@
 use super::*;
 fn legacy_snapshot(s: &BookState) -> Result<Value> {
     let mut value = serde_json::to_value(s)?;
+    // From 1.4.2 the state does not serialize its reading: the snapshot
+    // carries it where the serialized state did.
+    value["reading"] = s.reading_tree().map_or(Value::Null, |tree| (*tree).clone());
     value.as_object_mut().unwrap().remove("pending_chapter_id");
     value
         .as_object_mut()
@@ -115,7 +118,7 @@ fn state(variant: usize) -> BookState {
         deep = json!({"depth":depth,"unrecognized_metadata":deep});
     }
     let texts = ["Alpha.", "Élodie 😀.\u{0000}", "Gamma."];
-    s.reading = Some(
+    s.set_reading(
         json!({"schema_id":"whisperbook.reading_book","schema_version":1,"language":"fr","raw_book":r("raw_book"),"chapters":[{"chapter_id":"c1","title":"One","block_ids":["b0","b1"]},{"chapter_id":"c2","title":"Deux","block_ids":["b2"]}],"blocks":texts.iter().enumerate().map(|(i,text)|json!({"block_id":format!("b{i}"),"text":text,"role":"narration","source_ranges":[{"start":0,"end":text.len()}]})).collect::<Vec<_>>(),"source_map":[],"coverage":{"status":"partial"},"deep_extension":deep}),
     );
     s.profile = json!({"adapter_id":"voice-fixture","adapter_version":"1.0.0","settings":{"nested":[null,true,3]}});
@@ -209,7 +212,11 @@ fn full_observation_and_c_boundary_match_frozen_bytes_for_every_cursor_case() {
         let path = dir.path().join("book.db");
         let conductor = Conductor::open(&path).unwrap();
         let s = state(variant);
-        let persisted = serde_json::to_string(&s).unwrap();
+        // Stored as an earlier version stored it, the reading inline: these
+        // states name no reading the (absent) store holds.
+        let mut stored = serde_json::to_value(&s).unwrap();
+        stored["reading"] = s.reading_tree().map_or(Value::Null, |tree| (*tree).clone());
+        let persisted = serde_json::to_string(&stored).unwrap();
         conductor
             .conn
             .execute(

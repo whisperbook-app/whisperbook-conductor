@@ -1,17 +1,20 @@
 //! Durable book decisions. Execution attempts, leases and worker ownership live in hosts.
 pub mod plan;
+mod reading;
 mod register;
 use crate::{
     artifact::{key, ArtifactRef, Store},
     planner::TextRange,
     Error, Result,
 };
+use reading::ReadingFacts;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    sync::Arc,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -149,7 +152,16 @@ pub struct BookState {
     pub profile: Value,
     pub accepted_artifacts: Vec<ArtifactRef>,
     pub reading_book: Option<ArtifactRef>,
-    pub reading: Option<Value>,
+    /// The accepted reading, kept out of the stored state
+    /// (src/authority/reading.rs): `reading_book` names it, and the database
+    /// keeps its bytes in `book_readings`. Only a reading an earlier version
+    /// stored inline, and that is not yet kept there, is written here.
+    #[serde(
+        default,
+        skip_serializing_if = "reading::ReadingSlot::not_inline",
+        deserialize_with = "reading::inline"
+    )]
+    reading: reading::ReadingSlot,
     pub cast_proposal: Option<ArtifactRef>,
     pub cast_revision: u64,
     pub candidate_proposals: BTreeMap<String, ArtifactRef>,
@@ -223,7 +235,7 @@ impl BookState {
             profile: Value::Null,
             accepted_artifacts: vec![],
             reading_book: None,
-            reading: None,
+            reading: reading::ReadingSlot::default(),
             cast_proposal: None,
             cast_revision: 0,
             candidate_proposals: BTreeMap::new(),
@@ -256,6 +268,48 @@ impl BookState {
         }
     }
 }
+impl BookState {
+    /// A reading is accepted.
+    pub(crate) fn has_reading(&self) -> bool {
+        self.reading.present(self.reading_book.as_ref())
+    }
+    /// The accepted reading's tree, decoded on first use. None without a
+    /// reading, or when loading it fails: the entry point then returns that
+    /// failure (`reading_failure`).
+    pub(crate) fn reading_tree(&self) -> Option<Arc<Value>> {
+        self.reading.tree(self.reading_book.as_ref())
+    }
+    /// What the frequent paths read of the accepted reading, without its tree.
+    pub(crate) fn reading_facts(&self) -> Option<Arc<ReadingFacts>> {
+        self.reading.facts(self.reading_book.as_ref())
+    }
+    /// The tree when it is already decoded, never loading it: a seed for
+    /// verification, which decodes fresh bytes itself otherwise.
+    pub(crate) fn loaded_reading_tree(&self) -> Option<Arc<Value>> {
+        self.reading.loaded_tree()
+    }
+    /// The first failure to load the accepted reading, if any.
+    pub(crate) fn reading_failure(&self) -> Option<Error> {
+        self.reading.take_failure()
+    }
+    /// A reading held in memory only (tests build states this way).
+    #[cfg(test)]
+    pub(crate) fn set_reading(&mut self, tree: Value) {
+        self.reading.set(tree);
+    }
+    #[cfg(test)]
+    pub(crate) fn reading_tree_mut(&mut self) -> Option<&mut Value> {
+        let reference = self.reading_book.clone();
+        self.reading.tree_mut(reference.as_ref())
+    }
+}
+/// The result of an entry point, or the failure to load the reading it met.
+fn checked<T>(state: &BookState, result: Result<T>) -> Result<T> {
+    match state.reading_failure() {
+        Some(failure) => Err(failure),
+        None => result,
+    }
+}
 pub struct Conductor {
     conn: Connection,
     store: Option<Store>,
@@ -274,6 +328,7 @@ impl Conductor {
             CREATE TABLE IF NOT EXISTS books(book_id TEXT PRIMARY KEY,state TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS receipts(command_id TEXT PRIMARY KEY,command_hash TEXT NOT NULL,receipt TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS book_events(book_id TEXT NOT NULL,cursor INTEGER NOT NULL,event TEXT NOT NULL,PRIMARY KEY(book_id,cursor));")?;
+        conn.execute_batch(reading::TABLE)?;
         Ok(Self { conn, store })
     }
     pub fn command(&mut self, command: BookCommand) -> Result<CommandReceipt> {
@@ -335,6 +390,9 @@ impl Conductor {
             .map(|s| serde_json::from_str(&s))
             .transpose()?
             .unwrap_or_else(|| BookState::new(&command.book_id));
+        state
+            .reading
+            .attach(store.as_ref(), tx.path(), &command.book_id);
         // The database row remains unchanged until apply succeeds. Retain only
         // the original receipt metadata for rejection; a rejected local state
         // is discarded, so rollback needs no second copy of the reading DOM.
@@ -367,6 +425,11 @@ impl Conductor {
                 }
             })
         };
+        // A reading that could not be loaded fails the call, not the
+        // command: no receipt, and the transaction is rolled back.
+        if let Some(failure) = state.reading_failure() {
+            return Err(failure);
+        }
         let mut stored_result = Value::Null;
         let (accepted, result, error) = match outcome {
             Ok(mut result) => {
@@ -395,6 +458,29 @@ impl Conductor {
                         "DELETE FROM book_events WHERE book_id=?1 AND cursor<=?2",
                         params![state.book_id, state.compacted_through as i64],
                     )?;
+                }
+                // The database keeps the accepted reading once per book, apart
+                // from the state (src/authority/reading.rs).
+                if let Some(reference) = state.reading_book.clone() {
+                    let kept: Option<String> = tx
+                        .query_row(
+                            "SELECT sha256 FROM book_readings WHERE book_id=?1",
+                            [&state.book_id],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    if kept.as_deref() == Some(reference.sha256.as_str()) {
+                        state.reading.drop_inline();
+                    } else if let Some(bytes) = state.reading.stored_bytes(&reference) {
+                        tx.execute("INSERT INTO book_readings(book_id,sha256,reading) VALUES(?1,?2,?3) ON CONFLICT(book_id) DO UPDATE SET sha256=excluded.sha256,reading=excluded.reading",params![state.book_id,reference.sha256,bytes])?;
+                        state.reading.drop_inline();
+                    } else if !state.reading.inline() {
+                        // Never store a state whose reading is nowhere.
+                        return Err(Error::domain(
+                            "artifact_integrity",
+                            "the accepted reading's bytes are unavailable",
+                        ));
+                    }
                 }
                 tx.execute("INSERT INTO books(book_id,state) VALUES(?1,?2) ON CONFLICT(book_id) DO UPDATE SET state=excluded.state",params![state.book_id,serde_json::to_string(&state)?])?;
                 (true, result, None)
@@ -441,7 +527,7 @@ impl Conductor {
         // A read transaction keeps the snapshot and events from one database version.
         self.conn.execute_batch("BEGIN DEFERRED")?;
         let result = (|| {
-            let state = self.load(book_id)?;
+            let mut state = self.load(book_id)?;
             if state.windows.is_some() {
                 return Err(Error::domain(
                     "unsupported_window_reader",
@@ -468,9 +554,11 @@ impl Conductor {
                 .collect::<Result<Vec<_>>>()?
             };
             let event_cursor = state.event_cursor;
+            let snapshot = snapshot(&mut state);
+            let snapshot = checked(&state, snapshot)?;
             Ok(Observation {
                 schema_version: 1,
-                snapshot: snapshot(state)?,
+                snapshot,
                 events,
                 cursor: event_cursor,
                 reset_required: reset,
@@ -487,7 +575,8 @@ impl Conductor {
                 "window books require page(work)",
             ));
         }
-        work_view(&state, self.store.as_ref())
+        let view = work_view(&state, self.store.as_ref());
+        checked(&state, view)
     }
     fn load(&self, book_id: &str) -> Result<BookState> {
         let raw: Option<String> = self
@@ -496,8 +585,12 @@ impl Conductor {
                 r.get(0)
             })
             .optional()?;
-        serde_json::from_str(&raw.ok_or_else(|| Error::domain("book_not_found", book_id))?)
-            .map_err(Into::into)
+        let mut state: BookState =
+            serde_json::from_str(&raw.ok_or_else(|| Error::domain("book_not_found", book_id))?)?;
+        state
+            .reading
+            .attach(self.store.as_ref(), self.conn.path(), book_id);
+        Ok(state)
     }
 }
 
@@ -799,11 +892,12 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             grants.extend(p.artifacts.clone());
             let s = store_required(store)?;
             let mut documents = vec![];
+            let seed = state.loaded_reading_tree();
             let mut verification = crate::artifact::VerificationSession::seeded(
                 s,
                 &grants,
                 &p.artifacts,
-                state.reading_book.as_ref().zip(state.reading.as_ref()),
+                state.reading_book.as_ref().zip(seed.as_deref()),
             );
             for r in &p.artifacts {
                 let doc = if let Some((_, doc)) = documents.iter().find(|(known, _)| *known == r) {
@@ -965,9 +1059,8 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             let mut anchor_inputs = AnchorInputs::seeded(st, None);
             let docs = register::Docs::new(&mut anchor_inputs);
             let placer = state
-                .reading
-                .as_ref()
-                .map(|reading| register::Placer::new(reading, &docs))
+                .reading_tree()
+                .map(|reading| register::Placer::new(&reading, &docs))
                 .transpose()?;
             let mut seen = BTreeSet::new();
             for binding in p.characters {
@@ -1356,15 +1449,13 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
         }
         "set_chapter_selection" => {
             let p: ChapterSelection = decode(&cmd.payload)?;
-            let chapters = arr(
-                state.reading.as_ref().ok_or_else(|| {
-                    Error::domain(
-                        "reading_required",
-                        "accept reading before chapter selection",
-                    )
-                })?,
-                "chapters",
-            )?;
+            let facts = state.reading_facts().ok_or_else(|| {
+                Error::domain(
+                    "reading_required",
+                    "accept reading before chapter selection",
+                )
+            })?;
+            let chapters = arr(facts.outline(), "chapters")?;
             let mut seen = BTreeSet::new();
             for id in &p.chapter_ids {
                 if id.is_empty()
@@ -1924,8 +2015,8 @@ fn accept_reading(
     if s.source_text.is_none() {
         s.source_text = Some(source_text);
     }
+    s.reading.accept(&r, doc);
     s.reading_book = Some(r);
-    s.reading = Some(doc);
     // Positions, and the slices version-2 evidence must match, may have changed.
     if s.character_identity {
         s.identity.stale = true;
@@ -1981,7 +2072,7 @@ fn accept_script(
             "whole Script cannot replace window coverage",
         ));
     }
-    if s.reading.is_none() {
+    if !s.has_reading() {
         return Err(Error::domain(
             "reading_required",
             "accept reading before script",
@@ -1994,7 +2085,10 @@ fn accept_script(
         s.identity.stale = true;
         register::ensure_fresh(s, store)?;
     }
-    let reading = s.reading.as_ref().expect("checked");
+    let reading_tree = s
+        .reading_tree()
+        .ok_or_else(|| Error::domain("reading_required", "accept reading before script"))?;
+    let reading = &*reading_tree;
     let blocks: BTreeMap<&str, &Value> = arr(reading, "blocks")?
         .iter()
         .map(|v| Ok((field_str(v, "block_id")?, v)))
@@ -2220,9 +2314,9 @@ fn validate_anchor_text(a: &Anchor, text: &str) -> Result<()> {
 }
 fn place(s: &BookState, a: &Anchor, store: &Store) -> Result<Placement> {
     let reading = s
-        .reading
-        .as_ref()
+        .reading_tree()
         .ok_or_else(|| Error::domain("reading_required", "accept reading before correction"))?;
+    let reading = &*reading;
     let mut direct_matches = vec![];
     let mut quote_matches = vec![];
     let raw_ref: ArtifactRef = decode(&reading["raw_book"])?;
@@ -2484,18 +2578,13 @@ fn apply_correction(
     Ok(affected)
 }
 fn apply_chapter_selection(s: &mut BookState) {
+    let facts = s.reading_facts();
     for u in &mut s.utterances {
-        let mut passage_included = s
-            .reading
+        // The first block with the passage's id decides, by its role.
+        let mut passage_included = facts
             .as_ref()
-            .and_then(|r| r["blocks"].as_array())
-            .and_then(|blocks| blocks.iter().find(|b| b["block_id"] == u.block_id))
-            .is_none_or(|block| {
-                !matches!(
-                    block["role"].as_str(),
-                    Some("heading" | "note" | "furniture")
-                )
-            });
+            .and_then(|f| f.first_spoken(&u.block_id))
+            .unwrap_or(true);
         for r in s.corrections.iter().filter(|r| {
             r.active && r.correction.kind == "inclusion" && r.placement.status == "attached"
         }) {
@@ -2623,13 +2712,12 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
     if s.scripts.is_empty() && s.windows.is_none() {
         return Ok(());
     }
-    let reading_base = s
-        .reading
-        .as_ref()
+    let facts = s
+        .reading_facts()
         .ok_or_else(|| Error::domain("reading_required", "reading required for projection"))?;
     // A window book over a version-1 reading keeps the projection of 1.1.0.
-    let plain_text = s.windows.is_some() && reading_base["schema_version"] == 1;
-    let book_language = reading_base["language"]
+    let plain_text = s.windows.is_some() && facts.outline()["schema_version"] == 1;
+    let book_language = facts.outline()["language"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
@@ -2660,19 +2748,20 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
         }
     }
     let mut reading = if edits.is_empty() {
-        // Preserve malformed-state checks without cloning the book or walking
-        // mutable text/source-map projections for a no-op text overlay.
-        for block in reading_base["blocks"]
-            .as_array()
-            .ok_or_else(|| Error::domain("invalid_artifact", "missing reading blocks"))?
-        {
-            field_str(block, "block_id")?;
+        // Preserve malformed-state checks without the reading's tree, without
+        // cloning the book or walking mutable text/source-map projections for
+        // a no-op text overlay.
+        if let Some(error) = facts.block_ids_error() {
+            return Err(error);
         }
         None
     } else {
         #[cfg(test)]
         READING_PROJECTION_CLONES.with(|count| count.set(count.get() + 1));
-        Some(reading_base.clone())
+        let reading_base = s
+            .reading_tree()
+            .ok_or_else(|| Error::domain("reading_required", "reading required for projection"))?;
+        Some((*reading_base).clone())
     };
     if let Some(reading) = reading.as_mut() {
         for block in reading["blocks"]
@@ -2879,9 +2968,9 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
     Ok(())
 }
 fn reading_chapter_ids(s: &BookState) -> Vec<String> {
-    s.reading
+    s.reading_facts()
         .as_ref()
-        .and_then(|r| r["chapters"].as_array())
+        .and_then(|r| r.outline()["chapters"].as_array())
         .into_iter()
         .flatten()
         .filter_map(|c| c["chapter_id"].as_str().map(str::to_owned))
@@ -2911,10 +3000,10 @@ fn chapter_waits_for_script(s: &BookState, chapter: &str) -> bool {
             return false;
         }
     }
-    let Some(reading) = &s.reading else {
+    let Some(facts) = s.reading_facts() else {
         return false;
     };
-    let Some(chapter) = reading["chapters"]
+    let Some(chapter) = facts.outline()["chapters"]
         .as_array()
         .and_then(|chapters| chapters.iter().find(|c| c["chapter_id"] == chapter))
     else {
@@ -2935,16 +3024,8 @@ fn chapter_waits_for_script(s: &BookState, chapter: &str) -> bool {
                         .as_ref()
                         .is_some_and(|block| id == block)
             });
-            included_explicitly
-                || reading["blocks"].as_array().is_some_and(|blocks| {
-                    blocks.iter().any(|block| {
-                        block["block_id"] == *id
-                            && !matches!(
-                                block["role"].as_str(),
-                                Some("heading" | "note" | "furniture")
-                            )
-                    })
-                })
+            // Block ids are strings: a block with this id read aloud by its role.
+            included_explicitly || id.as_str().is_some_and(|id| facts.any_spoken(id))
         })
 }
 /// Where playback goes on from its marks while it holds no line.
@@ -3196,11 +3277,12 @@ fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
     }
     let take = crate::validation::json(store, &p.take, "whisperbook.take", &p.input_artifacts)?;
     crate::validation::take(&take)?;
+    let seed = s.loaded_reading_tree();
     let mut verification = crate::artifact::VerificationSession::seeded(
         store,
         &p.input_artifacts,
         &[],
-        s.reading_book.as_ref().zip(s.reading.as_ref()),
+        s.reading_book.as_ref().zip(seed.as_deref()),
     );
     verification.closure(&take)?;
     let render_ref: ArtifactRef = decode(&take["render_request"])?;
@@ -3529,7 +3611,8 @@ fn voice_work_item(s: &BookState, priority: u64, index: usize) -> Result<Value> 
 fn book_voice_policy(s: &BookState) -> Result<Option<crate::language::VoiceLanguagePolicy>> {
     if s.windows.is_some()
         && s.voice_capabilities.is_none()
-        && s.reading.as_ref().is_none_or(|r| r["schema_version"] != 2)
+        && s.reading_facts()
+            .is_none_or(|r| r.outline()["schema_version"] != 2)
     {
         return Ok(None);
     }
@@ -3582,11 +3665,15 @@ fn recorded_voice_languages(s: &BookState) -> Option<Vec<String>> {
 /// The book-voice language policy of the accepted reading, if any.
 fn voice_policy(s: &BookState) -> Result<Option<crate::language::VoiceLanguagePolicy>> {
     // A legacy accepted reading without a book language has no policy.
-    let Some(reading) = s.reading.as_ref().filter(|r| r["language"].is_string()) else {
+    let Some(facts) = s
+        .reading_facts()
+        .filter(|r| r.outline()["language"].is_string())
+    else {
         return Ok(None);
     };
-    let mut policy = crate::language::voice_language_policy(
-        reading,
+    let mut policy = reading_voice_policy(
+        s,
+        &facts,
         recorded_voice_languages(s).as_deref(),
         &s.scripts,
     )?;
@@ -3604,15 +3691,44 @@ fn read_as_rule(s: &BookState) -> Result<Option<crate::language::ReadAs>> {
     if s.windows.is_some() && s.voice_capabilities.is_none() {
         return Ok(None);
     }
-    let Some(reading) = s.reading.as_ref().filter(|r| r["language"].is_string()) else {
+    let Some(facts) = s
+        .reading_facts()
+        .filter(|r| r.outline()["language"].is_string())
+    else {
         return Ok(None);
     };
-    Ok(crate::language::voice_language_policy(
-        reading,
+    Ok(reading_voice_policy(
+        s,
+        &facts,
         recorded_voice_languages(s).as_deref(),
         &BTreeMap::new(),
     )?
     .read_as_rule())
+}
+/// `language::voice_language_policy` of the accepted reading, from its facts;
+/// from its tree only when its languages are not among them (reading them
+/// failed, and the tree gives that error).
+fn reading_voice_policy(
+    s: &BookState,
+    facts: &ReadingFacts,
+    voice_languages: Option<&[String]>,
+    scripts: &BTreeMap<String, Value>,
+) -> Result<crate::language::VoiceLanguagePolicy> {
+    match facts.text_languages() {
+        Some(languages) => crate::language::voice_language_policy_of(
+            facts.outline(),
+            languages,
+            voice_languages,
+            scripts,
+        ),
+        None => crate::language::voice_language_policy(
+            &*s.reading_tree().ok_or_else(|| {
+                Error::domain("reading_required", "reading required for languages")
+            })?,
+            voice_languages,
+            scripts,
+        ),
+    }
 }
 /// Runner for the pure analysis planner: current wanted Cast analysis, if a
 /// Cast processor is pinned and a reading is accepted.
@@ -3620,11 +3736,13 @@ fn analysis_plan(
     s: &BookState,
     store: Option<&Store>,
 ) -> Result<Option<(crate::analysis::AnalysisPlan, crate::analysis::ModeDecision)>> {
-    let (Some(cast), Some(reading_ref), Some(reading)) =
-        (&s.cast_processor, &s.reading_book, &s.reading)
-    else {
+    let (Some(cast), Some(reading_ref)) = (&s.cast_processor, &s.reading_book) else {
         return Ok(None);
     };
+    let Some(reading) = s.reading_tree() else {
+        return Ok(None);
+    };
+    let reading = &*reading;
     // A processor pinned before capabilities were validated plans nothing.
     let Ok(caps) = crate::capabilities::Capabilities::parse(&cast.capabilities) else {
         return Ok(None);
@@ -3791,9 +3909,8 @@ const CAST_OPERATIONS: [&str; 4] = [
     "cast.attribute",
 ];
 fn reading_version(s: &BookState) -> u64 {
-    s.reading
-        .as_ref()
-        .and_then(|r| r["schema_version"].as_u64())
+    s.reading_facts()
+        .and_then(|r| r.outline()["schema_version"].as_u64())
         .unwrap_or(1)
 }
 fn set_cast_processor(s: &mut BookState, p: CastProcessor) -> Result<Value> {
@@ -3816,10 +3933,10 @@ fn adopt_analysis(s: &mut BookState, p: AdoptAnalysis, store: &Store) -> Result<
     })?;
     let document = store.json(&p.output, &p.input_artifacts)?;
     store.verify_closure(&document, &p.input_artifacts)?;
-    let (reading_ref, reading) = (
-        s.reading_book.as_ref().expect("planned"),
-        s.reading.as_ref().expect("planned"),
-    );
+    let reading = s
+        .reading_tree()
+        .ok_or_else(|| Error::domain("reading_required", "reading required for analysis"))?;
+    let (reading_ref, reading) = (s.reading_book.as_ref().expect("planned"), &*reading);
     match crate::analysis::adoption_decision(
         &plan,
         reading_ref,
@@ -4028,31 +4145,18 @@ fn placement_current(s: &BookState, u: &Utterance) -> bool {
     if !windows::covered(s, u) {
         return false;
     }
-    let Some(reading) = &s.reading else {
+    let Some(facts) = s.reading_facts() else {
         return false;
     };
-    let in_chapter = reading["chapters"].as_array().is_some_and(|chapters| {
-        chapters.iter().any(|c| {
-            c["chapter_id"] == u.chapter_id
-                && c["block_ids"]
-                    .as_array()
-                    .is_some_and(|ids| ids.iter().any(|id| id == &u.block_id))
-        })
-    });
-    in_chapter
-        && reading["blocks"].as_array().is_some_and(|blocks| {
-            blocks.iter().any(|b| {
-                b["block_id"] == u.block_id
-                    && b["text"].as_str().is_some_and(|text| {
-                        u.range.slice(text).ok() == Some(u.original_text.as_str())
-                    })
-            })
-        })
+    // Some chapter with its id lists its block, and some block with that id
+    // still holds its original text at its range.
+    facts.in_chapter(&u.chapter_id, &u.block_id)
+        && facts.text_at(&u.block_id, &u.range, &u.original_text)
 }
-fn snapshot(mut state: BookState) -> Result<Value> {
+fn snapshot(state: &mut BookState) -> Result<Value> {
     // Derive placements from the unchanged accepted state before taking any
     // owned DOMs. The full public snapshot retains every original field.
-    let s = &state;
+    let s = &*state;
     let cast = cast_snapshot(s);
     let cast_ref = crate::artifact::reference(&cast)?;
     // A switched book: the merge proposals the listener may see now (reached,
@@ -4126,10 +4230,14 @@ fn snapshot(mut state: BookState) -> Result<Value> {
     // serde_json::to_value serializes by reference even for an owned input.
     // Take the large pre-existing DOMs first and move them into the result;
     // leave serialization of the remaining typed state unchanged.
-    let reading = state.reading.take().unwrap_or(Value::Null);
+    let reading_book = state.reading_book.clone();
+    let reading = state
+        .reading
+        .take_tree(reading_book.as_ref())
+        .unwrap_or(Value::Null);
     let script = state.script.take().unwrap_or(Value::Null);
     let scripts = std::mem::take(&mut state.scripts);
-    let mut value = serde_json::to_value(state)?;
+    let mut value = serde_json::to_value(&*state)?;
     let object = value.as_object_mut().unwrap();
     object.remove("pending_chapter_id");
     object.remove("completed_through_chapter_id");

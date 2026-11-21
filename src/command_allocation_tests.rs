@@ -48,6 +48,10 @@ fn legacy_command(authority: &mut Conductor, command: BookCommand) -> Result<Com
         .map(|s| serde_json::from_str(&s))
         .transpose()?
         .unwrap_or_else(|| BookState::new(&command.book_id));
+    // From 1.4.2 the reading is loaded from the store when a command needs it.
+    state
+        .reading
+        .attach(store.as_ref(), tx.path(), &command.book_id);
     let mut candidate = state.clone();
     let outcome = if !existed && command.command_type != "open_book" {
         Err(Error::domain("book_not_found", "open_book is required"))
@@ -204,7 +208,7 @@ fn owned_command_matches_frozen_actor_success_rejection_late_failure_and_replay(
     seed.source_snapshot = Some(source.clone());
     seed.source_text = Some(source_bytes);
     seed.reading_book = Some(reading.clone());
-    seed.reading = Some(reading_doc);
+    seed.set_reading(reading_doc);
     seed.accepted_artifacts = vec![reading];
     seed.profile = json!({"profile_id":"external-native-v1","adapter_id":"whisperbook-voice","adapter_version":"0.1.0","model_assets":[],"settings":{}});
     seed.cast_revision = 2;

@@ -504,10 +504,10 @@ fn resolve_uncached(
     })?;
     let reading = if mentions_ref.schema_version == 2 {
         // Version-2 mentions name a chapter slice, never a reading_book.
-        let (Some(current), Some(reading_ref)) = (s.reading.as_ref(), s.reading_book.as_ref())
-        else {
+        let (Some(current), Some(reading_ref)) = (s.reading_tree(), s.reading_book.as_ref()) else {
             return Ok(None);
         };
+        let current = &*current;
         let binds = *docs
             .binds
             .borrow_mut()
@@ -883,10 +883,10 @@ pub(super) fn convert(s: &mut BookState, store: Option<&Store>) -> Result<()> {
         .filter(|c| !NOT_CHARACTERS.contains(&c.logical_character_id.as_str()))
         .filter(|c| !c.anchors.is_empty())
         .collect::<Vec<_>>();
-    if let Some(reading) = s.reading.as_ref().filter(|_| accepted.len() > 1) {
+    if let Some(reading) = (accepted.len() > 1).then(|| s.reading_tree()).flatten() {
         let mut inputs = AnchorInputs::seeded(super::store_required(store)?, None);
         let docs = Docs::new(&mut inputs);
-        let placer = Placer::new(reading, &docs)?;
+        let placer = Placer::new(&reading, &docs)?;
         let lines = accepted
             .iter()
             .map(|c| c.anchors.iter().map(|a| placer.anchor(a)).collect())
@@ -1054,7 +1054,7 @@ pub(super) fn ensure_fresh(s: &mut BookState, store: &Store) -> Result<()> {
 /// accepted Scripts use, the derived identities and the merge proposals.
 pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
     s.identity.stale = false;
-    let Some(reading) = s.reading.clone() else {
+    let Some(reading) = s.reading_tree() else {
         s.identity.speakers.clear();
         s.identity.derived.clear();
         s.identity.proposals.clear();
@@ -1787,8 +1787,8 @@ pub(super) fn publish_labels(s: &mut BookState, id: &str) -> bool {
 /// Where a heard line ends in the reading: found through its own chapter,
 /// so the cost is that chapter's blocks, not the book's.
 fn utterance_end(s: &BookState, u: &Utterance) -> Option<Position> {
-    let reading = s.reading.as_ref()?;
-    let chapters = reading["chapters"].as_array()?;
+    let reading = s.reading_facts()?;
+    let chapters = reading.outline()["chapters"].as_array()?;
     let chapter = chapters
         .iter()
         .position(|c| c["chapter_id"].as_str() == Some(u.chapter_id.as_str()))?;
@@ -1818,8 +1818,7 @@ pub(super) fn promote(s: &mut BookState, id: &str, reason: &str, store: &Store) 
         .cloned()
         .ok_or_else(|| Error::domain("unknown_character", id))?;
     let reading = s
-        .reading
-        .clone()
+        .reading_tree()
         .ok_or_else(|| Error::domain("reading_required", "accept a reading first"))?;
     let mut inputs = AnchorInputs::seeded(store, None);
     let docs = Docs::new(&mut inputs);
@@ -1926,10 +1925,10 @@ pub(super) fn accept_for_listener(
 /// party shows its published labels, a derived one only the labels its
 /// reached lines name; evidence is only reached lines.
 pub(super) fn visible_proposals(s: &BookState) -> Vec<Value> {
-    let Some(reading) = &s.reading else {
+    let Some(reading) = s.reading_facts() else {
         return vec![];
     };
-    let order = ReadingOrder::new(reading);
+    let order = ReadingOrder::new(reading.outline());
     let reached = horizon(s, &order);
     let heard_character = |id: &str| s.identity.register.get(id).is_some_and(|e| e.heard);
     surface(&s.identity.proposals, reached, heard_character)

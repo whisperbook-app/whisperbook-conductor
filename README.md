@@ -154,6 +154,39 @@ check serves `verify_closure`, `verify_granted_closure` and `closure`. On a
 ran out of mappings on a phone; `tests/verification_memory.rs` bounds a
 synthetic long book's closure check to its largest artifact.
 
+From 1.4.2 a book's stored state no longer holds its reading. Up to 1.4.1
+every command decoded the whole reading from SQLite with the rest of the state
+and encoded it back, and every read decoded it; a tree costs about 13 times
+its bytes, so on a 2,390-page PDF (a 25 MB reading) each call took seconds on
+an emulator. The state keeps the reading's reference (`reading_book`). The
+database keeps the reading's canonical bytes once per book (`book_readings`),
+written by the command that accepts the reading; the artifact store keeps them
+where they were accepted. Most paths read a compact outline of the reading:
+its chapters and their block ids, each block's role and text, the book's
+languages. That covers `head`, the chapter page and counts, playback,
+positions, takes, chapter selection, the voice language policy and window
+coverage. The outline is parsed from the reading's bytes without building a
+tree, after the length and SHA-256 checks, the first time a process needs it,
+and is then shared within the process by the reading's full reference (the two
+most recent readings). The decoded tree is loaded, from fresh bytes with the
+same checks plus the envelope and canonical checks, only where it is read:
+accepting a Script, corrections and their text projection, window planning,
+Cast analysis, character identity, the full snapshot and `page(reading_blocks)`.
+Bytes come from the artifact store when the host configures one, and from the
+database otherwise, so a host without a store still reads its books. A state
+stored by an earlier version keeps its reading inline and is read from there
+until the next accepted command; that command copies the reading's bytes into
+`book_readings` when they are, by length and digest, the accepted reading's,
+and only then leaves the reading out of the state. A reading that cannot be
+read fails the call with its error (`artifact_io`, `artifact_integrity`), with
+no receipt and nothing stored; it is never taken for an absent reading. Wire
+output, receipts, events and the contract are unchanged; the stored state row
+differs only by its missing `reading` member. `tests/book_state_memory.rs`
+bounds each call on a synthetic 3.3 MB reading by the same call on a 40-block
+book: in a debug build 1.4.1 peaked 47 MB and took 189 ms per `set_playback`,
+1.4.2 10 KB and 0.3 ms. A database written by 1.4.2 cannot be read by 1.4.1,
+which finds no reading in the state.
+
 The book capability `conductor.utterance_anchor.v1` permits
 `page(utterances)` with `anchor_logical_utterance_id` instead of a cursor.
 An anchored page starts at that exact current covered row and returns

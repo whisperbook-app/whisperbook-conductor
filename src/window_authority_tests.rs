@@ -773,7 +773,7 @@ fn invalidated_current_window_does_not_count_a_later_ready_chapter_as_contiguous
     later.logical_utterance_id = "later".into();
     later.chapter_id = "c2".into();
     later.block_id = "b2".into();
-    let reading = s.reading.as_mut().unwrap();
+    let reading = s.reading_tree_mut().unwrap();
     reading["chapters"]
         .as_array_mut()
         .unwrap()
@@ -789,11 +789,15 @@ fn invalidated_current_window_does_not_count_a_later_ready_chapter_as_contiguous
         .get_mut("c")
         .unwrap()
         .active = false;
+    // The altered reading is stored inline, as an earlier version stored a
+    // reading: it is not the bytes the store holds for `reading_book`.
+    let mut stored = serde_json::to_value(&s).unwrap();
+    stored["reading"] = (*s.reading_tree().unwrap()).clone();
     f.conductor
         .conn
         .execute(
             "UPDATE books SET state=?1 WHERE book_id='book'",
-            [serde_json::to_string(&s).unwrap()],
+            [serde_json::to_string(&stored).unwrap()],
         )
         .unwrap();
     assert_eq!(
@@ -1527,7 +1531,7 @@ fn no_text_projection_avoids_reading_clone_but_preserves_validation_and_effectiv
     let mut f = Fixture::new(3);
     let fragment = f.fragment(0, 3);
     f.adopt(fragment);
-    let reading = f.state().reading.clone().unwrap();
+    let reading = (*f.state().reading_tree().unwrap()).clone();
     take_reading_projection_clones();
     f.prepare_take(0);
     f.ok(
@@ -1535,7 +1539,7 @@ fn no_text_projection_avoids_reading_clone_but_preserves_validation_and_effectiv
         json!({"logical_character_id":"narrator","voice_id":"v2"}),
     );
     assert_eq!(take_reading_projection_clones(), 0);
-    assert_eq!(f.state().reading.as_ref(), Some(&reading));
+    assert_eq!(f.state().reading_tree().as_deref(), Some(&reading));
     let s = f.state();
     let script = windows::effective(&s, &s.utterances[0]).unwrap();
     assert_eq!(
@@ -1545,10 +1549,10 @@ fn no_text_projection_avoids_reading_clone_but_preserves_validation_and_effectiv
     let u = &s.utterances[0];
     f.ok("correct",json!({"correction":{"correction_id":"text-projection","logical_target_id":u.logical_utterance_id,"kind":"text","value":"Changé.","anchor":{"source_snapshot":f.source,"range":u.range,"quote":u.original_text,"prefix":"","suffix":""},"made_at":"2026-01-01T00:00:00Z"}}));
     assert_eq!(take_reading_projection_clones(), 1);
-    assert_eq!(f.state().reading.as_ref(), Some(&reading));
+    assert_eq!(f.state().reading_tree().as_deref(), Some(&reading));
     let mut broken = f.state();
     broken.corrections.clear();
-    broken.reading.as_mut().unwrap()["blocks"][0]["block_id"] = Value::Null;
+    broken.reading_tree_mut().unwrap()["blocks"][0]["block_id"] = Value::Null;
     assert_eq!(
         refresh_script(&mut broken, Some(&f.store))
             .unwrap_err()
@@ -1566,8 +1570,10 @@ fn fragment_and_script_take_registration_reuse_reading_only_after_fresh_byte_pro
     crate::artifact::take_read_counts();
     crate::artifact::take_decode_counts();
     f.adopt(fragment.clone());
+    // From 1.4.2 the stored state holds no tree of the reading: planning the
+    // window decodes it once, the tree its verification checked and keeps.
     assert_eq!(crate::artifact::take_read_counts()[&r], 1);
-    assert!(!crate::artifact::take_decode_counts().contains_key(&r));
+    assert_eq!(crate::artifact::take_decode_counts()[&r], 1);
     crate::artifact::take_read_counts();
     crate::artifact::take_decode_counts();
     f.prepare_take(0);

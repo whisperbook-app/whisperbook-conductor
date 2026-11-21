@@ -7,6 +7,9 @@
 //! and is compared with that record: every receipt, the observed events, the
 //! snapshot, the work view and the stored state row.
 //!
+//! The stored state row has main's bytes but for its reading, which from
+//! 1.4.2 the database keeps apart (src/authority/reading.rs).
+//!
 //! One difference is known and is not character identity: this branch reports
 //! `voice_language_policy` in the snapshot and in the work view (so also in
 //! the `request_work` result and event, which are that view) whenever the
@@ -390,8 +393,29 @@ fn a_book_that_is_not_switched_keeps_the_bytes_of_main() {
         bytes(&main["snapshot"])
     );
     assert_eq!(bytes(&without_policy(work.clone())), bytes(&main["work"]));
-    // The stored state has main's bytes: nothing of identity is written.
-    assert_eq!(json!(state_row), main["state_row"]);
+    // The stored state has main's bytes: nothing of identity is written. But
+    // for the reading: from 1.4.2 the state leaves it out, and the database
+    // keeps it once, apart (`book_readings`), as the accepted reading's
+    // canonical bytes.
+    let theirs = main["state_row"].as_str().unwrap();
+    let main_state: Value = serde_json::from_str(theirs).unwrap();
+    let inline = format!(
+        ",\"reading\":{}",
+        serde_json::to_string(&main_state["reading"]).unwrap()
+    );
+    assert!(theirs.contains(&inline));
+    assert_eq!(state_row, theirs.replacen(&inline, "", 1));
+    let (sha256, reading): (String, Vec<u8>) =
+        rusqlite::Connection::open(run.dir.path().join("book.db"))
+            .unwrap()
+            .query_row(
+                "SELECT sha256,reading FROM book_readings WHERE book_id='book'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+    assert_eq!(json!(sha256), main_state["reading_book"]["sha256"]);
+    assert_eq!(reading, serde_jcs::to_vec(&main_state["reading"]).unwrap());
     // Stored events and receipts are main's, except that this branch stores
     // the accept_artifacts list as its length (the compact stored form), and
     // for the policy in the stored request_work view.

@@ -454,15 +454,23 @@ pub fn voice_language_policy(
     voice_languages: Option<&[String]>,
     scripts: &BTreeMap<String, Value>,
 ) -> Result<VoiceLanguagePolicy> {
-    let book_language = reading["language"]
-        .as_str()
-        .filter(|l| !l.is_empty())
-        .ok_or_else(|| invalid("reading book language must be a nonempty string"))?
-        .to_owned();
+    book_language(reading)?;
+    voice_language_policy_of(reading, &book_languages(reading)?, voice_languages, scripts)
+}
+
+/// `voice_language_policy` of a reading whose `book_languages` are known:
+/// `reading` is read for its book language only.
+pub fn voice_language_policy_of(
+    reading: &Value,
+    text_languages: &BTreeSet<String>,
+    voice_languages: Option<&[String]>,
+    scripts: &BTreeMap<String, Value>,
+) -> Result<VoiceLanguagePolicy> {
+    let book_language = book_language(reading)?.to_owned();
     let mut policy = VoiceLanguagePolicy {
         status: VoicePolicyStatus::Unverified,
         book_language: book_language.clone(),
-        text_languages: book_languages(reading)?.into_iter().collect(),
+        text_languages: text_languages.iter().cloned().collect(),
         voice_languages: voice_languages.map(<[String]>::to_vec),
         missing_languages: vec![],
         read_as_by_chapter: BTreeMap::new(),
