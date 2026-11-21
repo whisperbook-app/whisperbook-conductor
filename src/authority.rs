@@ -12,7 +12,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
     sync::Arc,
 };
@@ -2322,6 +2322,11 @@ fn place(s: &BookState, a: &Anchor, store: &Store) -> Result<Placement> {
     let raw_ref: ArtifactRef = decode(&reading["raw_book"])?;
     let raw = store.json_shared(&raw_ref, std::slice::from_ref(&raw_ref))?;
     let raw_blocks = arr(&raw, "blocks")?;
+    // Indexed once per call, on first need: a long book has tens of thousands of blocks, and
+    // scanning the whole source map and the raw blocks for each of them was quadratic (420 s
+    // for one correction on a 2,390-page PDF, on a phone). Same order, same first match.
+    let mut maps_by_block: Option<HashMap<&str, Vec<&Value>>> = None;
+    let mut raw_by_id: Option<HashMap<String, &Value>> = None;
     for block in arr(reading, "blocks")? {
         let text = field_str(block, "text")?;
         let block_id = field_str(block, "block_id")?;
@@ -2349,13 +2354,31 @@ fn place(s: &BookState, a: &Anchor, store: &Store) -> Result<Placement> {
         if !direct {
             let mut starts = BTreeSet::new();
             let mut ends = BTreeSet::new();
-            for map in arr(reading, "source_map")?
-                .iter()
-                .filter(|m| m["block_id"] == block_id)
-            {
-                let raw_block = raw_blocks
-                    .iter()
-                    .find(|b| b["block_id"] == map["raw_block_id"])
+            if maps_by_block.is_none() {
+                let mut index: HashMap<&str, Vec<&Value>> = HashMap::new();
+                for map in arr(reading, "source_map")? {
+                    if let Some(id) = map["block_id"].as_str() {
+                        index.entry(id).or_default().push(map);
+                    }
+                }
+                maps_by_block = Some(index);
+            }
+            let maps = maps_by_block
+                .as_ref()
+                .and_then(|index| index.get(block_id))
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            for &map in maps {
+                // JSON text as the key: equal values serialise alike (maps are sorted).
+                let raw_by_id = raw_by_id.get_or_insert_with(|| {
+                    let mut index = HashMap::new();
+                    for b in raw_blocks {
+                        index.entry(b["block_id"].to_string()).or_insert(b);
+                    }
+                    index
+                });
+                let raw_block = *raw_by_id
+                    .get(&map["raw_block_id"].to_string())
                     .ok_or_else(|| Error::domain("invalid_source_map", "unknown raw block"))?;
                 let source: TextRange = decode(&raw_block["source_range"])?;
                 let rr: TextRange = decode(&map["raw_range"])?;
@@ -4279,6 +4302,9 @@ use anchor_inputs::AnchorInputs;
 #[cfg(test)]
 #[path = "anchor_tests.rs"]
 mod anchor_tests;
+#[cfg(test)]
+#[path = "place_tests.rs"]
+mod place_tests;
 
 #[path = "bounded_reader.rs"]
 mod bounded;
