@@ -344,10 +344,11 @@ impl Conductor {
                 "head requires support for snapshot version 3",
             ));
         }
-        let s = self.load(book_id)?;
-        // A failure to load the reading is the answer, whatever came of it.
-        let head = self.head_of(&s, max_bytes);
-        checked(&s, head)
+        self.with_state(book_id, |s| {
+            // A failure to load the reading is the answer, whatever came of it.
+            let head = self.head_of(s, max_bytes);
+            checked(s, head)
+        })
     }
     fn head_of(&self, s: &BookState, max_bytes: usize) -> Result<Value> {
         let cast = publish_cast(s, store_required(self.store.as_ref())?)?;
@@ -470,12 +471,11 @@ impl Conductor {
             }
         }
         self.conn.execute_batch("BEGIN DEFERRED")?;
-        let result = (|| {
-            let s = self.load(&q.book_id)?;
+        let result = self.with_state(&q.book_id, |s| {
             // A failure to load the reading is the answer, whatever came of it.
-            let page = self.page_of(&s, &q);
-            checked(&s, page)
-        })();
+            let page = self.page_of(s, &q);
+            checked(s, page)
+        });
         self.conn.execute_batch("ROLLBACK")?;
         result
     }

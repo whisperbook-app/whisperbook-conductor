@@ -154,6 +154,13 @@ impl ReadingSlot {
             *failure = Some(error);
         }
     }
+    /// Back to what decoding the stored state gives: the reading not loaded yet, so that the
+    /// next use reads and verifies it as a newly decoded state would.
+    pub(crate) fn forget_loaded(&mut self) {
+        self.tree = OnceCell::new();
+        self.facts = OnceCell::new();
+        *self.failure.get_mut() = None;
+    }
     pub(crate) fn take_failure(&self) -> Option<Error> {
         self.failure.borrow_mut().take()
     }

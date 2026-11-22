@@ -1700,3 +1700,62 @@ fn a_render_only_acceptance_leaves_the_same_state_and_receipts_as_a_full_rebuild
         f.prepare_take(1);
     });
 }
+
+/// Heads and pages of an unchanged book decode its stored state once. Each one decoded the
+/// whole book again: about nine times per prepared passage, most of the loop's time on a
+/// phone (whisperbook-speaker-model, phase 4, step 3b).
+#[test]
+fn reads_of_an_unchanged_book_decode_its_state_once() {
+    let mut f = Fixture::new(5);
+    let first = f.fragment(0, 3);
+    f.adopt(first);
+    forget_decoded_states();
+    take_state_decodes();
+    let head = f.conductor.head("book", &[3], 131072).unwrap();
+    let query = |collection: &str| PageQuery {
+        book_id: "book".into(),
+        revision: head["revision"].as_u64().unwrap(),
+        collection: collection.into(),
+        chapter_id: None,
+        cursor: None,
+        anchor_logical_utterance_id: None,
+        max_items: 2,
+        max_bytes: 131072,
+    };
+    let work = f.conductor.page(query("work")).unwrap();
+    let utterances = f.conductor.page(query("utterances")).unwrap();
+    assert_eq!(f.conductor.head("book", &[3], 131072).unwrap(), head);
+    assert_eq!(take_state_decodes(), 1);
+    // The same answers as from a state decoded for each read.
+    forget_decoded_states();
+    assert_eq!(f.conductor.page(query("work")).unwrap(), work);
+    forget_decoded_states();
+    assert_eq!(f.conductor.page(query("utterances")).unwrap(), utterances);
+}
+
+/// A command keeps the state it stored, so the reads after it decode nothing; a changed
+/// row is never answered from a kept state.
+#[test]
+fn a_command_keeps_the_state_it_stored_and_a_changed_row_is_decoded() {
+    let mut f = Fixture::new(5);
+    let first = f.fragment(0, 3);
+    f.adopt(first);
+    f.prepare_take(0);
+    take_state_decodes();
+    let head = f.conductor.head("book", &[3], 131072).unwrap();
+    assert_eq!(take_state_decodes(), 0);
+    assert_eq!(head["revision"], json!(f.state().revision));
+    take_state_decodes();
+    // Another connection changes the row: the next read decodes it and sees the change.
+    let mut other =
+        Conductor::open_with_store(f.dir.path().join("book.db"), f.store.clone()).unwrap();
+    let mut c = f.command("set_playback", json!({"intent":"playing"}));
+    c.expected_revision = head["revision"].as_u64().unwrap();
+    assert!(other.command(c).unwrap().accepted);
+    let after = f.conductor.head("book", &[3], 131072).unwrap();
+    assert_eq!(
+        after["revision"].as_u64(),
+        Some(head["revision"].as_u64().unwrap() + 1)
+    );
+    assert_eq!(after["playback"]["intent"], json!("playing"));
+}

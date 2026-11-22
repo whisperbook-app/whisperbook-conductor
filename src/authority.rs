@@ -345,6 +345,7 @@ impl Conductor {
         }
         let hash = key(&serde_json::to_value(&command)?)?;
         let store = self.store.clone();
+        let kept_key = kept::Key::new(self.conn.path(), self.store.as_ref(), &command.book_id);
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -386,10 +387,29 @@ impl Conductor {
             )
             .optional()?;
         let existed = raw.is_some();
-        let mut state: BookState = raw
-            .map(|s| serde_json::from_str(&s))
-            .transpose()?
-            .unwrap_or_else(|| BookState::new(&command.book_id));
+        let mut state: BookState = match raw {
+            Some(row) => match kept_key.as_ref().and_then(|key| kept::take(key, &row)) {
+                Some(state) => {
+                    // Tests check every reuse against decoding the row again.
+                    #[cfg(test)]
+                    {
+                        let fresh: BookState = serde_json::from_str(&row).unwrap();
+                        assert_eq!(
+                            format!("{fresh:?}"),
+                            format!("{state:?}"),
+                            "a kept state is its row"
+                        );
+                    }
+                    state
+                }
+                None => {
+                    #[cfg(test)]
+                    STATE_DECODES.with(|count| count.set(count.get() + 1));
+                    serde_json::from_str(&row)?
+                }
+            },
+            None => BookState::new(&command.book_id),
+        };
         state
             .reading
             .attach(store.as_ref(), tx.path(), &command.book_id);
@@ -431,6 +451,7 @@ impl Conductor {
             return Err(failure);
         }
         let mut stored_result = Value::Null;
+        let mut stored_row = None;
         let (accepted, result, error) = match outcome {
             Ok(mut result) => {
                 state.revision += 1;
@@ -482,7 +503,9 @@ impl Conductor {
                         ));
                     }
                 }
-                tx.execute("INSERT INTO books(book_id,state) VALUES(?1,?2) ON CONFLICT(book_id) DO UPDATE SET state=excluded.state",params![state.book_id,serde_json::to_string(&state)?])?;
+                let row = serde_json::to_string(&state)?;
+                tx.execute("INSERT INTO books(book_id,state) VALUES(?1,?2) ON CONFLICT(book_id) DO UPDATE SET state=excluded.state",params![state.book_id,row])?;
+                stored_row = Some(row);
                 (true, result, None)
             }
             Err(e) => (false, Value::Null, Some(e.json())),
@@ -521,6 +544,11 @@ impl Conductor {
             ],
         )?;
         tx.commit()?;
+        // The state just stored is its row: the reads and the command after it need not
+        // decode it again.
+        if let (Some(key), Some(row)) = (kept_key, stored_row) {
+            kept::keep(key, row, state);
+        }
         Ok((receipt, ack))
     }
     pub fn observe(&self, book_id: &str, cursor: u64) -> Result<Observation> {
@@ -568,29 +596,74 @@ impl Conductor {
         result
     }
     pub fn work(&self, book_id: &str) -> Result<Value> {
-        let state = self.load(book_id)?;
-        if state.windows.is_some() {
-            return Err(Error::domain(
-                "unsupported_window_reader",
-                "window books require page(work)",
-            ));
-        }
-        let view = work_view(&state, self.store.as_ref());
-        checked(&state, view)
+        self.with_state(book_id, |state| {
+            if state.windows.is_some() {
+                return Err(Error::domain(
+                    "unsupported_window_reader",
+                    "window books require page(work)",
+                ));
+            }
+            let view = work_view(state, self.store.as_ref());
+            checked(state, view)
+        })
     }
     fn load(&self, book_id: &str) -> Result<BookState> {
-        let raw: Option<String> = self
-            .conn
+        let row = self.row(book_id)?;
+        self.decode(&row, book_id)
+    }
+    fn row(&self, book_id: &str) -> Result<String> {
+        self.conn
             .query_row("SELECT state FROM books WHERE book_id=?1", [book_id], |r| {
                 r.get(0)
             })
-            .optional()?;
-        let mut state: BookState =
-            serde_json::from_str(&raw.ok_or_else(|| Error::domain("book_not_found", book_id))?)?;
+            .optional()?
+            .ok_or_else(|| Error::domain("book_not_found", book_id))
+    }
+    fn decode(&self, row: &str, book_id: &str) -> Result<BookState> {
+        #[cfg(test)]
+        STATE_DECODES.with(|count| count.set(count.get() + 1));
+        let mut state: BookState = serde_json::from_str(row)?;
         state
             .reading
             .attach(self.store.as_ref(), self.conn.path(), book_id);
         Ok(state)
+    }
+    /// The state kept for `key` if it is `row`, attached to this connection.
+    fn reuse(&self, key: Option<&kept::Key>, row: &str, book_id: &str) -> Option<BookState> {
+        let mut state = kept::take(key?, row)?;
+        state
+            .reading
+            .attach(self.store.as_ref(), self.conn.path(), book_id);
+        // Tests check every reuse against decoding the row again.
+        #[cfg(test)]
+        {
+            let fresh: BookState = serde_json::from_str(row).unwrap();
+            assert_eq!(
+                format!("{fresh:?}"),
+                format!("{state:?}"),
+                "a kept state is its row"
+            );
+        }
+        Some(state)
+    }
+    /// Reads the book's stored state, decoding it only if this process does not keep it as
+    /// it is stored. `read` may change nothing in it but its lazily loaded reading.
+    fn with_state<T>(
+        &self,
+        book_id: &str,
+        read: impl FnOnce(&BookState) -> Result<T>,
+    ) -> Result<T> {
+        let row = self.row(book_id)?;
+        let key = kept::Key::new(self.conn.path(), self.store.as_ref(), book_id);
+        let state = match self.reuse(key.as_ref(), &row, book_id) {
+            Some(state) => state,
+            None => self.decode(&row, book_id)?,
+        };
+        let result = read(&state);
+        if let (Some(key), Ok(_)) = (key, &result) {
+            kept::keep(key, row, state);
+        }
+        result
     }
 }
 
@@ -4347,11 +4420,101 @@ mod window_authority_tests;
 #[path = "window_boundary_tests.rs"]
 mod window_boundary_tests;
 
+/// The states this process decoded or stored last, each with the exact stored row it is, so
+/// that a read or a command on an unchanged row does not decode the whole book again. A book
+/// was decoded for every head, page and command: about eleven times per prepared passage on a
+/// long book, most of the preparation loop's time on a phone (whisperbook-speaker-model,
+/// phase 4, step 3b). A kept state's reading is unloaded, so that a reuse is what decoding the
+/// row gives, and still reads and verifies the reading when it needs it.
+mod kept {
+    use super::BookState;
+    use std::{collections::VecDeque, path::PathBuf};
+
+    #[derive(Clone, PartialEq)]
+    pub(super) struct Key {
+        database: String,
+        store: Option<PathBuf>,
+        book_id: String,
+    }
+    impl Key {
+        /// `None` for a database without a path, which is kept nowhere.
+        pub(super) fn new(
+            database: Option<&str>,
+            store: Option<&crate::artifact::Store>,
+            book_id: &str,
+        ) -> Option<Self> {
+            Some(Self {
+                database: database.filter(|path| !path.is_empty())?.to_owned(),
+                store: store.map(|store| store.root().to_path_buf()),
+                book_id: book_id.to_owned(),
+            })
+        }
+    }
+    pub(super) struct Entry {
+        key: Key,
+        row: String,
+        state: BookState,
+    }
+    /// A worker prepares one book; a second is kept across a change of book.
+    const KEPT: usize = 2;
+
+    #[cfg(not(test))]
+    pub(super) fn with<T>(f: impl FnOnce(&mut VecDeque<Entry>) -> T) -> T {
+        static KEPT_STATES: std::sync::Mutex<VecDeque<Entry>> =
+            std::sync::Mutex::new(VecDeque::new());
+        f(&mut KEPT_STATES.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+    // Tests: one per test thread, so that what a test decodes does not depend on the tests
+    // that run beside it.
+    #[cfg(test)]
+    thread_local! {
+        static KEPT_STATES: std::cell::RefCell<VecDeque<Entry>> =
+            const { std::cell::RefCell::new(VecDeque::new()) };
+    }
+    #[cfg(test)]
+    pub(super) fn with<T>(f: impl FnOnce(&mut VecDeque<Entry>) -> T) -> T {
+        KEPT_STATES.with(|kept| f(&mut kept.borrow_mut()))
+    }
+
+    /// The state kept for `key` if its row is `row`, byte for byte; it is no longer kept.
+    pub(super) fn take(key: &Key, row: &str) -> Option<BookState> {
+        with(|kept| {
+            let at = kept
+                .iter()
+                .position(|entry| entry.key == *key && entry.row == row)?;
+            kept.remove(at).map(|entry| entry.state)
+        })
+    }
+    /// Keeps `state`, which is `row` decoded, in place of anything kept for `key`.
+    pub(super) fn keep(key: Key, row: String, mut state: BookState) {
+        state.reading.forget_loaded();
+        with(|kept| {
+            kept.retain(|entry| entry.key != key);
+            kept.push_back(Entry { key, row, state });
+            while kept.len() > KEPT {
+                kept.pop_front();
+            }
+        });
+    }
+}
+
 #[path = "voice_inputs.rs"]
 mod voice_inputs;
 use voice_inputs::VoiceInputs;
 #[cfg(test)]
 thread_local! {static READING_PROJECTION_CLONES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+#[cfg(test)]
+thread_local! {static STATE_DECODES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+/// Test only: how many times a book's stored state was decoded since the last call.
+#[cfg(test)]
+fn take_state_decodes() -> usize {
+    STATE_DECODES.with(|count| count.replace(0))
+}
+/// Test only: forgets the decoded states this thread kept.
+#[cfg(test)]
+fn forget_decoded_states() {
+    kept::with(|kept| kept.clear());
+}
 #[cfg(test)]
 thread_local! {static OVERLAY_REBUILDS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
 /// Test only: how many times the overlays were rebuilt since the last call.
