@@ -576,9 +576,20 @@ fn present<'de, D: Deserializer<'de>>(
 /// two most recent readings, from bytes the store verified or a tree it
 /// verified when the reading was accepted.
 const CACHED_READINGS: usize = 2;
+#[cfg(not(test))]
 fn cache() -> &'static FactsCache {
     static CACHE: std::sync::OnceLock<FactsCache> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+// Tests: one per test thread, so that what a test reads does not depend on the books of
+// the tests that run beside it, which would push its reading out of two places.
+#[cfg(test)]
+thread_local! {
+    static TEST_CACHE: &'static FactsCache = Box::leak(Box::new(Mutex::new(VecDeque::new())));
+}
+#[cfg(test)]
+fn cache() -> &'static FactsCache {
+    TEST_CACHE.with(|cache| *cache)
 }
 fn cache_get(reference: &ArtifactRef) -> Option<Arc<ReadingFacts>> {
     // A poisoned optimization never changes a result: parse again.

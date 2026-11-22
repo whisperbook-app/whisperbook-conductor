@@ -1597,3 +1597,106 @@ fn fragment_and_script_take_registration_reuse_reading_only_after_fresh_byte_pro
         crate::artifact::canonical(&serde_json::to_value(receipt).unwrap()).unwrap()
     );
 }
+
+/// A host registers each passage's render request before adopting its take. That
+/// acceptance changes nothing the overlays are built from, so it must not rebuild them:
+/// rebuilding touches every line of the book, and made each command grow with it.
+#[test]
+fn accepting_only_a_render_request_does_not_rebuild_the_overlays() {
+    let mut f = Fixture::new(5);
+    let first = f.fragment(0, 3);
+    f.adopt(first);
+    take_overlay_rebuilds();
+    f.prepare_take(0);
+    f.prepare_take(1);
+    assert_eq!(take_overlay_rebuilds(), 0);
+}
+
+/// Two books given the same commands, one through the full rebuild on every render-only
+/// acceptance as before: the same state and the same stored receipts after each step.
+#[test]
+fn a_render_only_acceptance_leaves_the_same_state_and_receipts_as_a_full_rebuild() {
+    fn receipts(f: &Fixture) -> Vec<(String, String)> {
+        let db = rusqlite::Connection::open(f.dir.path().join("book.db")).unwrap();
+        let mut rows = db
+            .prepare("SELECT command_id, receipt FROM receipts ORDER BY command_id")
+            .unwrap();
+        rows.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect()
+    }
+    fn step(fast: &mut Fixture, full: &mut Fixture, label: &str, run: impl Fn(&mut Fixture)) {
+        set_full_render_accept(false);
+        run(fast);
+        set_full_render_accept(true);
+        run(full);
+        set_full_render_accept(false);
+        assert_eq!(
+            serde_json::to_value(fast.state()).unwrap(),
+            serde_json::to_value(full.state()).unwrap(),
+            "state after {label}"
+        );
+        assert_eq!(receipts(fast), receipts(full), "receipts after {label}");
+    }
+    let mut fast = Fixture::new(5);
+    let mut full = Fixture::new(5);
+    step(&mut fast, &mut full, "a first window", |f| {
+        let first = f.fragment(0, 3);
+        f.adopt(first);
+    });
+    step(&mut fast, &mut full, "a take", |f| {
+        f.prepare_take(0);
+    });
+    step(&mut fast, &mut full, "playing", |f| {
+        f.ok("set_playback", json!({"intent":"playing"}));
+    });
+    step(&mut fast, &mut full, "a second take", |f| {
+        f.prepare_take(1);
+    });
+    step(&mut fast, &mut full, "a line heard", |f| {
+        let s = f.state();
+        let u = &s.utterances[0];
+        let take = u.adopted_take.as_ref().unwrap().take.clone();
+        f.ok(
+            "record_playback",
+            json!({"logical_utterance_id":u.logical_utterance_id,"take":take,"start_frame":0,"end_frame":100}),
+        );
+    });
+    step(&mut fast, &mut full, "a correction", |f| {
+        let s = f.state();
+        let u = &s.utterances[0];
+        f.ok("correct",json!({"correction":{"correction_id":"edit","logical_target_id":u.logical_utterance_id,"kind":"text","value":"Bonjour.","anchor":{"source_snapshot":f.source,"range":u.range,"quote":u.original_text,"prefix":"","suffix":""},"made_at":"2026-01-01T00:00:00Z"}}));
+    });
+    step(&mut fast, &mut full, "a take of the corrected line", |f| {
+        f.prepare_take(0);
+    });
+    step(&mut fast, &mut full, "a later window", |f| {
+        let next = f.fragment(3, 2);
+        f.adopt(next);
+    });
+    step(&mut fast, &mut full, "a take in it", |f| {
+        f.prepare_take(3);
+    });
+    step(
+        &mut fast,
+        &mut full,
+        "a restart and an undone correction",
+        |f| {
+            f.restart();
+            f.ok("undo_correction", json!({"correction_id":"edit"}));
+        },
+    );
+    step(&mut fast, &mut full, "a take after the undo", |f| {
+        f.prepare_take(2);
+    });
+    step(&mut fast, &mut full, "another voice", |f| {
+        f.ok(
+            "set_voice",
+            json!({"logical_character_id":"narrator","voice_id":"v2"}),
+        );
+    });
+    step(&mut fast, &mut full, "a take in the new voice", |f| {
+        f.prepare_take(1);
+    });
+}

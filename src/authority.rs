@@ -947,8 +947,18 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     _ => {}
                 }
             }
-            rebuild_overlays(state, s, &mut voices)?;
-            refresh_script(state, store)?;
+            // Render requests alone change nothing the overlays or the script projection
+            // are built from: a host registers one per passage, and rebuilding both for
+            // every line of the book each time made a command grow with the book.
+            let only_renders = documents
+                .iter()
+                .all(|(r, _)| r.schema_id == "whisperbook.render_request");
+            #[cfg(test)]
+            let only_renders = only_renders && !FULL_RENDER_ACCEPT.with(|full| full.get());
+            if !only_renders {
+                rebuild_overlays(state, s, &mut voices)?;
+                refresh_script(state, store)?;
+            }
             resume_progressive_playback(state);
             for (r, doc) in &documents {
                 if r.schema_id == "whisperbook.render_request" {
@@ -1911,6 +1921,10 @@ fn refresh_wanted(u: &mut Utterance, profile: &Value) -> Result<()> {
     let wanted = key(
         &json!({"version":1,"text":u.text,"voice_binding":u.voice_binding,"profile":profile,"variant_id":u.variant_id}),
     )?;
+    // An unchanged key leaves the utterance as it is, whatever the legacy keys below are.
+    if wanted == u.semantic_key {
+        return Ok(());
+    }
     // Migrate the old semantic projection without invalidating identical audio.
     let mut legacy = false;
     for included in [false, true] {
@@ -2630,6 +2644,8 @@ fn apply_chapter_selection(s: &mut BookState) {
 // Rebuild from accepted suggestions, then replay only live source-anchored edits.
 // Taking a correction out never writes a compensating edit over its old result.
 fn rebuild_overlays(s: &mut BookState, store: &Store, voices: &mut VoiceInputs) -> Result<()> {
+    #[cfg(test)]
+    OVERLAY_REBUILDS.with(|count| count.set(count.get() + 1));
     let switched = s.character_identity;
     if switched {
         register::ensure_fresh(s, store)?;
@@ -2691,10 +2707,20 @@ fn rebuild_overlays(s: &mut BookState, store: &Store, voices: &mut VoiceInputs) 
         apply_correction(s, &r.correction, &r.placement, Some(store), voices)?;
     }
     apply_chapter_selection(s);
+    // The earlier utterances by id, each id's in their order: the first one with the
+    // same key is the one a search of the whole list would find.
+    let mut earlier: HashMap<&str, Vec<&Utterance>> = HashMap::new();
+    for old in &previous {
+        earlier
+            .entry(old.logical_utterance_id.as_str())
+            .or_default()
+            .push(old);
+    }
     for u in &mut s.utterances {
-        if let Some(old) = previous.iter().find(|old| {
-            old.logical_utterance_id == u.logical_utterance_id && old.semantic_key == u.semantic_key
-        }) {
+        if let Some(old) = earlier
+            .get(u.logical_utterance_id.as_str())
+            .and_then(|olds| olds.iter().find(|old| old.semantic_key == u.semantic_key))
+        {
             u.wanted_key = old.wanted_key.clone();
             u.render_request = old.render_request.clone();
             u.adopted_take = old.adopted_take.clone();
@@ -4326,6 +4352,21 @@ mod voice_inputs;
 use voice_inputs::VoiceInputs;
 #[cfg(test)]
 thread_local! {static READING_PROJECTION_CLONES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+#[cfg(test)]
+thread_local! {static OVERLAY_REBUILDS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+/// Test only: how many times the overlays were rebuilt since the last call.
+#[cfg(test)]
+fn take_overlay_rebuilds() -> usize {
+    OVERLAY_REBUILDS.with(|count| count.replace(0))
+}
+#[cfg(test)]
+thread_local! {static FULL_RENDER_ACCEPT:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+/// Test only: makes an acceptance of render requests alone rebuild the overlays and the
+/// script projection, as it did before, to compare the two.
+#[cfg(test)]
+fn set_full_render_accept(full: bool) {
+    FULL_RENDER_ACCEPT.with(|flag| flag.set(full));
+}
 #[cfg(test)]
 fn take_reading_projection_clones() -> usize {
     READING_PROJECTION_CLONES.with(|count| count.replace(0))
