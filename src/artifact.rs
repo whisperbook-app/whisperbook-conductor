@@ -21,6 +21,8 @@ pub(crate) use decoded::TestScope as DecodeCacheScope;
 mod process_verified;
 #[cfg(test)]
 pub(crate) use process_verified::forget_store as forget_verified;
+#[cfg(test)]
+pub(crate) use process_verified::recorded as verified_recorded;
 pub(crate) use process_verified::Fingerprint;
 
 /// An immutable command input, borrowed only after its exact fresh bytes match.
@@ -211,9 +213,16 @@ impl Store {
         }
         Ok(bytes)
     }
-    /// Whether the object file of `artifact` exists.
+    /// Whether the object file of `artifact` may exist: false only when it
+    /// is plainly not there (`NotFound`). Any other failure to examine it
+    /// (permission, I/O, a path component that is no directory) counts as
+    /// held, so that a read gives its error, as it always has.
     pub(crate) fn holds(&self, artifact: &ArtifactRef) -> bool {
-        artifact.validate().is_ok() && fs::symlink_metadata(self.object(artifact)).is_ok()
+        artifact.validate().is_ok()
+            && !matches!(
+                fs::symlink_metadata(self.object(artifact)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound
+            )
     }
     /// The one rule that lets a file go unread: `artifact` is a model file
     /// the phone does not hold, because a server runs Voice. It is accepted
@@ -270,13 +279,15 @@ impl Store {
     /// `allowed` (the caller's grants: none is kept here). A member in
     /// `verified` is the caller's and is not looked into. None means: verify
     /// `artifact` in full, which gives every error a full verification gives.
-    /// No artifact is read, only examined (one `lstat` each).
+    /// No artifact is read, only examined (one `lstat` each). Each member
+    /// comes with whether it was recorded without a file (`Store::absent`):
+    /// the caller re-checks its pin and grant, which are not kept here.
     pub(crate) fn verified_before(
         &self,
         artifact: &ArtifactRef,
         verified: &std::collections::BTreeSet<ArtifactRef>,
         allowed: impl FnMut(&ArtifactRef) -> bool,
-    ) -> Option<Vec<ArtifactRef>> {
+    ) -> Option<Vec<(ArtifactRef, bool)>> {
         let members = process_verified::closure(&self.root, artifact, verified, allowed)?;
         for (member, file) in &members {
             if self.current(member) != Some(*file) {
@@ -287,7 +298,7 @@ impl Store {
         Some(
             members
                 .into_iter()
-                .map(|(member, _)| (*member).clone())
+                .map(|(member, file)| ((*member).clone(), file == Fingerprint::ABSENT))
                 .collect(),
         )
     }

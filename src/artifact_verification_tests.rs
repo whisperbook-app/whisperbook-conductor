@@ -343,3 +343,26 @@ fn what_names_a_reference_still_being_verified_is_not_recorded_for_later_command
         .unwrap();
     assert!(take_read_counts().is_empty());
 }
+
+#[test]
+fn a_file_that_cannot_be_examined_is_not_absent() {
+    // `objects` is a regular file: every object path fails with ENOTDIR, not
+    // NotFound. A pinned, granted model is then read (and fails), never taken.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("objects"), b"not a directory").unwrap();
+    let store = Store::new(dir.path());
+    let model = ArtifactRef {
+        schema_id: "whisperbook.model_asset".into(),
+        schema_version: 1,
+        sha256: digest(b"model"),
+        media_type: "application/octet-stream".into(),
+        byte_length: 5,
+    };
+    assert!(store.holds(&model));
+    let grants = [model.clone()];
+    let mut session = VerificationSession::new(&store, &grants, &[]).with_pinned_models(&grants);
+    assert_eq!(
+        session.closure(&json!(model)).unwrap_err().code(),
+        "artifact_io"
+    );
+}

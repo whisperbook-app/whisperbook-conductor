@@ -193,14 +193,15 @@ impl<'a> VerificationSession<'a> {
         };
         // A member recorded without a file stands only as a pinned model
         // that is still not held: otherwise verify in full for the error.
+        // (Its file is still absent: `verified_before` just compared it.)
         let (store, grants, pinned) = (self.store, self.grants, self.pinned);
         if members
             .iter()
-            .any(|m| !store.holds(m) && !store.unheld_pinned_model(m, grants, pinned))
+            .any(|(m, absent)| *absent && !store.unheld_pinned_model(m, grants, pinned))
         {
             return false;
         }
-        self.verified.extend(members);
+        self.verified.extend(members.into_iter().map(|(m, _)| m));
         true
     }
     fn cache(&mut self, reference: ArtifactRef, value: &Value) {

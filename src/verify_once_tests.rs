@@ -509,3 +509,39 @@ fn unheld_model_parents_are_verified_once() {
     }
     assert_eq!(unheld.reads(&unheld.model), opened);
 }
+
+#[test]
+fn a_recorded_unheld_model_stands_only_while_pinned_and_granted() {
+    let book = Book::new(1);
+    std::fs::remove_file(book.object(&book.model)).unwrap();
+    settle();
+    let grants = book.grants();
+    let library = book
+        .refs
+        .iter()
+        .find(|r| r.schema_id == "whisperbook.voice_library")
+        .unwrap()
+        .clone();
+    let value = json!(library);
+    let pinned: Vec<_> = book.large[6..].to_vec();
+    // Pinned: accepted, and recorded with the library above it.
+    let mut session = crate::artifact::VerificationSession::new(&book.store, &grants, &[])
+        .with_pinned_models(&pinned);
+    session.closure(&value).unwrap();
+    assert!(crate::artifact::verified_recorded(
+        book.store.root(),
+        &library
+    ));
+    // The same store, no longer pinned: refused as without the rule.
+    let mut session = crate::artifact::VerificationSession::new(&book.store, &grants, &[])
+        .with_pinned_models(&[]);
+    assert_eq!(session.closure(&value).unwrap_err().code(), "artifact_io");
+    // Pinned but not granted: the grant error.
+    let others: Vec<_> = grants.into_iter().filter(|r| *r != book.model).collect();
+    let mut session = crate::artifact::VerificationSession::new(&book.store, &others, &[])
+        .with_pinned_models(&pinned);
+    assert_eq!(
+        session.closure(&value).unwrap_err().code(),
+        "artifact_not_granted"
+    );
+}
