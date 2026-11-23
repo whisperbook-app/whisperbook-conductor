@@ -528,3 +528,39 @@ fn compact_stored_receipts_and_bounded_acknowledgements_hold_together() {
         assert_eq!(event["payload"]["accepted_artifacts"], json!(accepted));
     }
 }
+
+#[test]
+fn a_window_book_takes_a_cast_proposal_with_genders() {
+    // cast_candidates version 2 (cast.candidate_gender.v1) is the proposal a host
+    // accepts characters from, in a window book as in any other; the genders are
+    // stored, not read.
+    let mut f = Book::new();
+    let whole = f.adopt_payload(0, 4);
+    f.ok("adopt_script_fragment", whole);
+    assert!(f.state().windows.is_some());
+    let base = cast_snapshot(&f.state());
+    let base = f.put(base);
+    let cast = f.put(
+        json!({"schema_id":"whisperbook.cast_candidates","schema_version":2,"mention_sets":[],"candidates":[{"candidate_id":"carol","labels":["Carol"],"evidence":[],"gender":"female"}],"base_cast":base,"storyteller_gender":"male"}),
+    );
+    assert_eq!(cast.schema_version, 2);
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[cast],"input_artifacts":f.refs}),
+    );
+    let revision = f.state().revision;
+    f.ok("accept_cast",json!({"proposal":cast,"base_revision":revision,"characters":[{"candidate_id":"carol","logical_character_id":"c-carol","aliases":["Carol"]}]}));
+    let s = f.state();
+    assert_eq!(s.candidate_bindings["carol"], "c-carol");
+    assert_eq!(
+        cast_snapshot(&s)["bindings"][2]["cast_candidates"],
+        json!(cast)
+    );
+    // Version 3 is still no version at all.
+    let version_3 = ArtifactRef {
+        schema_version: 3,
+        ..cast.clone()
+    };
+    assert!(!windows::accepts(&version_3));
+    assert!(version_3.validate().is_err());
+}

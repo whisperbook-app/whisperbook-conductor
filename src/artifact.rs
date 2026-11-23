@@ -73,9 +73,11 @@ pub fn reference(value: &Value) -> Result<ArtifactRef> {
     })
 }
 /// Artifact versions this implementation knows. Version 2 of these schemas exists
-/// only under the negotiated features `cast.chapter_slice.v1` and
-/// `reading.block_language.v1`; every other schema is version 1. A
-/// `script_fragment` has the version of the Script it binds.
+/// only under the negotiated features `cast.chapter_slice.v1`,
+/// `reading.block_language.v1` and `cast.candidate_gender.v1` (a gender on
+/// cast_candidates and voice_library, which the Conductor stores and binds but
+/// does not read); every other schema is version 1. A `script_fragment` has the
+/// version of the Script it binds.
 pub fn schema_versions(schema_id: &str) -> &'static [u32] {
     match schema_id {
         "whisperbook.reading_book"
@@ -83,7 +85,9 @@ pub fn schema_versions(schema_id: &str) -> &'static [u32] {
         | "whisperbook.mentions"
         | "whisperbook.attribution"
         | "whisperbook.script"
-        | "whisperbook.script_fragment" => &[1, 2],
+        | "whisperbook.script_fragment"
+        | "whisperbook.cast_candidates"
+        | "whisperbook.voice_library" => &[1, 2],
         _ => &[1],
     }
 }
