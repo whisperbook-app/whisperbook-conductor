@@ -1,4 +1,5 @@
 //! Durable book decisions. Execution attempts, leases and worker ownership live in hosts.
+mod forget;
 pub mod plan;
 mod reading;
 mod register;
@@ -7,6 +8,7 @@ use crate::{
     planner::TextRange,
     Error, Result,
 };
+pub use forget::FORGET_BOOK_FEATURE;
 use reading::ReadingFacts;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -4484,6 +4486,14 @@ mod kept {
                 .position(|entry| entry.key == *key && entry.row == row)?;
             kept.remove(at).map(|entry| entry.state)
         })
+    }
+    /// Lets go of every state kept for `book_id` of `database` (a forgotten book).
+    pub(super) fn forget(database: Option<&str>, book_id: &str) {
+        with(|kept| {
+            kept.retain(|entry| {
+                !(Some(entry.key.database.as_str()) == database && entry.key.book_id == book_id)
+            })
+        });
     }
     /// Keeps `state`, which is `row` decoded, in place of anything kept for `key`.
     pub(super) fn keep(key: Key, row: String, mut state: BookState) {

@@ -1,6 +1,6 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner, version 1.4.4.
+Independent Rust book authority and pure semantic script planner, version 1.4.6.
 It has no processor implementation dependencies, shared runtime, inference model
 or worker database access. Portable interfaces retain Whisperbook wire v1.1.0
 and add opt-in v1.2.0 Script windows.
@@ -314,6 +314,33 @@ variant and sorted required features. Whole-script hashes, logical/display IDs,
 global book revisions, execution IDs and provenance hashes do not select compute.
 Unrelated text edits preserve accepted valid takes. Already accepted takes with
 the same canonical key may be reused after a new equivalent preparation.
+
+### Forgetting a book
+
+From 1.4.6 a host can delete a book for good. `describe` advertises the
+capability-only token `conductor.forget_book.v1` on `conductor.plan`; it is
+never accepted in a request's `required_features`. Two host actions go through
+`wb_conductor_call`, each a closed request (`store_path` optional):
+
+- `{"action":"forget_book","book_id":"b"}` removes, in one transaction, the
+  book's state (`books`), its reading (`book_readings`), its events
+  (`book_events`) and the receipts of its commands (`receipts`, matched by the
+  `book_id` each receipt names). The result is
+  `{"book_id","forgotten","rows":{"books","book_readings","book_events","receipts"}}`;
+  `forgotten` says whether the book was held. Forgetting a book the database
+  does not hold changes nothing and is not an error, so a host can retry it. A
+  forgotten book is `book_not_found` to every read and to every command but
+  `open_book`, so a late worker cannot bring it back.
+- `{"action":"referenced_digests"}` returns `{"sha256":[...]}`: every run of
+  exactly 64 lowercase hexadecimal characters written in the remaining rows of
+  the four tables (states, readings and their digests, events, receipts),
+  sorted, each once. It names every artifact those rows refer to, and may name
+  other digests (derivation keys). It reads the rows as text, not as JSON trees.
+
+The artifact store is shared by every book and by the host's model packs, and
+it is the host's: the Conductor deletes no object. A host that reclaims objects
+keeps at least each one named by `referenced_digests`, with what those objects
+refer to in turn.
 
 ## Cast analysis and language (proposed wire 1.2.0)
 
@@ -634,8 +661,9 @@ library and normal Rust library are also built. The C header is
 
 `wb_conductor_call(db_path, request_json)` accepts
 `{"schema_version":1,"action":"command","store_path":"HOST_LOCAL","command":...}`,
-or actions `observe` (`book_id,cursor`), `work` (`book_id`), `describe`, and
-`execute` (`invocation`, `store_path`). The response is `{ok:true,result:...}` or
+or actions `observe` (`book_id,cursor`), `work` (`book_id`), `describe`,
+`execute` (`invocation`, `store_path`), `forget_book` (`book_id`) and
+`referenced_digests` (see "Forgetting a book"). The response is `{ok:true,result:...}` or
 `{ok:false,error:...}`. Release its owned UTF-8 result exactly once with
 `wb_conductor_free`. No Rust object layout crosses JNI/C. The CLI `call` command
 uses the same dispatcher.
@@ -669,3 +697,5 @@ Implementation release 1.2.0 adds cast analysis by chapter slice, per-utterance 
 Implementation release 1.3.0 lets window planning take the inputs of `conductor.plan` and gives window books the voice language policy (contract 0b9c5a9, proposed wire 1.2.0; see "Window books: version-2 inputs and the voice language policy"). `conductor.plan_window`, still operation version 1, accepts version-2 segmentation and attribution under `cast.chapter_slice.v1` and a version-2 reading_book under `reading.block_language.v1`, cuts its windows from the `conductor.plan` sequence of those inputs, and emits a Script and a `script_fragment` in the version of the reading; it advertises both tokens, version 2 of those inputs and versions 1 and 2 of its two outputs. A request whose required features disagree with its references is `invalid_input`: until this release a version-2 input was answered `unsupported`. `adopt_script_fragment` accepts the resulting manifests; `accept_artifacts` in a window book takes version 2 of the three planning inputs, of a bare Script for a chapter without windows and of a manifest; `set_voice_capabilities` is valid in a window book, and neither recorded voice capabilities nor a whole Script version 2 prevents a book from adopting its first fragment any longer; `read_as` is set in the effective Script of each fragment; `head` reports the policy; and `page(work)` is empty under an `unsupported` policy. Nothing changes for version-1 windows or for books without windows: plan keys, manifests, Scripts, `head` and `page` bytes are those of 1.2.0, and a window book over a version-1 reading without recorded voice capabilities reports no policy. Conductor-planned cast analysis and character identity remain unavailable in window books. The pure planner keeps its published execution identity `1.0.0`.
 
 Implementation release 1.4.0 publishes the end of a story in the bounded head (`playback_ended`, contract proposal 1.2.0, `docs/script-windows.md`). Nothing else changes: no command, no stored state, no snapshot byte and no head byte of a book that is not at its end. What playback goes on to when it holds no line is now decided by one read-only function, which resuming playback and the head both use, so the two cannot disagree. The planner's execution identity stays 1.0.0.
+
+Implementation release 1.4.6 lets a host delete a book for good (`conductor.forget_book.v1`, see "Forgetting a book"): `forget_book` removes one book's rows from the four tables, and `referenced_digests` names what the remaining rows still need. Nothing else changes: no command, no stored state, no snapshot, head, page or receipt byte. 1.4.5 is a separate release line (version 2 of `cast_candidates` and `voice_library`); this one is built on 1.4.4. The planner's execution identity stays 1.0.0.

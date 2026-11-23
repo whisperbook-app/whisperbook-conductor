@@ -155,6 +155,8 @@ pub fn describe() -> Value {
     book_features.retain(|feature| *feature != DEREFERENCED_FEATURE);
     book_features.push(WINDOW_FEATURE);
     book_features.push(UTTERANCE_ANCHOR_FEATURE);
+    // Capability only: the host actions forget_book and referenced_digests.
+    book_features.push(crate::authority::FORGET_BOOK_FEATURE);
     let mut window_features = WINDOW_REQUIRED_FEATURES.to_vec();
     window_features.push(DEREFERENCED_FEATURE);
     let mut window_profile = profile.clone();

@@ -109,6 +109,19 @@ pub fn dispatch(db_path: &str, request: Value) -> Result<Value> {
                 .as_str()
                 .ok_or_else(|| Error::domain("invalid_request", "book_id is required"))?,
         ),
+        // Host housekeeping (conductor.forget_book.v1): the book's rows go, and
+        // what the remaining rows name is listed. Objects are the host's.
+        "forget_book" => {
+            closed(
+                &request,
+                &["schema_version", "action", "store_path", "book_id"],
+            )?;
+            authority.forget_book(book(&request)?)
+        }
+        "referenced_digests" => {
+            closed(&request, &["schema_version", "action", "store_path"])?;
+            authority.referenced_digests()
+        }
         _ => Err(Error::domain("unsupported_action", action)),
     }
 }

@@ -48,7 +48,7 @@ fn run() -> Result<()> {
             "observe"=>{let book=positional.first().ok_or_else(||Error::domain("usage","observe BOOK [CURSOR]"))?;let cursor=positional.get(1).map(|s|s.parse::<u64>()).transpose().map_err(|_|Error::domain("usage","invalid cursor"))?.unwrap_or(0);println!("{}",serde_json::to_string(&authority.observe(book,cursor)?)?);},
             "work"=>{println!("{}",authority.work(positional.first().ok_or_else(||Error::domain("usage","work BOOK"))?)?);},_=>unreachable!(),
         }},
-        None=>return Err(Error::domain("usage","describe | execute --store DIR | command --db DB --store DIR | observe BOOK [CURSOR] | work BOOK | call")),
+        None=>return Err(Error::domain("usage","describe | execute --store DIR | command --db DB --store DIR | observe BOOK [CURSOR] | work BOOK | call (forget_book and referenced_digests go through call)")),
     }
     Ok(())
 }
