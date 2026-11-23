@@ -1,6 +1,6 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner, version 1.4.6.
+Independent Rust book authority and pure semantic script planner, version 1.4.7.
 It has no processor implementation dependencies, shared runtime, inference model
 or worker database access. Portable interfaces retain Whisperbook wire v1.1.0
 and add opt-in v1.2.0 Script windows.
@@ -699,3 +699,5 @@ Implementation release 1.3.0 lets window planning take the inputs of `conductor.
 Implementation release 1.4.0 publishes the end of a story in the bounded head (`playback_ended`, contract proposal 1.2.0, `docs/script-windows.md`). Nothing else changes: no command, no stored state, no snapshot byte and no head byte of a book that is not at its end. What playback goes on to when it holds no line is now decided by one read-only function, which resuming playback and the head both use, so the two cannot disagree. The planner's execution identity stays 1.0.0.
 
 Implementation release 1.4.6 lets a host delete a book for good (`conductor.forget_book.v1`, see "Forgetting a book"): `forget_book` removes one book's rows from the four tables, and `referenced_digests` names what the remaining rows still need. Nothing else changes: no command, no stored state, no snapshot, head, page or receipt byte. 1.4.5 is a separate release line (version 2 of `cast_candidates` and `voice_library`); this one is built on 1.4.4. The planner's execution identity stays 1.0.0.
+
+Implementation release 1.4.7 is 1.4.6 with the change of 1.4.5: `artifact::schema_versions` accepts versions 1 and 2 of `cast_candidates` and `voice_library` (a gender per candidate and per voice, `cast.candidate_gender.v1`, contracts `feature/gendered-voices`). The Conductor stores and binds them and reads no gender; a window book takes a version-2 cast proposal through `accept_artifacts`, and version 2 of cast analysis is still refused there. Forgetting a book is unchanged. The planner's execution identity stays 1.0.0.

@@ -113,9 +113,10 @@ pub(super) fn whole_script_only(command_type: &str) -> Option<&'static str> {
 /// Whether a window book takes this artifact through accept_artifacts: every
 /// version-1 artifact, and version 2 of what window planning reads and
 /// emits: its three inputs, a Script (a bare one follows the legacy rules, a
-/// fragment's inner one is refused there) and a manifest. Any other
-/// version-2 artifact, a mention set for one, belongs to Cast analysis, which
-/// a window book does not have.
+/// fragment's inner one is refused there) and a manifest, and of the cast
+/// proposal a host accepts characters from (genders, `cast.candidate_gender.v1`).
+/// Any other version-2 artifact, a mention set for one, belongs to Cast
+/// analysis, which a window book does not have.
 pub(super) fn accepts(artifact: &ArtifactRef) -> bool {
     artifact.schema_version == 1
         || (artifact.schema_version == 2
@@ -126,6 +127,7 @@ pub(super) fn accepts(artifact: &ArtifactRef) -> bool {
                     | "whisperbook.attribution"
                     | "whisperbook.script"
                     | "whisperbook.script_fragment"
+                    | "whisperbook.cast_candidates"
             ))
 }
 /// What a book without windows already holds of the features a window book

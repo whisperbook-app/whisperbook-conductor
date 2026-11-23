@@ -1870,6 +1870,68 @@ fn partial_replay_of_an_equivalent_take_retains_complete_listening_evidence() {
 }
 
 #[test]
+fn version_2_candidates_and_library_bind_and_plan_as_version_1() {
+    // cast.candidate_gender.v1: the genders on cast_candidates and voice_library
+    // version 2 are Voice's to read. The Conductor accepts, binds and plans
+    // with them exactly as with version 1.
+    let mut f = Fixture::new(false);
+    let base = f.snap()["script"].clone();
+    let proposal = f.put(json!({"schema_id":"whisperbook.cast_candidates","schema_version":2,"mention_sets":[],"candidates":[{"candidate_id":"candidate-alice","labels":["Alice"],"evidence":[],"gender":"female"}],"base_cast":null,"storyteller_gender":"male"}));
+    assert_eq!(proposal.schema_version, 2);
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[proposal],"input_artifacts":f.grants()}),
+    );
+    f.ok("accept_cast",json!({"proposal":proposal,"base_revision":f.snap()["revision"],"characters":[{"candidate_id":"candidate-alice","logical_character_id":"alice","aliases":["Alice"]}]}));
+    let assignment_ref: ArtifactRef =
+        serde_json::from_value(base["voice_assignment"].clone()).unwrap();
+    let mut assignment = f.store.json(&assignment_ref, &f.grants()).unwrap();
+    let library_ref: ArtifactRef =
+        serde_json::from_value(assignment["voice_library"].clone()).unwrap();
+    let mut library = f.store.json(&library_ref, &f.grants()).unwrap();
+    library["schema_version"] = json!(2);
+    for voice in library["voices"].as_array_mut().unwrap() {
+        voice["gender"] = json!("unknown");
+    }
+    let library_ref = f.put(library);
+    assert_eq!(library_ref.schema_version, 2);
+    assignment["voice_library"] = json!(library_ref);
+    assignment["cast_candidates"] = json!(proposal);
+    assignment["assignments"] =
+        json!([{"speaker_kind":"candidate","candidate_id":"candidate-alice","voice_id":"v2"}]);
+    let assignment_ref = f.put(assignment.clone());
+    let attribution_ref: ArtifactRef = serde_json::from_value(base["attribution"].clone()).unwrap();
+    let mut attribution = f.store.json(&attribution_ref, &f.grants()).unwrap();
+    attribution["cast_candidates"] = json!(proposal);
+    attribution["decisions"][1]["speaker_kind"] = json!("candidate");
+    attribution["decisions"][1]["candidate_id"] = json!("candidate-alice");
+    let attribution_ref = f.put(attribution.clone());
+    let segmentation_ref: ArtifactRef =
+        serde_json::from_value(base["segmentation"].clone()).unwrap();
+    let segmentation = f.store.json(&segmentation_ref, &f.grants()).unwrap();
+    let reading = f.store.json(&f.reading, &f.grants()).unwrap();
+    let payload: PlanPayload = serde_json::from_value(json!({"reading_book":f.reading,"segmentation":segmentation_ref,"attribution":attribution_ref,"voice_assignment":assignment_ref})).unwrap();
+    let script =
+        f.put(planner::plan(&payload, &reading, &segmentation, &attribution, &assignment).unwrap());
+    f.ok(
+        "accept_artifacts",
+        json!({"artifacts":[script],"input_artifacts":f.grants()}),
+    );
+    let snap = f.snap();
+    assert_eq!(
+        snap["cast_snapshot"]["bindings"][0]["cast_candidates"],
+        json!(proposal)
+    );
+    let voiced: Vec<_> = snap["utterances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["voice_id"].clone())
+        .collect();
+    assert!(voiced.contains(&json!("v2")), "{voiced:?}");
+}
+
+#[test]
 fn cast_proposals_require_frozen_base_and_preserve_binding_provenance() {
     let mut f = Fixture::new(false);
     let a=f.put(json!({"schema_id":"whisperbook.cast_candidates","schema_version":1,"mention_sets":[],"candidates":[{"candidate_id":"a","labels":["Alice"],"evidence":[]}],"base_cast":null}));
