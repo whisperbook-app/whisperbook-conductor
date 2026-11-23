@@ -1,6 +1,6 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner, version 1.4.7.
+Independent Rust book authority and pure semantic script planner, version 1.4.8.
 It has no processor implementation dependencies, shared runtime, inference model
 or worker database access. Portable interfaces retain Whisperbook wire v1.1.0
 and add opt-in v1.2.0 Script windows.
@@ -701,3 +701,5 @@ Implementation release 1.4.0 publishes the end of a story in the bounded head (`
 Implementation release 1.4.6 lets a host delete a book for good (`conductor.forget_book.v1`, see "Forgetting a book"): `forget_book` removes one book's rows from the four tables, and `referenced_digests` names what the remaining rows still need. Nothing else changes: no command, no stored state, no snapshot, head, page or receipt byte. 1.4.5 is a separate release line (version 2 of `cast_candidates` and `voice_library`); this one is built on 1.4.4. The planner's execution identity stays 1.0.0.
 
 Implementation release 1.4.7 is 1.4.6 with the change of 1.4.5: `artifact::schema_versions` accepts versions 1 and 2 of `cast_candidates` and `voice_library` (a gender per candidate and per voice, `cast.candidate_gender.v1`, contracts `feature/gendered-voices`). The Conductor stores and binds them and reads no gender; a window book takes a version-2 cast proposal through `accept_artifacts`, and version 2 of cast analysis is still refused there. Forgetting a book is unchanged. The planner's execution identity stays 1.0.0.
+
+Implementation release 1.4.8 accepts a model file of the pinned voice profile that the phone does not hold (`conductor.unheld_model_assets.v1`, advertised on `conductor.plan`): Voice may run on a server, so a take's render request names `whisperbook.model_asset` files the phone never had. A reference is accepted without being read when it is a granted `whisperbook.model_asset`, is among the `model_assets` of the book's pinned profile, and its object file is absent; it is then taken on its pinned digest and length. A file that is present is read and checked exactly as before, and any other absent file is still refused (`unavailable`). The rule is one function (`Store::unheld_pinned_model`) used by `accept_artifacts`, `adopt_take` and window fragments, and an accepted absent file counts as recorded, so its parents are still verified once per process. Nothing else changes: no command, no stored state, no snapshot, head, page or receipt byte. The planner's execution identity stays 1.0.0.

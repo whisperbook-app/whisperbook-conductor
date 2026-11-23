@@ -1759,3 +1759,32 @@ fn a_command_keeps_the_state_it_stored_and_a_changed_row_is_decoded() {
     );
     assert_eq!(after["playback"]["intent"], json!("playing"));
 }
+
+#[test]
+fn window_fragment_accepts_unheld_pinned_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let data = [7u8; 64];
+    let model = ArtifactRef {
+        schema_id: "whisperbook.model_asset".into(),
+        schema_version: 1,
+        sha256: crate::artifact::digest(&data),
+        media_type: "application/octet-stream".into(),
+        byte_length: 64,
+    };
+    let manifest = json!({"voice":{"model_assets":[model]}});
+    let grants = [model.clone()];
+    let verify = |pinned: &[ArtifactRef]| {
+        windows::verified_inputs(&store, &manifest, &grants, &BTreeSet::new(), None, pinned)
+    };
+    // Absent and not pinned: refused as ever. Absent and pinned: accepted.
+    assert_eq!(verify(&[]).unwrap_err().code(), "artifact_io");
+    assert!(verify(std::slice::from_ref(&model)).is_ok());
+    // Present, it is checked: a wrong byte is refused though it is pinned.
+    store.write(&model, &data).unwrap();
+    std::fs::write(store.root().join("objects").join(&model.sha256), [8u8; 64]).unwrap();
+    assert_eq!(
+        verify(std::slice::from_ref(&model)).unwrap_err().code(),
+        "artifact_integrity"
+    );
+}

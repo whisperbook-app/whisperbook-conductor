@@ -504,13 +504,19 @@ pub(super) fn gap_between(s: &BookState, a: &Utterance, b: Option<&Utterance>) -
 // The chapter slice a version-2 analysis names is bound by recomputation from
 // the accepted reading, as in planning: it need not be granted, and one that
 // is not granted is not opened.
-fn verified_inputs(
+pub(super) fn verified_inputs(
     store: &Store,
     manifest: &Value,
     grants: &[ArtifactRef],
     keep: &BTreeSet<ArtifactRef>,
     seed: Option<(&ArtifactRef, &Value)>,
+    pinned: &[ArtifactRef],
 ) -> Result<BTreeMap<ArtifactRef, std::sync::Arc<Value>>> {
+    /// What every step of the walk shares besides the references met.
+    struct Walk<'a> {
+        seed: Option<(&'a ArtifactRef, &'a Value)>,
+        pinned: &'a [ArtifactRef],
+    }
     fn walk(
         store: &Store,
         v: &Value,
@@ -518,7 +524,7 @@ fn verified_inputs(
         keep: &BTreeSet<ArtifactRef>,
         seen: &mut BTreeSet<ArtifactRef>,
         out: &mut BTreeMap<ArtifactRef, std::sync::Arc<Value>>,
-        seed: Option<(&ArtifactRef, &Value)>,
+        with: &Walk,
     ) -> Result<()> {
         match v {
             Value::Object(m) if m.contains_key("sha256") && m.contains_key("schema_id") => {
@@ -528,8 +534,8 @@ fn verified_inputs(
                 }
                 if seen.insert(r.clone()) {
                     if r.media_type == "application/json" {
-                        let doc = store.json_seeded(&r, grants, seed)?;
-                        walk(store, &doc, grants, keep, seen, out, seed)?;
+                        let doc = store.json_seeded(&r, grants, with.seed)?;
+                        walk(store, &doc, grants, keep, seen, out, with)?;
                         if keep.contains(&r) {
                             let value = match doc {
                                 crate::artifact::VerifiedJson::Shared(value) => value,
@@ -539,19 +545,19 @@ fn verified_inputs(
                             };
                             out.insert(r, value);
                         }
-                    } else {
+                    } else if !store.unheld_pinned_model(&r, grants, with.pinned) {
                         store.read(&r, grants)?;
                     }
                 }
             }
             Value::Object(m) => {
                 for v in m.values() {
-                    walk(store, v, grants, keep, seen, out, seed)?;
+                    walk(store, v, grants, keep, seen, out, with)?;
                 }
             }
             Value::Array(a) => {
                 for v in a {
-                    walk(store, v, grants, keep, seen, out, seed)?;
+                    walk(store, v, grants, keep, seen, out, with)?;
                 }
             }
             _ => {}
@@ -566,7 +572,7 @@ fn verified_inputs(
         keep,
         &mut BTreeSet::new(),
         &mut out,
-        seed,
+        &Walk { seed, pinned },
     )?;
     Ok(out)
 }
@@ -725,6 +731,7 @@ pub(super) fn adopt(
         &p.input_artifacts,
         &keep,
         s.reading_book.as_ref().zip(seed.as_deref()),
+        &crate::authority::pinned_model_assets(&s.profile),
     )?;
     let reading = docs
         .remove(&m.inputs.reading_book)

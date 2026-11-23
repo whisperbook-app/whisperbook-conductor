@@ -968,12 +968,14 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             let s = store_required(store)?;
             let mut documents = vec![];
             let seed = state.loaded_reading_tree();
+            let pinned = pinned_model_assets(&state.profile);
             let mut verification = crate::artifact::VerificationSession::seeded(
                 s,
                 &grants,
                 &p.artifacts,
                 state.reading_book.as_ref().zip(seed.as_deref()),
-            );
+            )
+            .with_pinned_models(&pinned);
             for r in &p.artifacts {
                 let doc = if let Some((_, doc)) = documents.iter().find(|(known, _)| *known == r) {
                     Value::clone(doc)
@@ -3402,12 +3404,14 @@ fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
     let take = crate::validation::json(store, &p.take, "whisperbook.take", &p.input_artifacts)?;
     crate::validation::take(&take)?;
     let seed = s.loaded_reading_tree();
+    let pinned = pinned_model_assets(&s.profile);
     let mut verification = crate::artifact::VerificationSession::seeded(
         store,
         &p.input_artifacts,
         &[],
         s.reading_book.as_ref().zip(seed.as_deref()),
-    );
+    )
+    .with_pinned_models(&pinned);
     verification.closure(&take)?;
     let render_ref: ArtifactRef = decode(&take["render_request"])?;
     let render = crate::validation::json(
@@ -4103,6 +4107,19 @@ fn work_profile(profile: &Value, variant: &str) -> Value {
         p["settings"]["variant_id"] = json!(variant);
     }
     p
+}
+/// The model files a book's pinned voice profile names (`model_assets`). A
+/// reference that does not decode is not one.
+pub(crate) fn pinned_model_assets(profile: &Value) -> Vec<ArtifactRef> {
+    profile["model_assets"]
+        .as_array()
+        .map(|assets| {
+            assets
+                .iter()
+                .filter_map(|asset| serde_json::from_value(asset.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 // Defaults may add render settings, but every explicit effective profile input must agree.
 fn validate_render_profile(render: &Value, profile: &Value) -> Result<()> {

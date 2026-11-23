@@ -52,6 +52,11 @@ pub fn fragment_feature_missing(
     .find(|(needed, feature)| *needed && !advertised.contains(feature))
     .map(|(_, feature)| feature)
 }
+/// A take's render request may name a model file of the pinned voice profile
+/// that the phone does not hold (Voice runs on a server): it is accepted on
+/// its pinned digest and length when absent, and checked as ever when present.
+/// Capability only, advertised on `conductor.plan` with the book features.
+pub const UNHELD_MODEL_ASSETS_FEATURE: &str = "conductor.unheld_model_assets.v1";
 pub const FEATURES: [&str; 9] = [
     "conductor.chapter_selection.v1",
     "conductor.undo_correction.v1",
@@ -157,6 +162,7 @@ pub fn describe() -> Value {
     book_features.push(UTTERANCE_ANCHOR_FEATURE);
     // Capability only: the host actions forget_book and referenced_digests.
     book_features.push(crate::authority::FORGET_BOOK_FEATURE);
+    book_features.push(UNHELD_MODEL_ASSETS_FEATURE);
     let mut window_features = WINDOW_REQUIRED_FEATURES.to_vec();
     window_features.push(DEREFERENCED_FEATURE);
     let mut window_profile = profile.clone();

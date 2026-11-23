@@ -39,6 +39,9 @@ pub(crate) struct VerificationSession<'a> {
     cached_bytes: usize,
     limit: usize,
     seed: Option<(&'a ArtifactRef, &'a Value)>,
+    /// The model files of the book's pinned profile: one of them that is
+    /// granted and absent is accepted on its pin (`Store::unheld_pinned_model`).
+    pinned: &'a [ArtifactRef],
 }
 impl<'a> VerificationSession<'a> {
     #[cfg(test)]
@@ -64,7 +67,12 @@ impl<'a> VerificationSession<'a> {
             cached_bytes: 0,
             limit: ROOT_CACHE_BYTES,
             seed,
+            pinned: &[],
         }
+    }
+    pub(crate) fn with_pinned_models(mut self, pinned: &'a [ArtifactRef]) -> Self {
+        self.pinned = pinned;
+        self
     }
     pub(crate) fn root(&mut self, reference: &ArtifactRef) -> Result<Value> {
         if let Some(cached) = self.roots.remove(reference) {
@@ -115,10 +123,19 @@ impl<'a> VerificationSession<'a> {
         }
         self.visiting.insert(reference.clone());
         let unfinished = self.unfinished;
-        let file = self.store.settled(reference);
+        let unheld = self
+            .store
+            .unheld_pinned_model(reference, self.grants, self.pinned);
+        let file = if unheld {
+            self.store.absent(reference)
+        } else {
+            self.store.settled(reference)
+        };
         let outcome: Result<Vec<ArtifactRef>> = (|| {
             if reference.media_type != "application/json" {
-                self.store.read(reference, self.grants)?;
+                if !unheld {
+                    self.store.read(reference, self.grants)?;
+                }
                 Ok(vec![])
             } else if self.future_roots.contains(reference) {
                 // `root` will return this one decoded: decode it once, here.
@@ -174,6 +191,15 @@ impl<'a> VerificationSession<'a> {
         else {
             return false;
         };
+        // A member recorded without a file stands only as a pinned model
+        // that is still not held: otherwise verify in full for the error.
+        let (store, grants, pinned) = (self.store, self.grants, self.pinned);
+        if members
+            .iter()
+            .any(|m| !store.holds(m) && !store.unheld_pinned_model(m, grants, pinned))
+        {
+            return false;
+        }
         self.verified.extend(members);
         true
     }

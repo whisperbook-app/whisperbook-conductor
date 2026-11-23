@@ -53,6 +53,15 @@ pub(crate) struct Fingerprint {
     ctime: (i64, i64),
 }
 impl Fingerprint {
+    /// No file at all: an unheld pinned model (`Store::absent`). No regular
+    /// file has this fingerprint, since its device and inode are never 0.
+    pub(crate) const ABSENT: Self = Self {
+        dev: 0,
+        ino: 0,
+        len: 0,
+        mtime: (0, 0),
+        ctime: (0, 0),
+    };
     /// The file's last change is at least [`SETTLED`] before `now` (a time
     /// since the epoch). A time in the future is not settled.
     fn settled(&self, now: Duration) -> bool {

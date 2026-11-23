@@ -33,6 +33,8 @@ struct Book {
     forgetful: bool,
     /// A grant the host leaves out of its next commands.
     withheld: Option<ArtifactRef>,
+    /// Remove the take's audio before `adopt_take`, as a host that lost it.
+    lose_audio: bool,
 }
 impl Book {
     fn new(sentences: usize) -> Self {
@@ -131,6 +133,7 @@ impl Book {
             last: None,
             forgetful: false,
             withheld: None,
+            lose_audio: false,
         };
         let opened = book.send("open_book",json!({"source_snapshot":source,"profile":{"profile_id":"fixture","adapter_id":"whisperbook-voice","adapter_version":"1.1.0","model_assets":models,"settings":{}},"input_artifacts":book.refs}));
         assert!(opened.accepted, "{:?}", opened.error);
@@ -226,6 +229,9 @@ impl Book {
         self.store.write(&audio_ref, &audio).unwrap();
         if !self.refs.contains(&audio_ref) {
             self.refs.push(audio_ref.clone());
+        }
+        if self.lose_audio {
+            std::fs::remove_file(self.object(&audio_ref)).unwrap();
         }
         let take = self.put(json!({"schema_id":"whisperbook.take","schema_version":1,"render_request":render,"audio":audio_ref,"take_id":format!("take-{index}"),"sample_rate":16000,"channels":1,"sample_frames":100,"encoding":"pcm_s16le","variant_id":u.variant_id}));
         let adopted = self.send("adopt_take",json!({"logical_utterance_id":u.logical_utterance_id,"take":take,"derivation_key":key,"quality":{"accepted":true,"diagnostic":false,"reason":"Synthetic silence tests the authority only"},"input_artifacts":self.grants()}));
@@ -424,4 +430,82 @@ fn every_result_is_the_one_a_full_verification_on_every_command_gives() {
             .count(),
         5
     );
+}
+
+/// The phone does not hold the model files its pinned voice profile names: a
+/// server runs Voice. Every file a take names is still checked, except that
+/// absence of a pinned `whisperbook.model_asset` is accepted on its pin.
+#[test]
+fn unheld_pinned_model_is_accepted() {
+    let mut book = Book::new(2);
+    settle();
+    std::fs::remove_file(book.object(&book.model)).unwrap();
+    for receipt in book.passage(0) {
+        assert!(receipt.accepted, "{:?}", receipt.error);
+    }
+    assert!(book.state().utterances[0].adopted_take.is_some());
+}
+
+#[test]
+fn unheld_unpinned_model_is_refused() {
+    // The audio is no pinned model asset: absent, it is refused as ever.
+    let mut book = Book::new(2);
+    book.lose_audio = true;
+    let [accepted, adopted] = book.passage(0);
+    assert!(accepted.accepted, "{:?}", accepted.error);
+    assert!(!adopted.accepted);
+    assert_eq!(adopted.error.unwrap()["code"], "unavailable");
+    // A model asset the pinned profile does not list is no pinned one either.
+    let book = Book::new(1);
+    std::fs::remove_file(book.object(&book.model)).unwrap();
+    let grants = book.grants();
+    let mut session = crate::artifact::VerificationSession::new(&book.store, &grants, &[])
+        .with_pinned_models(&[]);
+    let error = session.closure(&json!(book.model)).unwrap_err();
+    assert_eq!(error.code(), "artifact_io");
+    // Nor is a pinned model asset that is not granted.
+    let pinned = [book.model.clone()];
+    let others: Vec<_> = grants.into_iter().filter(|r| *r != book.model).collect();
+    let mut session = crate::artifact::VerificationSession::new(&book.store, &others, &[])
+        .with_pinned_models(&pinned);
+    let error = session.closure(&json!(book.model)).unwrap_err();
+    assert_eq!(error.code(), "artifact_not_granted");
+}
+
+#[test]
+fn present_corrupt_pinned_model_still_fails() {
+    let mut book = Book::new(2);
+    settle();
+    let mut changed = std::fs::read(book.object(&book.model)).unwrap();
+    changed[100] ^= 1;
+    std::fs::write(book.object(&book.model), changed).unwrap();
+    let [refused, _] = book.passage(0);
+    assert!(!refused.accepted);
+    assert_eq!(refused.error.unwrap()["code"], "integrity_failure");
+}
+
+#[test]
+fn unheld_model_parents_are_verified_once() {
+    let mut present = Book::new(4);
+    let mut unheld = Book::new(4);
+    std::fs::remove_file(unheld.object(&unheld.model)).unwrap();
+    settle();
+    let opened = unheld.reads(&unheld.model);
+    for index in 0..2 {
+        for book in [&mut present, &mut unheld] {
+            for receipt in book.passage(index) {
+                assert!(receipt.accepted, "{:?}", receipt.error);
+            }
+        }
+    }
+    let script = |book: &Book| book.state().script_refs["c1"].clone();
+    let (a, b) = (script(&present), script(&unheld));
+    assert_eq!(present.reads(&a), unheld.reads(&b));
+    // The other models are read once, by the first command that names them.
+    for (kept, lost) in present.large.iter().zip(&unheld.large) {
+        if *lost != unheld.model {
+            assert_eq!(present.reads(kept), unheld.reads(lost));
+        }
+    }
+    assert_eq!(unheld.reads(&unheld.model), opened);
 }

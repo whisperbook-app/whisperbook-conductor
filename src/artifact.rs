@@ -211,6 +211,27 @@ impl Store {
         }
         Ok(bytes)
     }
+    /// Whether the object file of `artifact` exists.
+    pub(crate) fn holds(&self, artifact: &ArtifactRef) -> bool {
+        artifact.validate().is_ok() && fs::symlink_metadata(self.object(artifact)).is_ok()
+    }
+    /// The one rule that lets a file go unread: `artifact` is a model file
+    /// the phone does not hold, because a server runs Voice. It is accepted
+    /// on its pin (digest and length, in its reference) when it is a
+    /// `whisperbook.model_asset`, granted, among `pinned` (the book's pinned
+    /// profile) and absent. A file that is present is read and checked.
+    pub(crate) fn unheld_pinned_model(
+        &self,
+        artifact: &ArtifactRef,
+        grants: &[ArtifactRef],
+        pinned: &[ArtifactRef],
+    ) -> bool {
+        artifact.media_type != "application/json"
+            && artifact.schema_id == "whisperbook.model_asset"
+            && grants.contains(artifact)
+            && pinned.contains(artifact)
+            && !self.holds(artifact)
+    }
     fn object(&self, artifact: &ArtifactRef) -> PathBuf {
         self.root.join("objects").join(&artifact.sha256)
     }
@@ -220,6 +241,15 @@ impl Store {
     pub(crate) fn settled(&self, artifact: &ArtifactRef) -> Option<Fingerprint> {
         artifact.validate().ok()?;
         process_verified::settled(&self.object(artifact))
+    }
+    /// What an unheld pinned model is, to be recorded as verified: no file.
+    /// It stands only while the file stays absent (`record_verified` and
+    /// `verified_before` compare it with the file as it is then).
+    pub(crate) fn absent(&self, artifact: &ArtifactRef) -> Option<Fingerprint> {
+        (artifact.validate().is_ok() && !self.holds(artifact)).then_some(Fingerprint::ABSENT)
+    }
+    fn current(&self, artifact: &ArtifactRef) -> Option<Fingerprint> {
+        process_verified::fingerprint(&self.object(artifact)).or_else(|| self.absent(artifact))
     }
     /// Records that this process verified `artifact` from `file`: its bytes
     /// against its reference (for JSON, its envelope and canonical form too)
@@ -231,7 +261,7 @@ impl Store {
         file: Fingerprint,
         names: &[ArtifactRef],
     ) {
-        if process_verified::fingerprint(&self.object(artifact)) == Some(file) {
+        if self.current(artifact) == Some(file) {
             process_verified::record(&self.root, artifact, file, names);
         }
     }
@@ -249,7 +279,7 @@ impl Store {
     ) -> Option<Vec<ArtifactRef>> {
         let members = process_verified::closure(&self.root, artifact, verified, allowed)?;
         for (member, file) in &members {
-            if process_verified::fingerprint(&self.object(member)) != Some(*file) {
+            if self.current(member) != Some(*file) {
                 process_verified::forget(&self.root, member);
                 return None;
             }
