@@ -27,7 +27,7 @@ const FIELDS: [&str; 4] = [
 const NOT_AVAILABLE: &str = "is not available in a window book";
 
 /// The contract's conformance file: the copy under tests/fixtures (the bytes
-/// of contract commit 8c6923f), or the contract tree named by WB_CONTRACT_DIR.
+/// of contract commit 8ab1674 (whisperbook-contracts feature/passages)), or the contract tree named by WB_CONTRACT_DIR.
 fn vectors() -> Value {
     let path = match std::env::var("WB_CONTRACT_DIR") {
         Ok(dir) => std::path::Path::new(&dir).join("conformance/script-windows.json"),
@@ -2043,5 +2043,34 @@ fn slice_mismatch_cases_name_dependency_mismatch_in_planning_and_adoption() {
             error["message"].as_str().unwrap().contains(names),
             "{error}"
         );
+    }
+}
+
+#[test]
+fn passage_vectors_are_the_conductor_plan_and_every_window_sequence() {
+    let world = World::new();
+    let cases = world.file["passages"]["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 2);
+    for case in cases {
+        let name = &case["id"];
+        let features = strings(&case["required_features"]);
+        let (whole_ref, whole) = world.full_plan(&case["inputs"], &features);
+        assert_eq!(whole, case["whole_script"], "{name}");
+        assert_eq!(json!(whole_ref), case["whole_script_ref"], "{name}");
+        let total = whole["utterances"].as_array().unwrap().len();
+        for size in 1..=total {
+            let windows = world.walk(&case["inputs"], &features, json!({"max_utterances":size}));
+            let joined: Vec<Value> = windows
+                .iter()
+                .flat_map(|(_, script)| script["utterances"].as_array().unwrap().clone())
+                .collect();
+            assert_eq!(json!(joined), whole["utterances"], "{name} size {size}");
+            assert!(
+                windows
+                    .iter()
+                    .all(|(f, _)| f["plan_key"] == case["plan_key"]),
+                "{name}"
+            );
+        }
     }
 }

@@ -10694,5 +10694,293 @@
       "adoption_case": "version-2-distant-window-first",
       "voice_case": "french-only-voice-distant-window"
     }
+  },
+  "passages": {
+    "description": "conductor.passages.v1: the same four references, one utterance per passage (docs/script-windows.md#passages). Each whole_script groups the sentence Script of the same inputs.",
+    "cases": [
+      {
+        "id": "sentences-passages",
+        "inputs": {
+          "reading_book": {
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 1,
+            "sha256": "3fee9026265c139ae052ddccf855fcad162b9e4111b95f2ba56ab00193ba973d",
+            "media_type": "application/json",
+            "byte_length": 902
+          },
+          "segmentation": {
+            "schema_id": "whisperbook.segmentation",
+            "schema_version": 1,
+            "sha256": "120a200a85ff607337f06db0ba231edda9f2135298ab59c325c769f357e52902",
+            "media_type": "application/json",
+            "byte_length": 804
+          },
+          "attribution": {
+            "schema_id": "whisperbook.attribution",
+            "schema_version": 1,
+            "sha256": "bfea722e45df43fb1107dccd0cac5bf880d21b7ab5a875a30bfa4730577adf11",
+            "media_type": "application/json",
+            "byte_length": 1251
+          },
+          "voice_assignment": {
+            "schema_id": "whisperbook.voice_assignment",
+            "schema_version": 1,
+            "sha256": "fbdbdca306be2594f91517f1ed15528877578c53776f8d315e07cc0ecd18409c",
+            "media_type": "application/json",
+            "byte_length": 524
+          }
+        },
+        "required_features": [
+          "conductor.passages.v1",
+          "conductor.script_windows.v1"
+        ],
+        "plan_key": "36a796d1eb01fe6e0437eacc49ab3981b11c14b955d5ec7a0f615f74e9bad8ad",
+        "sentence_utterances": 6,
+        "whole_script": {
+          "schema_id": "whisperbook.script",
+          "schema_version": 1,
+          "reading_book": {
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 1,
+            "sha256": "3fee9026265c139ae052ddccf855fcad162b9e4111b95f2ba56ab00193ba973d",
+            "media_type": "application/json",
+            "byte_length": 902
+          },
+          "segmentation": {
+            "schema_id": "whisperbook.segmentation",
+            "schema_version": 1,
+            "sha256": "120a200a85ff607337f06db0ba231edda9f2135298ab59c325c769f357e52902",
+            "media_type": "application/json",
+            "byte_length": 804
+          },
+          "attribution": {
+            "schema_id": "whisperbook.attribution",
+            "schema_version": 1,
+            "sha256": "bfea722e45df43fb1107dccd0cac5bf880d21b7ab5a875a30bfa4730577adf11",
+            "media_type": "application/json",
+            "byte_length": 1251
+          },
+          "voice_assignment": {
+            "schema_id": "whisperbook.voice_assignment",
+            "schema_version": 1,
+            "sha256": "fbdbdca306be2594f91517f1ed15528877578c53776f8d315e07cc0ecd18409c",
+            "media_type": "application/json",
+            "byte_length": 524
+          },
+          "chapter_id": "original-chapter",
+          "utterances": [
+            {
+              "utterance_id": "u-8a7286889baac50545cb9831",
+              "block_id": "b0",
+              "range": {
+                "start": 0,
+                "end": 51
+              },
+              "text": "Élodie sourit. La lumière revient. Bonjour, Mina.",
+              "speaker_kind": "narrator",
+              "voice_id": "fr-authored",
+              "pause_after_ms": 250
+            },
+            {
+              "utterance_id": "u-165e4e962fb77340733b1d6b",
+              "block_id": "b1",
+              "range": {
+                "start": 0,
+                "end": 40
+              },
+              "text": "Une étoile. Un sourire 😀. Au revoir.",
+              "speaker_kind": "narrator",
+              "voice_id": "fr-authored",
+              "pause_after_ms": 250
+            }
+          ]
+        },
+        "whole_script_ref": {
+          "schema_id": "whisperbook.script",
+          "schema_version": 1,
+          "sha256": "49d13f439281662e031eb766cc08de966ada4c7720da3815e3c3bbad57413670",
+          "media_type": "application/json",
+          "byte_length": 1348
+        }
+      },
+      {
+        "id": "language-slices-passages",
+        "inputs": {
+          "reading_book": {
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 2,
+            "sha256": "22b4173e497f7f1f0bdbe8e374505dcb061a13365c0a55a96f76330aa3513fd7",
+            "media_type": "application/json",
+            "byte_length": 1429
+          },
+          "segmentation": {
+            "schema_id": "whisperbook.segmentation",
+            "schema_version": 2,
+            "sha256": "cb612ecb165a1be1468bd326a0bf1867181673f1f7a5f78f5cf5db9d64c3ef4b",
+            "media_type": "application/json",
+            "byte_length": 801
+          },
+          "attribution": {
+            "schema_id": "whisperbook.attribution",
+            "schema_version": 2,
+            "sha256": "4a191bede912bce7878a3d6073c098b25db60bf2eb0dc3e63bc5d4402118acc1",
+            "media_type": "application/json",
+            "byte_length": 1311
+          },
+          "voice_assignment": {
+            "schema_id": "whisperbook.voice_assignment",
+            "schema_version": 1,
+            "sha256": "e6f217fca1169ef0778f5a392d0b34f8438c7357b4691056ffcded6a56759273",
+            "media_type": "application/json",
+            "byte_length": 602
+          }
+        },
+        "required_features": [
+          "cast.chapter_slice.v1",
+          "conductor.passages.v1",
+          "conductor.script_windows.v1",
+          "reading.block_language.v1"
+        ],
+        "plan_key": "15c80cd635099df87b1de990a4253903348fb5da6f39a1483f5fe4c908a8d08a",
+        "sentence_utterances": 8,
+        "whole_script": {
+          "schema_id": "whisperbook.script",
+          "schema_version": 2,
+          "reading_book": {
+            "schema_id": "whisperbook.reading_book",
+            "schema_version": 2,
+            "sha256": "22b4173e497f7f1f0bdbe8e374505dcb061a13365c0a55a96f76330aa3513fd7",
+            "media_type": "application/json",
+            "byte_length": 1429
+          },
+          "segmentation": {
+            "schema_id": "whisperbook.segmentation",
+            "schema_version": 2,
+            "sha256": "cb612ecb165a1be1468bd326a0bf1867181673f1f7a5f78f5cf5db9d64c3ef4b",
+            "media_type": "application/json",
+            "byte_length": 801
+          },
+          "attribution": {
+            "schema_id": "whisperbook.attribution",
+            "schema_version": 2,
+            "sha256": "4a191bede912bce7878a3d6073c098b25db60bf2eb0dc3e63bc5d4402118acc1",
+            "media_type": "application/json",
+            "byte_length": 1311
+          },
+          "voice_assignment": {
+            "schema_id": "whisperbook.voice_assignment",
+            "schema_version": 1,
+            "sha256": "e6f217fca1169ef0778f5a392d0b34f8438c7357b4691056ffcded6a56759273",
+            "media_type": "application/json",
+            "byte_length": 602
+          },
+          "chapter_id": "chapitre-lettre",
+          "utterances": [
+            {
+              "utterance_id": "u-dd914227151561063d07bcf0",
+              "block_id": "c0",
+              "range": {
+                "start": 0,
+                "end": 48
+              },
+              "text": "Élise ouvrit la lettre. Elle lut à voix basse.",
+              "speaker_kind": "narrator",
+              "voice_id": "fr-authored",
+              "pause_after_ms": 250,
+              "language": "fr"
+            },
+            {
+              "utterance_id": "u-cc69f507aabde3596fc839cb",
+              "block_id": "c1",
+              "range": {
+                "start": 0,
+                "end": 3
+              },
+              "text": "« ",
+              "speaker_kind": "candidate",
+              "candidate_id": "cand-elise",
+              "voice_id": "fr-elise",
+              "pause_after_ms": 0,
+              "language": "fr"
+            },
+            {
+              "utterance_id": "u-8c0e6505ff4542a2e6d4a1ff",
+              "block_id": "c1",
+              "range": {
+                "start": 3,
+                "end": 31
+              },
+              "text": "Dear Élise, come home soon.",
+              "speaker_kind": "candidate",
+              "candidate_id": "cand-elise",
+              "voice_id": "fr-elise",
+              "pause_after_ms": 0,
+              "language": "en"
+            },
+            {
+              "utterance_id": "u-a63984b7093d48109ae11e61",
+              "block_id": "c1",
+              "range": {
+                "start": 31,
+                "end": 35
+              },
+              "text": " » ",
+              "speaker_kind": "candidate",
+              "candidate_id": "cand-elise",
+              "voice_id": "fr-elise",
+              "pause_after_ms": 250,
+              "language": "fr"
+            },
+            {
+              "utterance_id": "u-6fdbb584adea361f801cf19c",
+              "block_id": "c1",
+              "range": {
+                "start": 35,
+                "end": 53
+              },
+              "text": "Sa voix tremblait.",
+              "speaker_kind": "narrator",
+              "voice_id": "fr-authored",
+              "pause_after_ms": 250,
+              "language": "fr"
+            },
+            {
+              "utterance_id": "u-a7cb568788e97b4aa766e345",
+              "block_id": "c2",
+              "range": {
+                "start": 0,
+                "end": 16
+              },
+              "text": "Yours, Tom 😀.",
+              "speaker_kind": "candidate",
+              "candidate_id": "cand-elise",
+              "voice_id": "fr-elise",
+              "pause_after_ms": 250,
+              "language": "en"
+            },
+            {
+              "utterance_id": "u-8a0263188f7292771683fc59",
+              "block_id": "c3",
+              "range": {
+                "start": 0,
+                "end": 20
+              },
+              "text": "Elle replia la page.",
+              "speaker_kind": "narrator",
+              "voice_id": "fr-authored",
+              "pause_after_ms": 250,
+              "language": "fr"
+            }
+          ]
+        },
+        "whole_script_ref": {
+          "schema_id": "whisperbook.script",
+          "schema_version": 2,
+          "sha256": "47ad03c28a4069f3b8643e4c81a58591b841eee1cc6fca24a34bfaddcd81acd1",
+          "media_type": "application/json",
+          "byte_length": 2472
+        }
+      }
+    ]
   }
 }
