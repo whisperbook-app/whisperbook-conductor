@@ -1,5 +1,5 @@
 use super::*;
-use crate::window_plan::{plan_window, PlanWindowPayload};
+use crate::window_plan::{plan_window, plan_window_with, PlanWindowPayload};
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -12,13 +12,17 @@ struct Fixture {
 }
 impl Fixture {
     fn new(total: usize) -> Self {
+        Self::with_gap(total, 1)
+    }
+    /// `total` narrator sentences of one block, `gap` bytes apart (0: contiguous spans).
+    fn with_gap(total: usize, gap: usize) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("store"));
         let mut refs = vec![];
         let pieces = (0..total)
             .map(|i| format!("Élodie {i} 😀."))
             .collect::<Vec<_>>();
-        let text = pieces.join(" ");
+        let text = pieces.join(&" ".repeat(gap));
         let bytes = ArtifactRef {
             schema_id: "whisperbook.source_bytes".into(),
             schema_version: 1,
@@ -43,7 +47,7 @@ impl Fixture {
             json!({"schema_id":"whisperbook.reading_book","schema_version":1,"raw_book":raw,"language":"fr","chapters":[{"chapter_id":"c","title":"Synthetic","block_ids":["b"]}],"blocks":[{"block_id":"b","role":"narration","text":text,"source_ranges":[{"start":0,"end":text.len()}]}],"source_map":[{"block_id":"b","reading_range":{"start":0,"end":text.len()},"raw_block_id":"b","raw_range":{"start":0,"end":text.len()}}]}),
         );
         let mut start = 0;
-        let spans=pieces.iter().enumerate().map(|(i,t)|{let row=json!({"span_id":format!("s{i}"),"block_id":"b","kind":"narration","range":{"start":start,"end":start+t.len()}});start+=t.len()+1;row}).collect::<Vec<_>>();
+        let spans=pieces.iter().enumerate().map(|(i,t)|{let row=json!({"span_id":format!("s{i}"),"block_id":"b","kind":"narration","range":{"start":start,"end":start+t.len()}});start+=t.len()+gap;row}).collect::<Vec<_>>();
         let segmentation = put(
             json!({"schema_id":"whisperbook.segmentation","schema_version":1,"reading_book":reading,"chapter_id":"c","spans":spans}),
         );
@@ -141,6 +145,19 @@ impl Fixture {
         ]
         .map(|r| self.store.json(r, &self.refs).unwrap());
         let out = plan_window(&p, &docs[0], &docs[1], &docs[2], &docs[3]).unwrap();
+        let r = self.put(out.script.clone());
+        self.put(out.fragment(&r))
+    }
+    fn passage_fragment(&mut self) -> ArtifactRef {
+        let p = self.payload.clone();
+        let docs = [
+            &p.reading_book,
+            &p.segmentation,
+            &p.attribution,
+            &p.voice_assignment,
+        ]
+        .map(|r| self.store.json(r, &self.refs).unwrap());
+        let out = plan_window_with(&p, &docs[0], &docs[1], &docs[2], &docs[3], true).unwrap();
         let r = self.put(out.script.clone());
         self.put(out.fragment(&r))
     }
@@ -1786,5 +1803,21 @@ fn window_fragment_accepts_unheld_pinned_model() {
     assert_eq!(
         verify(std::slice::from_ref(&model)).unwrap_err().code(),
         "artifact_integrity"
+    );
+}
+
+#[test]
+fn a_passage_window_is_adopted_with_one_line_per_passage() {
+    let mut f = Fixture::with_gap(4, 0);
+    let r = f.passage_fragment();
+    f.adopt(r);
+    let s = f.state();
+    assert_eq!(s.utterances.len(), 1);
+    assert_eq!(s.utterances[0].range.start, 0);
+    assert_eq!(
+        s.utterances[0].range.end,
+        (0..4)
+            .map(|i| format!("Élodie {i} 😀.").len())
+            .sum::<usize>()
     );
 }

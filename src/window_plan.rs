@@ -7,6 +7,7 @@
 //! validation and sorting borrow input text.
 use crate::{
     artifact::{canonical, key, ArtifactRef},
+    passages::{grouped, passage_id, Row},
     planner::{block_runs, slice_binds, split_by_language, TextRange},
     Error, Result,
 };
@@ -68,8 +69,18 @@ impl PlanWindowPayload {
         json!({"reading_book":self.reading_book,"segmentation":self.segmentation,
             "attribution":self.attribution,"voice_assignment":self.voice_assignment})
     }
+    /// The key of the one-utterance-per-span sequence (semantics v1).
     pub fn plan_key(&self) -> Result<String> {
-        key(&json!({"semantics":"whisperbook.conductor.plan_window.v1","inputs":self.inputs()}))
+        self.plan_key_with(false)
+    }
+    /// The key of the sequence under `conductor.passages.v1` (semantics v2) or without it (v1).
+    pub fn plan_key_with(&self, passages: bool) -> Result<String> {
+        let semantics = if passages {
+            "whisperbook.conductor.plan_window.v2"
+        } else {
+            "whisperbook.conductor.plan_window.v1"
+        };
+        key(&json!({"semantics":semantics,"inputs":self.inputs()}))
     }
     /// The version of the Script, and of the manifest that binds it: the
     /// version of the reading_book.
@@ -159,7 +170,6 @@ struct Span<'a> {
     span_id: &'a str,
     block_id: &'a str,
     range: TextRange,
-    text: &'a str,
     kind: &'a str,
     candidate: Option<&'a str>,
     voice: &'a str,
@@ -171,7 +181,7 @@ struct Span<'a> {
 struct Utterance<'a> {
     utterance_id: String,
     block_id: &'a str,
-    range: &'a TextRange,
+    range: TextRange,
     text: &'a str,
     speaker_kind: &'a str,
     voice_id: &'a str,
@@ -182,22 +192,42 @@ struct Utterance<'a> {
     language: Option<&'a str>,
 }
 impl Span<'_> {
-    fn utterance(&self, chapter_id: &str) -> Result<Utterance<'_>> {
-        let id = key(
-            &json!({"chapter":chapter_id,"span":self.span_id,"block":self.block_id,"range":self.range}),
-        )?;
-        Ok(Utterance {
-            utterance_id: format!("u-{}", &id[..24]),
-            block_id: self.block_id,
+    fn row(&self) -> Row<'_> {
+        Row {
+            position: self.position,
             range: &self.range,
-            text: self.text,
-            speaker_kind: self.kind,
-            voice_id: self.voice,
-            pause_after_ms: self.pause,
-            candidate_id: self.candidate,
+            kind: self.kind,
+            candidate: self.candidate,
+            voice: self.voice,
             language: self.language.as_deref(),
-        })
+        }
     }
+}
+/// The utterance of one passage: `members`, one speaker's consecutive rows of one block
+/// (src/passages.rs), said as one take over the union of their ranges.
+fn passage<'a>(
+    members: &'a [Span<'a>],
+    chapter_id: &str,
+    block_text: &'a str,
+) -> Result<Utterance<'a>> {
+    let (first, last) = (&members[0], &members[members.len() - 1]);
+    let range = TextRange {
+        start: first.range.start,
+        end: last.range.end,
+    };
+    let mut spans: Vec<&str> = members.iter().map(|m| m.span_id).collect();
+    spans.dedup();
+    Ok(Utterance {
+        utterance_id: passage_id(chapter_id, first.block_id, &spans, &range)?,
+        block_id: first.block_id,
+        text: range.slice(block_text)?,
+        range,
+        speaker_kind: first.kind,
+        voice_id: first.voice,
+        pause_after_ms: last.pause,
+        candidate_id: first.candidate,
+        language: first.language.as_deref(),
+    })
 }
 /// Count without cloning text or buffering a potentially oversized JSON record.
 /// String escaping and integer encoding have identical lengths in JSON and JCS;
@@ -234,6 +264,7 @@ fn bounded_record_bytes(utterance: &Utterance<'_>, limit: usize) -> Result<Optio
     Ok(Some(counter.bytes))
 }
 
+/// The window of the one-utterance-per-span sequence.
 pub fn plan_window(
     payload: &PlanWindowPayload,
     reading: &Value,
@@ -241,8 +272,20 @@ pub fn plan_window(
     attribution: &Value,
     voices: &Value,
 ) -> Result<WindowOutput> {
+    plan_window_with(payload, reading, segmentation, attribution, voices, false)
+}
+/// The window of the passage sequence when `passages` (`conductor.passages.v1`), else of the
+/// one-utterance-per-span sequence. The plan key names which.
+pub fn plan_window_with(
+    payload: &PlanWindowPayload,
+    reading: &Value,
+    segmentation: &Value,
+    attribution: &Value,
+    voices: &Value,
+    passages: bool,
+) -> Result<WindowOutput> {
     payload.validate()?;
-    let plan_key = payload.plan_key()?;
+    let plan_key = payload.plan_key_with(passages)?;
     let start = if let Some(cursor) = &payload.cursor {
         if cursor.plan_key != plan_key {
             return Err(Error::domain(
@@ -409,7 +452,6 @@ pub fn plan_window(
                 span_id,
                 block_id,
                 range,
-                text,
                 kind,
                 candidate,
                 voice,
@@ -426,11 +468,11 @@ pub fn plan_window(
         let parts = split_by_language(&range, &runs[block_id]);
         let last = parts.len().saturating_sub(1);
         for (index, part) in parts.into_iter().enumerate() {
+            part.range.slice(block_text)?;
             ordered.push(Span {
                 position,
                 span_id,
                 block_id,
-                text: part.range.slice(block_text)?,
                 range: part.range,
                 kind,
                 candidate,
@@ -452,7 +494,9 @@ pub fn plan_window(
             return Err(Error::domain("invalid_range", "overlapping utterances"));
         }
     }
-    let total = ordered.len() as u64;
+    let rows: Vec<_> = ordered.iter().map(Span::row).collect();
+    let groups = grouped(&rows, passages);
+    let total = groups.len() as u64;
     if start > total {
         return Err(Error::domain(
             "invalid_cursor",
@@ -471,12 +515,13 @@ pub fn plan_window(
         ));
     }
     let mut utterances = Vec::with_capacity(payload.max_utterances);
-    for span in ordered
+    for group in groups
         .iter()
         .skip(start as usize)
         .take(payload.max_utterances)
     {
-        let utterance = span.utterance(chapter_id)?;
+        let members = &ordered[group.clone()];
+        let utterance = passage(members, chapter_id, blocks[members[0].block_id].0)?;
         let comma = usize::from(!utterances.is_empty());
         let remaining = payload.max_script_bytes - bytes;
         let added = if remaining >= comma {

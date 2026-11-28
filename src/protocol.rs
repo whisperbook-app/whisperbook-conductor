@@ -22,10 +22,11 @@ pub const UTTERANCE_ANCHOR_FEATURE: &str = "conductor.utterance_anchor.v1";
 /// `reading.block_language.v1` a version-2 reading_book, for which it emits a
 /// Script and a `script_fragment` of version 2. `describe` advertises these on
 /// the operation, and fragment adoption reads them there.
-pub const WINDOW_REQUIRED_FEATURES: [&str; 3] = [
+pub const WINDOW_REQUIRED_FEATURES: [&str; 4] = [
     WINDOW_FEATURE,
     crate::analysis::CHAPTER_SLICE_FEATURE,
     crate::language::BLOCK_LANGUAGE_FEATURE,
+    crate::passages::PASSAGES_FEATURE,
 ];
 /// The feature a `script_fragment` needs on `conductor.plan_window` and
 /// `advertised` lacks, if any: `reading.block_language.v1` for a version-2
@@ -57,7 +58,7 @@ pub fn fragment_feature_missing(
 /// its pinned digest and length when absent, and checked as ever when present.
 /// Capability only, advertised on `conductor.plan` with the book features.
 pub const UNHELD_MODEL_ASSETS_FEATURE: &str = "conductor.unheld_model_assets.v1";
-pub const FEATURES: [&str; 9] = [
+pub const FEATURES: [&str; 10] = [
     "conductor.chapter_selection.v1",
     "conductor.undo_correction.v1",
     "conductor.snapshot.v2",
@@ -76,7 +77,8 @@ pub const FEATURES: [&str; 9] = [
     // until heard, accept_cast confirmed_merge, merge_characters,
     // separate_characters, snapshot and head character_identity, snapshot
     // identity_proposals and one reconcile per chapter prefix.
-    "conductor.character_identity.v1",
+    "conductor.character_identity.v1",    // One utterance per passage (src/passages.rs).
+    crate::passages::PASSAGES_FEATURE,
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -301,12 +303,17 @@ pub fn execute_with_context(inv: &Invocation, ctx: &ExecutionContext<'_>) -> Vec
             // each complete grant/ref, digest, byte length, envelope and JCS
             // once; nested references are semantic inputs, not extra reads.
             ctx.check(started)?;
-            let planned = window_plan::plan_window(
+            let passages = req
+                .required_features
+                .iter()
+                .any(|f| f == crate::passages::PASSAGES_FEATURE);
+            let planned = window_plan::plan_window_with(
                 &p,
                 &ctx.store.json(&p.reading_book, &req.input_artifacts)?,
                 &ctx.store.json(&p.segmentation, &req.input_artifacts)?,
                 &ctx.store.json(&p.attribution, &req.input_artifacts)?,
                 &ctx.store.json(&p.voice_assignment, &req.input_artifacts)?,
+                passages,
             )?;
             let script_ref = reference(&planned.script)?;
             let fragment = planned.fragment(&script_ref);

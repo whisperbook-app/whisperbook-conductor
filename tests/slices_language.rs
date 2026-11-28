@@ -1142,6 +1142,7 @@ fn slice_bound_analysis_plans_through_the_wire_and_rejects_foreign_slices() {
     let features = PlanFeatures {
         chapter_slice: true,
         block_language: false,
+        passages: false,
     };
     planner::plan_with(
         &plan_payload,

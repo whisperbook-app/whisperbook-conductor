@@ -1,5 +1,5 @@
 //! Standalone leaf harness: the authority integration owns the public module registration.
-pub use whisperbook_conductor::{artifact, planner, Error, Result};
+pub use whisperbook_conductor::{artifact, passages, planner, Error, Result};
 #[path = "../src/window_plan.rs"]
 mod window_plan;
 use artifact::{canonical, reference};
@@ -413,6 +413,7 @@ impl Fixture {
             planner::PlanFeatures {
                 chapter_slice: true,
                 block_language: true,
+                passages: false,
             },
         )
         .unwrap()
@@ -591,6 +592,7 @@ fn version_2_inputs_are_bound_by_their_references_and_recomputed_slice() {
         planner::PlanFeatures {
             chapter_slice: true,
             block_language: false,
+            passages: false,
         },
     )
     .unwrap();

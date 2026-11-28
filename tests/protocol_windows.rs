@@ -132,6 +132,7 @@ fn advertised_window_operation_preserves_legacy_profile_and_execution_identity()
         WINDOW_FEATURE,
         "cast.chapter_slice.v1",
         "reading.block_language.v1",
+        "conductor.passages.v1",
         DEREFERENCED_FEATURE
     ]);
     let mut new_profile = profile;
@@ -335,4 +336,45 @@ fn window_grants_cursor_limits_and_cancellation_return_one_terminal_failure() {
     let events = protocol::execute_with_context(&inv, &context);
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["type"], "cancelled");
+}
+
+#[test]
+fn the_passages_feature_is_advertised_and_merges_one_speakers_spans_on_the_wire() {
+    let capabilities = protocol::describe();
+    for operation in ["conductor.plan", "conductor.plan_window"] {
+        let op = capabilities["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|op| op["operation_id"] == operation)
+            .unwrap();
+        assert!(
+            op["features"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("conductor.passages.v1")),
+            "{operation}"
+        );
+    }
+    let (_dir, store, mut inv, total) = fixture("en");
+    assert!(total > 1);
+    inv.request
+        .required_features
+        .push("conductor.passages.v1".into());
+    let (fragment, script) = output(&store, &protocol::execute(&inv, &store));
+    let utterances = script["utterances"].as_array().unwrap();
+    // One speaker's one-character spans: passages of up to 400 bytes, not one per character.
+    assert!(
+        fragment["total_utterances"].as_u64().unwrap() < total,
+        "{fragment}"
+    );
+    for pair in utterances.windows(2) {
+        assert_eq!(pair[0]["range"]["end"], pair[1]["range"]["start"]);
+    }
+    assert!(utterances
+        .iter()
+        .all(|u| u["text"].as_str().unwrap().len() <= 400));
+    let p: whisperbook_conductor::window_plan::PlanWindowPayload =
+        serde_json::from_value(inv.request.payload.clone()).unwrap();
+    assert_eq!(fragment["plan_key"], json!(p.plan_key_with(true).unwrap()));
 }

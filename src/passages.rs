@@ -7,12 +7,17 @@ use crate::{artifact::key, planner::TextRange, Result};
 use serde_json::json;
 use std::ops::Range;
 
+/// The required feature under which `conductor.plan` and `conductor.plan_window` plan passages.
+/// Without it each span (or language part of one) is its own utterance, as the script-windows
+/// contract's vectors pin.
+pub const PASSAGES_FEATURE: &str = "conductor.passages.v1";
+
 /// A passage never grows past this many bytes of text; a longer span stays alone.
-pub(crate) const MAX_PASSAGE_BYTES: usize = 400;
+pub const MAX_PASSAGE_BYTES: usize = 400;
 
 /// What decides whether two neighbouring rows are said in one take.
 #[derive(Debug, Clone)]
-pub(crate) struct Row<'a> {
+pub struct Row<'a> {
     /// The block's index in the chapter.
     pub position: usize,
     pub range: &'a TextRange,
@@ -37,7 +42,7 @@ impl Row<'_> {
 /// Groups `rows`, sorted by (position, range.start), into consecutive index ranges that cover
 /// every row once. A row joins the previous one's passage when it has the same block and
 /// speaker, starts where that row ends, and keeps the passage within [`MAX_PASSAGE_BYTES`].
-pub(crate) fn passages(rows: &[Row<'_>]) -> Vec<Range<usize>> {
+pub fn passages(rows: &[Row<'_>]) -> Vec<Range<usize>> {
     let mut out: Vec<Range<usize>> = Vec::new();
     for (j, row) in rows.iter().enumerate() {
         if let Some(group) = out.last_mut() {
@@ -56,14 +61,18 @@ pub(crate) fn passages(rows: &[Row<'_>]) -> Vec<Range<usize>> {
     out
 }
 
+/// [`passages`] when `merge`, else one group per row.
+pub fn grouped(rows: &[Row<'_>], merge: bool) -> Vec<Range<usize>> {
+    if merge {
+        passages(rows)
+    } else {
+        (0..rows.len()).map(|j| j..j + 1).collect()
+    }
+}
+
 /// The utterance id of a passage: "u-" and 24 characters of its key. A passage of one span
 /// keeps the id that span had before passages; several spans are keyed by their ids in order.
-pub(crate) fn passage_id(
-    chapter: &str,
-    block: &str,
-    spans: &[&str],
-    range: &TextRange,
-) -> Result<String> {
+pub fn passage_id(chapter: &str, block: &str, spans: &[&str], range: &TextRange) -> Result<String> {
     let id = match spans {
         [span] => key(&json!({"chapter":chapter,"span":span,"block":block,"range":range}))?,
         _ => key(&json!({"chapter":chapter,"spans":spans,"block":block,"range":range}))?,
@@ -157,6 +166,15 @@ mod tests {
         let r = [range(0, half), range(half, text.len())];
         let rows: Vec<_> = r.iter().map(narrator).collect();
         assert_eq!(passages(&rows), vec![0..1, 1..2]);
+    }
+
+    #[test]
+    fn without_merging_every_row_is_its_own_passage() {
+        let r = [range(0, 10), range(10, 20), range(20, 30)];
+        let rows: Vec<_> = r.iter().map(narrator).collect();
+        assert_eq!(grouped(&rows, false), vec![0..1, 1..2, 2..3]);
+        assert_eq!(grouped(&rows, true), passages(&rows));
+        assert_eq!(PASSAGES_FEATURE, "conductor.passages.v1");
     }
 
     #[test]

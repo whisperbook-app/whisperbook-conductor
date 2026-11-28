@@ -1,8 +1,5 @@
 //! Pure semantic planning: no processors, stores, clocks or model assumptions.
-use crate::{
-    artifact::{key, ArtifactRef},
-    Error, Result,
-};
+use crate::{artifact::ArtifactRef, Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,6 +60,8 @@ pub struct PlanFeatures {
     pub chapter_slice: bool,
     /// `reading.block_language.v1`: accept reading_book v2, emit Script v2.
     pub block_language: bool,
+    /// `conductor.passages.v1`: one utterance per passage (src/passages.rs).
+    pub passages: bool,
 }
 impl PlanFeatures {
     pub fn from_required(features: &[String]) -> Self {
@@ -70,10 +69,35 @@ impl PlanFeatures {
         Self {
             chapter_slice: has(crate::analysis::CHAPTER_SLICE_FEATURE),
             block_language: has(crate::language::BLOCK_LANGUAGE_FEATURE),
+            passages: has(crate::passages::PASSAGES_FEATURE),
         }
     }
 }
-/// Version-1 planning, exactly as before either feature existed.
+/// One span, or one language part of a span, before rows are grouped into passages.
+struct Planned<'a> {
+    position: usize,
+    span_id: &'a str,
+    block: &'a str,
+    range: TextRange,
+    kind: &'a str,
+    candidate: Option<&'a str>,
+    voice: &'a str,
+    pause: u32,
+    language: Option<String>,
+}
+impl Planned<'_> {
+    fn row(&self) -> crate::passages::Row<'_> {
+        crate::passages::Row {
+            position: self.position,
+            range: &self.range,
+            kind: self.kind,
+            candidate: self.candidate,
+            voice: self.voice,
+            language: self.language.as_deref(),
+        }
+    }
+}
+/// Version-1 planning, exactly as before any feature existed.
 pub fn plan(
     payload: &PlanPayload,
     reading: &Value,
@@ -238,13 +262,17 @@ pub fn plan_with(
             _ => return Err(Error::domain("invalid_artifact", "invalid speaker kind")),
         };
         if !features.block_language {
-            let id =
-                key(&json!({"chapter":chapter_id,"span":span_id,"block":block,"range":range}))?;
-            let mut utterance = json!({"utterance_id":format!("u-{}",&id[..24]),"block_id":block,"range":range,"text":snippet,"speaker_kind":kind,"voice_id":voice,"pause_after_ms":250});
-            if let Some(candidate) = candidate {
-                utterance["candidate_id"] = json!(candidate);
-            }
-            ordered.push((position, range.start, range.end, utterance));
+            ordered.push(Planned {
+                position,
+                span_id,
+                block,
+                range,
+                kind,
+                candidate,
+                voice,
+                pause: 250,
+                language: None,
+            });
             continue;
         }
         // One utterance per language run. A span without a boundary keeps its
@@ -260,14 +288,17 @@ pub fn plan_with(
         let parts = crate::language::split_by_language(&range, &runs[block]);
         let last = parts.len().saturating_sub(1);
         for (index, part) in parts.into_iter().enumerate() {
-            let id = key(
-                &json!({"chapter":chapter_id,"span":span_id,"block":block,"range":part.range}),
-            )?;
-            let mut utterance = json!({"utterance_id":format!("u-{}",&id[..24]),"block_id":block,"range":part.range,"text":part.range.slice(text)?,"speaker_kind":kind,"voice_id":voice,"pause_after_ms":if index == last {250} else {0},"language":part.language});
-            if let Some(candidate) = candidate {
-                utterance["candidate_id"] = json!(candidate);
-            }
-            ordered.push((position, part.range.start, part.range.end, utterance));
+            ordered.push(Planned {
+                position,
+                span_id,
+                block,
+                range: part.range,
+                kind,
+                candidate,
+                voice,
+                pause: if index == last { 250 } else { 0 },
+                language: Some(part.language),
+            });
         }
     }
     if decisions.len() != span_ids.len() {
@@ -276,13 +307,36 @@ pub fn plan_with(
             "attribution contains an unknown span",
         ));
     }
-    ordered.sort_by_key(|(p, s, _, _)| (*p, *s));
+    ordered.sort_by_key(|p| (p.position, p.range.start));
     for pair in ordered.windows(2) {
-        if pair[0].0 == pair[1].0 && pair[0].2 > pair[1].1 {
+        if pair[0].position == pair[1].position && pair[0].range.end > pair[1].range.start {
             return Err(Error::domain("invalid_range", "overlapping utterances"));
         }
     }
-    let mut script = json!({"schema_id":"whisperbook.script","schema_version":if features.block_language {2} else {1},"reading_book":payload.reading_book,"segmentation":payload.segmentation,"attribution":payload.attribution,"voice_assignment":payload.voice_assignment,"chapter_id":chapter_id,"utterances":ordered.into_iter().map(|(_,_,_,u)|u).collect::<Vec<_>>()});
+    // Under conductor.passages.v1, one utterance per passage: one speaker's consecutive rows
+    // in a block (src/passages.rs). Without it, one per row.
+    let rows: Vec<_> = ordered.iter().map(Planned::row).collect();
+    let mut utterances = Vec::new();
+    for group in crate::passages::grouped(&rows, features.passages) {
+        let members = &ordered[group];
+        let (first, last) = (&members[0], &members[members.len() - 1]);
+        let range = TextRange {
+            start: first.range.start,
+            end: last.range.end,
+        };
+        let mut spans: Vec<&str> = members.iter().map(|m| m.span_id).collect();
+        spans.dedup();
+        let id = crate::passages::passage_id(chapter_id, first.block, &spans, &range)?;
+        let mut utterance = json!({"utterance_id":id,"block_id":first.block,"range":range,"text":range.slice(blocks[first.block])?,"speaker_kind":first.kind,"voice_id":first.voice,"pause_after_ms":last.pause});
+        if let Some(candidate) = first.candidate {
+            utterance["candidate_id"] = json!(candidate);
+        }
+        if let Some(language) = &first.language {
+            utterance["language"] = json!(language);
+        }
+        utterances.push(utterance);
+    }
+    let mut script = json!({"schema_id":"whisperbook.script","schema_version":if features.block_language {2} else {1},"reading_book":payload.reading_book,"segmentation":payload.segmentation,"attribution":payload.attribution,"voice_assignment":payload.voice_assignment,"chapter_id":chapter_id,"utterances":utterances});
     for (field, value) in [
         ("accepted_cast", &payload.accepted_cast),
         ("pronunciations", &payload.pronunciations),

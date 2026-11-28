@@ -1,6 +1,6 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner (version 1.4.8, Whisperbook wire v1.1.0 with opt-in v1.2.0 Script windows). It does not depend on any processor implementation, shared runtime, inference model or worker database.
+Independent Rust book authority and pure semantic script planner (version 1.5.0, Whisperbook wire v1.1.0 with opt-in v1.2.0 Script windows). It does not depend on any processor implementation, shared runtime, inference model or worker database.
 
 ```mermaid
 flowchart LR
@@ -56,6 +56,7 @@ C header: [include/whisperbook_conductor.h](include/whisperbook_conductor.h). `w
 | 1.4.6 | `forget_book` deletes one book's rows; `referenced_digests` lists what remaining rows name | no command, state, snapshot, head, page or receipt byte changes |
 | 1.4.7 | Accepts version 2 of `cast_candidates` and `voice_library` (genders, stored but not read) | |
 | 1.4.8 | Pinned model files the phone does not hold are accepted on their pinned digest and length | |
+| 1.5.0 | Under `conductor.passages.v1`, one speaker's consecutive sentences in a paragraph are planned as one utterance, up to 400 bytes; plan key semantics v2. Without it, planning is unchanged | Amber ch. 2–7: 4,556 utterances -> 2,631 (owner's phone book, Cast 1.8.0) |
 
 The planner keeps execution identity 1.0.0. Device latency, speech quality and peak Android memory need separate host acceptance.
 

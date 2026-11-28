@@ -1,7 +1,7 @@
 //! Opt-in Script coverage. Base fragments and historical evidence never replace
 //! a chapter's accepted utterances as the legacy whole-Script path does.
 use super::*;
-use crate::window_plan::{plan_window, PlanWindowPayload, WindowCursor};
+use crate::window_plan::{plan_window_with, PlanWindowPayload, WindowCursor};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -753,12 +753,15 @@ pub(super) fn adopt(
         docs.get(r)
             .ok_or_else(|| Error::domain("invalid_window", "missing typed planning input"))
     };
-    let output = plan_window(
+    // The manifest's plan key names its sequence: semantics v2 is the passage plan.
+    let passages = m.plan_key == payload.plan_key_with(true)?;
+    let output = plan_window_with(
         &payload,
         &reading,
         get(&m.inputs.segmentation)?,
         get(&m.inputs.attribution)?,
         get(&m.inputs.voice_assignment)?,
+        passages,
     )?;
     if output.fragment(&m.script) != doc || output.script != script {
         return Err(Error::domain(

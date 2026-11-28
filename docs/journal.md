@@ -2,6 +2,31 @@
 
 Dated project notes; older material moved here from the README.
 
+## 2026-11-29: passages (1.5.0)
+
+Supertonic says each take with falling energy, so a sentence said on its own sounds cut off; of
+four renderings of one Amber passage the owner chose one speaker's sentences in one take, with the
+silence trimmed ("3, merged", 2026-11-28). Design: `rune-whisperbook/docs/plan/2026-11-28-merged-passages-design.md`.
+
+- Under the required feature `conductor.passages.v1`, `conductor.plan` and `conductor.plan_window`
+  group the sorted rows of a chapter with one rule (`src/passages.rs`): a row joins the previous
+  one's passage when both are in one block, have the same speaker kind, candidate, voice and (Script
+  version 2) language, touch, and the passage stays within 400 bytes. A longer span stays alone.
+- A passage of one span keeps the utterance id it had; several spans are keyed by their ids in order.
+  The passage pauses 250 ms at its end, or 0 at a language cut inside a span, as its last row did.
+- Under the feature the plan key's semantics are `whisperbook.conductor.plan_window.v2`; fragment
+  adoption reads the rule from the manifest's plan key.
+- Without the feature nothing changes. The contract's script-windows vectors pin the
+  one-utterance-per-span sequence (a six-sentence narrator chapter), and every one of them still
+  holds. The Android app always requires the feature.
+
+Amber chapters 2–7 (the owner's phone book, Cast 1.8.0's answers), measured offline before the change:
+
+| Rule | Utterances | Median bytes | p90 | Longest |
+| --- | --- | --- | --- | --- |
+| One per span | 4,556 | 40 | 104 | 625 |
+| Passages, cap 400 bytes | 2,631 | 57 | 223 | 625 (one span) |
+
 ## 2026-11-27: former README
 
 ### Whisperbook Conductor
