@@ -8,6 +8,7 @@ pub mod ffi;
 pub mod grants;
 pub mod identity;
 pub mod language;
+mod passages;
 pub mod planner;
 pub mod protocol;
 pub mod scheduler;
