@@ -1,9 +1,12 @@
 //! A description candidate ("the doctor") that the owner confirms is a named
 //! character ("Mr. Losberne") is re-bound with the existing `accept_cast`: one
 //! binding {description candidate -> the named character's logical id}, without
-//! `confirmed_merge`. These tests record what a window book then does: the
-//! fragments adopted later voice the description's lines as the named
-//! character, and the lines of an earlier fragment are left alone.
+//! `confirmed_merge`, and with no aliases (the app's exact payload). These
+//! tests record what a window book then does: the fragments adopted later voice
+//! the description's lines as the named character, and the lines of an earlier
+//! fragment are re-voiced too (the overlay rebuild re-derives every covered
+//! line from the bindings). Binding the description back to its own character
+//! (the app's undo) returns every one of its lines.
 use serde_json::{json, Value};
 use whisperbook_conductor::{
     artifact::{digest, ArtifactRef, Store},
@@ -157,6 +160,14 @@ impl Book {
         self.accept(&cast);
         cast
     }
+    /// accept_cast of one candidate to a character, with no aliases and no
+    /// confirmed_merge: what the app sends for "Same person" and its undo.
+    fn rebind_to(&mut self, cast: &ArtifactRef, candidate: &str, id: &str) {
+        self.ok(
+            "accept_cast",
+            json!({"proposal":cast,"base_revision":self.revision(),"characters":[{"candidate_id":candidate,"logical_character_id":id,"aliases":[]}]}),
+        );
+    }
     /// accept_cast of an analysis, binding each candidate to the id given.
     fn bind(&mut self, cast: &ArtifactRef, bindings: &[(&str, &str, &str)]) {
         let characters = bindings.iter().map(|(candidate, id, alias)| json!({"candidate_id":candidate,"logical_character_id":id,"aliases":[alias]})).collect::<Vec<_>>();
@@ -245,6 +256,13 @@ fn rebound_book() -> Book {
 }
 
 fn rebound_book_with(doctor: &str) -> Book {
+    let (mut book, rebind) = confirmed_book_with(doctor);
+    book.adopt(3, &rebind, doctor, "v-d");
+    book
+}
+
+/// The book up to the confirm: D re-bound to N, fragment 2 not adopted yet.
+fn confirmed_book_with(doctor: &str) -> (Book, ArtifactRef) {
     let mut book = Book::open(&[(1, 0, "Mr. Losberne"), (2, 0, "the doctor")]);
     let cast = book.analysis(&[
         (NAMED, "Mr. Losberne", (1, 0, "Mr. Losberne")),
@@ -266,12 +284,45 @@ fn rebound_book_with(doctor: &str) -> Book {
         json!({"logical_character_id":"character-D","voice_id":"v-d"}),
     );
     book.adopt(0, &cast, doctor, "v-d");
+    // Before the confirm, fragment 1's D line is the doctor's own.
+    let before = book.dialogue(0);
+    assert_eq!(before["utterance"]["logical_character_id"], "character-D");
+    assert_eq!(before["utterance"]["voice_id"], "v-d");
     // The owner confirms the doctor is Mr. Losberne: one binding, no
-    // confirmed_merge.
+    // aliases, no confirmed_merge.
     let rebind = book.analysis(&[(doctor, "the doctor", (2, 0, "the doctor"))]);
-    book.bind(&rebind, &[(doctor, "character-N", "the doctor")]);
-    book.adopt(3, &rebind, doctor, "v-d");
+    book.rebind_to(&rebind, doctor, "character-N");
+    (book, rebind)
+}
+
+/// `rebound_book`, then the app's undo: the description is bound back to its
+/// own character, again with no aliases and no confirmed_merge.
+fn undone_book() -> Book {
+    let mut book = rebound_book();
+    let again = book.analysis(&[(DOCTOR, "the doctor", (2, 0, "the doctor"))]);
+    book.rebind_to(&again, DOCTOR, "character-D");
+    // Like the confirm, the undo shows in the lines at the next overlay rebuild:
+    // the next fragment adopted (here, chapter 1's) is one.
+    book.adopt(1, &again, DOCTOR, "v-d");
     book
+}
+
+/// The labels of a character in the head's accepted cast.
+fn labels(book: &Book, id: &str) -> Vec<String> {
+    let cast: ArtifactRef =
+        serde_json::from_value(book.head()["cast_snapshot_ref"].clone()).unwrap();
+    let cast = book.store.json(&cast, std::slice::from_ref(&cast)).unwrap();
+    cast["characters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["logical_character_id"] == id)
+        .unwrap_or_else(|| panic!("no {id}: {cast}"))["labels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap().to_string())
+        .collect()
 }
 
 #[test]
@@ -285,6 +336,8 @@ fn description_candidate_rebinds_to_named_character_retroactively() {
     let earlier = book.dialogue(0);
     assert_eq!(earlier["utterance"]["logical_character_id"], "character-N");
     assert_eq!(earlier["utterance"]["voice_id"], "v-n");
+    // The re-bind sent no aliases: "the doctor" is no name of N's.
+    assert_eq!(labels(&book, "character-N"), vec!["Mr. Losberne"]);
     // The accepted cast: its bindings (one per candidate) and its characters.
     let cast: ArtifactRef =
         serde_json::from_value(book.head()["cast_snapshot_ref"].clone()).unwrap();
@@ -317,6 +370,40 @@ fn description_candidate_rebinds_to_named_character_retroactively() {
             .all(|b| b["logical_character_id"] != "character-D"),
         "{cast}"
     );
+}
+
+/// Recorded, not judged: `accept_cast` of a book that is not switched
+/// (authority_windows::accept_cast) does not rebuild the overlays; the lines
+/// already adopted take the new character at the next rebuild (an adopted
+/// fragment, a voice change, ...). The app prepares again after a confirm.
+#[test]
+fn rebind_shows_in_adopted_lines_at_the_next_overlay_rebuild() {
+    let (mut book, rebind) = confirmed_book_with(DOCTOR);
+    assert_eq!(
+        book.dialogue(0)["utterance"]["logical_character_id"],
+        "character-D"
+    );
+    book.adopt(3, &rebind, DOCTOR, "v-d");
+    assert_eq!(
+        book.dialogue(0)["utterance"]["logical_character_id"],
+        "character-N"
+    );
+}
+
+#[test]
+fn rebinding_back_returns_every_description_line_to_its_own_character() {
+    let book = undone_book();
+    for chapter in [0, 1, 3] {
+        let line = book.dialogue(chapter);
+        assert_eq!(
+            line["utterance"]["logical_character_id"], "character-D",
+            "c{chapter}"
+        );
+        assert_eq!(line["utterance"]["voice_id"], "v-d", "c{chapter}");
+    }
+    // N is unchanged, and the doctor's own character never gained N's name.
+    assert_eq!(labels(&book, "character-N"), vec!["Mr. Losberne"]);
+    assert_eq!(labels(&book, "character-D"), vec!["the doctor"]);
 }
 
 /// The candidate id the effective Script of fragment 2 names for its dialogue line.
