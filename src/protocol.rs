@@ -77,7 +77,8 @@ pub const FEATURES: [&str; 10] = [
     // until heard, accept_cast confirmed_merge, merge_characters,
     // separate_characters, snapshot and head character_identity, snapshot
     // identity_proposals and one reconcile per chapter prefix.
-    "conductor.character_identity.v1",    // One utterance per passage (src/passages.rs).
+    "conductor.character_identity.v1",
+    // One utterance per passage (src/passages.rs).
     crate::passages::PASSAGES_FEATURE,
 ];
 
