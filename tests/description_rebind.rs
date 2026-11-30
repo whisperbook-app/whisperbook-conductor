@@ -301,8 +301,7 @@ fn undone_book() -> Book {
     let mut book = rebound_book();
     let again = book.analysis(&[(DOCTOR, "the doctor", (2, 0, "the doctor"))]);
     book.rebind_to(&again, DOCTOR, "character-D");
-    // Like the confirm, the undo shows in the lines at the next overlay rebuild:
-    // the next fragment adopted (here, chapter 1's) is one.
+    // A fragment adopted after the undo (chapter 1's) is the doctor's own too.
     book.adopt(1, &again, DOCTOR, "v-d");
     book
 }
@@ -372,22 +371,29 @@ fn description_candidate_rebinds_to_named_character_retroactively() {
     );
 }
 
-/// Recorded, not judged: `accept_cast` of a book that is not switched
-/// (authority_windows::accept_cast) does not rebuild the overlays; the lines
-/// already adopted take the new character at the next rebuild (an adopted
-/// fragment, a voice change, ...). The app prepares again after a confirm.
+/// `accept_cast` of a book that is not switched re-derives the lines already
+/// adopted at once: the confirm and the undo need no later command to be heard.
 #[test]
-fn rebind_shows_in_adopted_lines_at_the_next_overlay_rebuild() {
-    let (mut book, rebind) = confirmed_book_with(DOCTOR);
-    assert_eq!(
-        book.dialogue(0)["utterance"]["logical_character_id"],
-        "character-D"
-    );
-    book.adopt(3, &rebind, DOCTOR, "v-d");
-    assert_eq!(
-        book.dialogue(0)["utterance"]["logical_character_id"],
-        "character-N"
-    );
+fn rebind_re_voices_adopted_lines_at_once() {
+    let (book, _) = confirmed_book_with(DOCTOR);
+    let line = book.dialogue(0);
+    assert_eq!(line["utterance"]["logical_character_id"], "character-N");
+    assert_eq!(line["utterance"]["voice_id"], "v-n");
+}
+
+#[test]
+fn undo_re_voices_adopted_lines_at_once() {
+    let mut book = rebound_book();
+    let again = book.analysis(&[(DOCTOR, "the doctor", (2, 0, "the doctor"))]);
+    book.rebind_to(&again, DOCTOR, "character-D");
+    for chapter in [0, 3] {
+        let line = book.dialogue(chapter);
+        assert_eq!(
+            line["utterance"]["logical_character_id"], "character-D",
+            "c{chapter}"
+        );
+        assert_eq!(line["utterance"]["voice_id"], "v-d", "c{chapter}");
+    }
 }
 
 #[test]
