@@ -168,13 +168,15 @@ pub(super) fn accepted_speaker(
 /// accept_cast of a book that is not switched: each candidate is bound by its
 /// id, with its verified evidence as anchors. No identity is derived, merged
 /// or checked by anchored lines, and `confirmed_merge` is refused, whatever
-/// its value.
+/// its value. Lines already adopted are re-derived from the new bindings at
+/// once, so a re-bound candidate's lines take their new character and voice.
 pub(super) fn accept_cast(
     state: &mut BookState,
     p: Cast,
     doc: &Value,
     candidates: &BTreeSet<&str>,
     store: &Store,
+    voices: &mut VoiceInputs,
 ) -> Result<Value> {
     // One command-local cache of verified inputs, borrowing the loaded reading
     // instead of reading it again.
@@ -239,6 +241,10 @@ pub(super) fn accept_cast(
     }
     state.cast_proposal = Some(p.proposal);
     state.cast_revision += 1;
+    if !state.utterances.is_empty() {
+        rebuild_overlays(state, store, voices)?;
+        refresh_script(state, Some(store))?;
+    }
     store.write_json(&cast_snapshot(state))?;
     Ok(json!({"cast_snapshot":cast_snapshot(state)}))
 }

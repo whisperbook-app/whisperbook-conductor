@@ -1137,7 +1137,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             let st = store_required(store)?;
             // A book that is not switched binds by candidate id, as under 1.1.0.
             if !state.character_identity {
-                return windows::accept_cast(state, p, &doc, &candidates, st);
+                return windows::accept_cast(state, p, &doc, &candidates, st, &mut voices);
             }
             // One command-local cache of verified inputs serves the placer and
             // every candidate's evidence. It is not seeded with the loaded
