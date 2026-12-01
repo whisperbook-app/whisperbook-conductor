@@ -1,6 +1,8 @@
 # Whisperbook Conductor
 
-Independent Rust book authority and pure semantic script planner (version 1.5.0, Whisperbook wire v1.1.0 with opt-in v1.2.0 Script windows). It does not depend on any processor implementation, shared runtime, inference model or worker database.
+Independent Rust book authority and pure semantic script planner (version 1.5.1, Whisperbook wire v1.1.0 with opt-in v1.2.0 Script windows). It does not depend on any processor implementation, shared runtime, inference model or worker database.
+
+**About.** This is a personal, experimental project, built with substantial help from AI coding agents (Claude Code and Codex); commits made with Claude Code carry `Co-Authored-By` trailers. Where the docs mention "the owner", they mean the maintainer.
 
 ```mermaid
 flowchart LR
@@ -48,15 +50,15 @@ C header: [include/whisperbook_conductor.h](include/whisperbook_conductor.h). `w
 
 ## Recent releases
 
-| Release | Change | Measured (from tests) |
+| Release | Change | Measured (source in brackets) |
 |---|---|---|
 | 1.4.1 | Non-root JSON artifacts checked from bytes, never decoded into a DOM | `tests/verification_memory.rs` bounds closure check to the largest artifact |
-| 1.4.2 | Stored state keeps the reading's reference, not the reading | `set_playback` on 3.3 MB reading, debug: 47 MB / 189 ms -> 10 KB / 0.3 ms |
-| 1.4.4 | Unchanged artifact verified once per process (`lstat` identity) | 20 commands on 51 MB + 51 MB closure, release laptop: 4,055 ms -> 464 / 478 ms; not yet measured on a device |
+| 1.4.2 | Stored state keeps the reading's reference, not the reading | `set_playback` on 3.3 MB reading, debug: 47 MB / 189 ms -> 10 KB / 0.3 ms [`tests/book_state_memory.rs`, synthetic reading] |
+| 1.4.4 | Unchanged artifact verified once per process (`lstat` identity) | 20 commands on 51 MB + 51 MB closure, release laptop: 4,055 ms -> 464 / 478 ms; not yet measured on a device [manual run of the ignored `tests/verify_once_timing.rs`, synthetic closure] |
 | 1.4.6 | `forget_book` deletes one book's rows; `referenced_digests` lists what remaining rows name | no command, state, snapshot, head, page or receipt byte changes |
 | 1.4.7 | Accepts version 2 of `cast_candidates` and `voice_library` (genders, stored but not read) | |
 | 1.4.8 | Pinned model files the phone does not hold are accepted on their pinned digest and length | |
-| 1.5.0 | Under `conductor.passages.v1`, one speaker's consecutive sentences in a paragraph are planned as one utterance, up to 400 bytes; plan key semantics v2. Without it, planning is unchanged | Amber ch. 2–7: 4,556 utterances -> 2,631 (owner's phone book, Cast 1.8.0) |
+| 1.5.0 | Under `conductor.passages.v1`, one speaker's consecutive sentences in a paragraph are planned as one utterance, up to 400 bytes; plan key semantics v2. Without it, planning is unchanged | Ch. 2–7 of the owner's book: 4,556 utterances -> 2,631 (Cast 1.8.0) [manual measurement on a private, copyrighted book; not reproducible from this repository] |
 
 The planner keeps execution identity 1.0.0. Device latency, speech quality and peak Android memory need separate host acceptance.
 
