@@ -1,20 +1,18 @@
-//! Pure grant sets (docs/payloads.md#dereferenced-references): the references
-//! an operation dereferences, which is what a request must grant when the
-//! processor advertises `grants.dereferenced.v1`. Reading is injected, so the
-//! decision stays free of any store.
+//! Pure dereferenced grant sets for Contracts v2.0 operations.
+
 use crate::{artifact::ArtifactRef, Error, Result};
 use serde_json::Value;
 
 type Load<'a> = &'a dyn Fn(&ArtifactRef) -> Result<Value>;
 type Closure<'a> = &'a dyn Fn(&[ArtifactRef]) -> Result<Vec<ArtifactRef>>;
 
-/// Every reference written in a payload (or any JSON value), in document order,
-/// each once. Nested artifacts are not opened.
+/// Every `ArtifactRef` written in `value`, in walk order, each once.
 pub fn payload_refs(value: &Value) -> Result<Vec<ArtifactRef>> {
     let mut out = vec![];
     collect(value, &mut out)?;
     Ok(out)
 }
+
 fn collect(value: &Value, out: &mut Vec<ArtifactRef>) -> Result<()> {
     match value {
         Value::Object(map) if map.contains_key("sha256") && map.contains_key("schema_id") => {
@@ -29,6 +27,7 @@ fn collect(value: &Value, out: &mut Vec<ArtifactRef>) -> Result<()> {
     }
     Ok(())
 }
+
 fn field(doc: &Value, name: &str) -> Result<Option<ArtifactRef>> {
     match doc.get(name) {
         None | Some(Value::Null) => Ok(None),
@@ -37,9 +36,11 @@ fn field(doc: &Value, name: &str) -> Result<Option<ArtifactRef>> {
         })?)),
     }
 }
+
 fn required(doc: &Value, name: &str) -> Result<ArtifactRef> {
     field(doc, name)?.ok_or_else(|| Error::domain("invalid_artifact", format!("missing {name}")))
 }
+
 fn push(out: &mut Vec<ArtifactRef>, items: impl IntoIterator<Item = ArtifactRef>) {
     for r in items {
         if !out.contains(&r) {
@@ -47,8 +48,7 @@ fn push(out: &mut Vec<ArtifactRef>, items: impl IntoIterator<Item = ArtifactRef>
         }
     }
 }
-/// `script`, `script.reading_book`, `script.voice_assignment`,
-/// `script.pronunciations` when present, `voice_assignment.voice_library`.
+
 fn prepare_set(script: &ArtifactRef, load: Load<'_>) -> Result<Vec<ArtifactRef>> {
     let doc = load(script)?;
     let assignment = required(&doc, "voice_assignment")?;
@@ -59,8 +59,7 @@ fn prepare_set(script: &ArtifactRef, load: Load<'_>) -> Result<Vec<ArtifactRef>>
     Ok(out)
 }
 
-/// The dereferenced set of one request: payload references plus what the
-/// operation reads through them, or the transitive closure where the table says so.
+/// The exact dereferenced grant set of one v2 operation request.
 pub fn dereferenced_set(
     operation_id: &str,
     payload: &Value,
@@ -68,23 +67,28 @@ pub fn dereferenced_set(
     closure: Closure<'_>,
 ) -> Result<Vec<ArtifactRef>> {
     let direct = payload_refs(payload)?;
-    let slice_mode = payload.get("chapter_slice").is_some();
     let mut out = vec![];
     match operation_id {
-        "cast.segment" | "cast.mentions" if slice_mode => out = direct,
-        "cast.attribute" if slice_mode => {
+        "cast.segment" | "cast.mentions" | "conductor.plan" | "conductor.plan_window" => {
+            out = direct;
+        }
+        "cast.attribute" => {
             let candidates = required(payload, "cast_candidates")?;
             let sets: Vec<ArtifactRef> =
                 serde_json::from_value(load(&candidates)?["mention_sets"].clone())?;
             out = direct;
             push(&mut out, sets);
         }
-        "conductor.plan" => out = direct,
-        "voice.prepare" => out = prepare_set(&required(payload, "script")?, load)?,
+        "voice.prepare" | "voice.render" => {
+            out = prepare_set(&required(payload, "script")?, load)?;
+            push(&mut out, field(payload, "pronunciations")?);
+        }
         "voice.synthesize" => {
             let render = required(payload, "render_request")?;
-            let script = required(&load(&render)?, "script")?;
+            let render_doc = load(&render)?;
+            let script = required(&render_doc, "script")?;
             out.push(render);
+            push(&mut out, field(&render_doc, "pronunciations")?);
             push(&mut out, prepare_set(&script, load)?);
         }
         "voice.timing" => {

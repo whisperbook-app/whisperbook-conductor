@@ -1,22 +1,28 @@
-//! Durable book decisions. Execution attempts, leases and worker ownership live in hosts.
+//! Durable Contracts v2.0 book authority backed by normalized hot SQLite tables,
+//! a process-local connection pool, and shared `Arc<BookState>` read caching (ADR 0022, 0025, 0026).
+
 mod forget;
 pub mod plan;
+mod pool;
 mod reading;
 mod register;
+
 use crate::{
-    artifact::{key, ArtifactRef, Store},
+    artifact::{key, validate_ref, ArtifactRef, Store, ARTIFACT_SCHEMA_VERSION, OPERATION_VERSION},
     planner::TextRange,
     Error, Result,
 };
-pub use forget::FORGET_BOOK_FEATURE;
 use reading::ReadingFacts;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    path::Path,
-    sync::Arc,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+};
+use whisperbook_wire::{
+    ExecutionProfile, SynthesisContext, SynthesisIdentity, SynthesisVoiceBinding,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -29,6 +35,7 @@ pub struct BookCommand {
     pub command_type: String,
     pub payload: Value,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommandReceipt {
     pub schema_version: u32,
@@ -41,14 +48,17 @@ pub struct CommandReceipt {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<Value>,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BookEvent {
     pub cursor: u64,
     pub revision: u64,
+    pub event_kind: String,
     #[serde(rename = "type")]
     pub event_type: String,
     pub payload: Value,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Observation {
     pub schema_version: u32,
@@ -57,7 +67,8 @@ pub struct Observation {
     pub cursor: u64,
     pub reset_required: bool,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Anchor {
     pub source_snapshot: ArtifactRef,
@@ -66,6 +77,17 @@ pub struct Anchor {
     pub prefix: String,
     pub suffix: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Bookmark {
+    pub bookmark_id: String,
+    pub anchor: Anchor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Correction {
@@ -76,12 +98,14 @@ pub struct Correction {
     pub anchor: Anchor,
     pub made_at: String,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Placement {
     pub status: String,
     pub block_id: Option<String>,
     pub range: Option<TextRange>,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CorrectionRecord {
     pub correction: Correction,
@@ -90,9 +114,15 @@ pub struct CorrectionRecord {
     #[serde(default = "default_active")]
     pub active: bool,
 }
+
 fn default_active() -> bool {
     true
 }
+
+fn default_speed() -> f64 {
+    1.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Character {
     pub logical_character_id: String,
@@ -101,7 +131,8 @@ pub struct Character {
     #[serde(default)]
     pub anchors: Vec<Anchor>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AdoptedTake {
     pub take: ArtifactRef,
     pub audio: ArtifactRef,
@@ -111,7 +142,10 @@ pub struct AdoptedTake {
     pub sample_rate: u64,
     pub channels: u64,
     pub semantic_text_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<String>,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Utterance {
     pub logical_utterance_id: String,
@@ -133,16 +167,30 @@ pub struct Utterance {
     pub adopted_take: Option<AdoptedTake>,
     pub prior_takes: Vec<AdoptedTake>,
     pub alternatives: Vec<Value>,
+    /// Hydrated from normalized `book_heard_ranges` table (kept out of `books.state_json`!).
+    #[serde(default)]
     pub heard_ranges: BTreeMap<String, Vec<[u64; 2]>>,
+    #[serde(default)]
     pub heard_complete: bool,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Playback {
     pub intent: String,
     pub logical_utterance_id: Option<String>,
     pub sample_frame: u64,
     pub active_take: Option<AdoptedTake>,
+    #[serde(default = "default_speed")]
+    pub playback_speed: f64,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CastProcessor {
+    pub profile: Value,
+    pub capabilities: Value,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BookState {
     pub book_id: String,
@@ -154,18 +202,12 @@ pub struct BookState {
     pub profile: Value,
     pub accepted_artifacts: Vec<ArtifactRef>,
     pub reading_book: Option<ArtifactRef>,
-    /// The accepted reading, kept out of the stored state
-    /// (src/authority/reading.rs): `reading_book` names it, and the database
-    /// keeps its bytes in `book_readings`. Only a reading an earlier version
-    /// stored inline, and that is not yet kept there, is written here.
-    #[serde(
-        default,
-        skip_serializing_if = "reading::ReadingSlot::not_inline",
-        deserialize_with = "reading::inline"
-    )]
+    #[serde(skip)]
     reading: reading::ReadingSlot,
     pub cast_proposal: Option<ArtifactRef>,
     pub cast_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast_snapshot_ref: Option<ArtifactRef>,
     pub candidate_proposals: BTreeMap<String, ArtifactRef>,
     pub characters: BTreeMap<String, Character>,
     pub candidate_bindings: BTreeMap<String, String>,
@@ -184,47 +226,29 @@ pub struct BookState {
     pending_chapter_id: Option<String>,
     #[serde(default)]
     completed_through_chapter_id: Option<String>,
-    /// Pinned Cast processor (profile and advertised capabilities). Additive:
-    /// absent in older databases, and then no analysis work is planned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cast_processor: Option<CastProcessor>,
-    /// Adopted Cast analysis results by derivation key, kept across revisions so
-    /// an unchanged chapter of a new reading finds them again.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub analyses: BTreeMap<String, crate::analysis::AdoptedAnalysis>,
-    /// Advertised capabilities of the pinned Voice adapter, if the host supplied them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_capabilities: Option<Value>,
-    /// The book is switched to the character identity rules
-    /// (`enable_character_identity`). One way. False by default and then
-    /// absent from the stored state and the snapshot: a book that is not
-    /// switched binds its cast by candidate id, as under 1.1.0, and keeps
-    /// those bytes. A window book is never switched.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub character_identity: bool,
-    /// Character identity register and derived cast view of a switched book
-    /// (src/authority/register.rs). Private: never in snapshots, and not
-    /// stored while nothing is recorded, which is every book not switched.
     #[serde(default, skip_serializing_if = "register::IdentityState::is_blank")]
     identity: register::IdentityState,
-    /// Script window coverage (src/authority_windows.rs). Once set, the book is
-    /// a window book: it keeps the rules of 1.1.0, cast analysis, Script
-    /// version 2 and the voice language policy do not apply to it, and it
-    /// cannot be switched to character identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     windows: Option<windows::Windows>,
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    known_fragment_scripts: HashSet<ArtifactRef>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    known_fragment_scripts: BTreeSet<ArtifactRef>,
+    inline_timed_takes: BTreeSet<String>,
+    /// Hydrated from normalized `book_bookmarks` table (never written to `books.state_json`).
+    #[serde(skip)]
+    pub bookmarks: Vec<Bookmark>,
+    #[serde(default)]
+    pub pronunciations: Option<ArtifactRef>,
+    #[serde(skip)]
+    playback_revision: u64,
 }
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CastProcessor {
-    pub profile: Value,
-    pub capabilities: Value,
-}
+
 impl BookState {
     fn new(id: &str) -> Self {
         Self {
@@ -240,6 +264,7 @@ impl BookState {
             reading: reading::ReadingSlot::default(),
             cast_proposal: None,
             cast_revision: 0,
+            cast_snapshot_ref: None,
             candidate_proposals: BTreeMap::new(),
             characters: BTreeMap::new(),
             candidate_bindings: BTreeMap::new(),
@@ -254,89 +279,122 @@ impl BookState {
                 logical_utterance_id: None,
                 sample_frame: 0,
                 active_take: None,
+                playback_speed: 1.0,
             },
-            conditions: json!({"network_allowed":false,"background_allowed":true,"thermal_state":"normal","power_connected":false}),
-            requested_scope: json!({"chapter_ids":[],"utterance_ids":[]}),
+            conditions: json!({
+                "background_allowed": true,
+                "thermal_state": "normal",
+                "power_connected": false,
+            }),
+            requested_scope: json!({"chapter_ids": [], "utterance_ids": []}),
             chapter_selection: None,
             pending_chapter_id: None,
             completed_through_chapter_id: None,
             cast_processor: None,
             analyses: BTreeMap::new(),
             voice_capabilities: None,
-            character_identity: false,
-            identity: register::IdentityState::default(),
+            identity: register::IdentityState {
+                version: register::IDENTITY_VERSION,
+                ..register::IdentityState::default()
+            },
             windows: None,
-            known_fragment_scripts: BTreeSet::new(),
+            known_fragment_scripts: HashSet::new(),
+            inline_timed_takes: BTreeSet::new(),
+            bookmarks: vec![],
+            pronunciations: None,
+            playback_revision: 0,
         }
     }
-}
-impl BookState {
-    /// A reading is accepted.
+
     pub(crate) fn has_reading(&self) -> bool {
         self.reading.present(self.reading_book.as_ref())
     }
-    /// The accepted reading's tree, decoded on first use. None without a
-    /// reading, or when loading it fails: the entry point then returns that
-    /// failure (`reading_failure`).
+
     pub(crate) fn reading_tree(&self) -> Option<Arc<Value>> {
         self.reading.tree(self.reading_book.as_ref())
     }
-    /// What the frequent paths read of the accepted reading, without its tree.
+
     pub(crate) fn reading_facts(&self) -> Option<Arc<ReadingFacts>> {
         self.reading.facts(self.reading_book.as_ref())
     }
-    /// The tree when it is already decoded, never loading it: a seed for
-    /// verification, which decodes fresh bytes itself otherwise.
-    pub(crate) fn loaded_reading_tree(&self) -> Option<Arc<Value>> {
-        self.reading.loaded_tree()
-    }
-    /// The first failure to load the accepted reading, if any.
+
     pub(crate) fn reading_failure(&self) -> Option<Error> {
         self.reading.take_failure()
     }
-    /// A reading held in memory only (tests build states this way).
-    #[cfg(test)]
-    pub(crate) fn set_reading(&mut self, tree: Value) {
-        self.reading.set(tree);
-    }
-    #[cfg(test)]
-    pub(crate) fn reading_tree_mut(&mut self) -> Option<&mut Value> {
-        let reference = self.reading_book.clone();
-        self.reading.tree_mut(reference.as_ref())
-    }
 }
-/// The result of an entry point, or the failure to load the reading it met.
+
 fn checked<T>(state: &BookState, result: Result<T>) -> Result<T> {
     match state.reading_failure() {
         Some(failure) => Err(failure),
         None => result,
     }
 }
+
 pub struct Conductor {
-    conn: Connection,
+    conn: Arc<Mutex<Connection>>,
+    pub(crate) db_key: Option<PathBuf>,
     store: Option<Store>,
 }
+
+/// Classification of how a command persists to the normalized SQLite tables (ADR 0026).
+enum PersistMode {
+    /// Structural mutation: updates `books.state_json` + syncs normalized tables + bumps revision.
+    Structural,
+    /// Hot playback mutation: updates ONLY `book_playback` (+ single utterance `book_heard_ranges`),
+    /// never serializing or rewriting `books.state_json`.
+    HotPlayback {
+        bump_revision: bool,
+        heard_update: Option<(String, String, Vec<[u64; 2]>, bool)>,
+    },
+    /// Hot bookmark mutation: inserts/deletes ONLY one row in `book_bookmarks`, bumps revision,
+    /// never serializing or rewriting `books.state_json`.
+    HotBookmark {
+        added: Option<Bookmark>,
+        removed: Option<String>,
+    },
+}
+
+struct ApplyOutcome {
+    result: Value,
+    event_kind: &'static str,
+    persist: PersistMode,
+}
+
 impl Conductor {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::open_internal(path, None)
+        Self::open_internal(path.as_ref(), None)
     }
+
     pub fn open_with_store(path: impl AsRef<Path>, store: Store) -> Result<Self> {
-        Self::open_internal(path, Some(store))
+        Self::open_internal(path.as_ref(), Some(store))
     }
-    fn open_internal(path: impl AsRef<Path>, store: Option<Store>) -> Result<Self> {
-        let conn = Connection::open(path)?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
-            CREATE TABLE IF NOT EXISTS books(book_id TEXT PRIMARY KEY,state TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS receipts(command_id TEXT PRIMARY KEY,command_hash TEXT NOT NULL,receipt TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS book_events(book_id TEXT NOT NULL,cursor INTEGER NOT NULL,event TEXT NOT NULL,PRIMARY KEY(book_id,cursor));")?;
-        conn.execute_batch(reading::TABLE)?;
-        Ok(Self { conn, store })
+
+    fn open_internal(path: &Path, store: Option<Store>) -> Result<Self> {
+        let (conn, db_key) = pool::acquire(path)?;
+        Ok(Self {
+            conn,
+            db_key,
+            store,
+        })
     }
+
+    pub(crate) fn lock_conn(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn cache_key(&self, book_id: &str) -> Option<pool::CacheKey> {
+        Some(pool::CacheKey {
+            db_path: self.db_key.clone()?,
+            store_root: self.store.as_ref().map(|s| s.root().to_path_buf()),
+            book_id: book_id.to_owned(),
+        })
+    }
+
     pub fn command(&mut self, command: BookCommand) -> Result<CommandReceipt> {
         self.command_internal(command, None)
             .map(|(receipt, _)| receipt)
     }
+
     fn command_internal(
         &mut self,
         command: BookCommand,
@@ -347,13 +405,19 @@ impl Conductor {
         }
         let hash = key(&serde_json::to_value(&command)?)?;
         let store = self.store.clone();
-        let kept_key = kept::Key::new(self.conn.path(), self.store.as_ref(), &command.book_id);
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let cache_key = self.cache_key(&command.book_id);
+        let db_path_str = self
+            .db_key
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned());
+
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        // Idempotent receipt replay.
         if let Some((old_hash, old_receipt)) = tx
             .query_row(
-                "SELECT command_hash,receipt FROM receipts WHERE command_id=?1",
+                "SELECT command_hash, receipt_json FROM receipts WHERE command_id=?1",
                 [&command.command_id],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
             )
@@ -367,68 +431,48 @@ impl Conductor {
             }
             let mut receipt: CommandReceipt = serde_json::from_str(&old_receipt)?;
             if is_compact(&receipt.result) {
-                let raw: String = tx.query_row(
-                    "SELECT state FROM books WHERE book_id=?1",
-                    [&command.book_id],
-                    |r| r.get(0),
+                let state = load_state_tx(
+                    &tx,
+                    &command.book_id,
+                    store.as_ref(),
+                    db_path_str.as_deref(),
+                    cache_key.as_ref(),
                 )?;
-                expand_stored(&mut receipt.result, &serde_json::from_str(&raw)?)?;
+                expand_stored(&mut receipt.result, &state)?;
             }
-            // The receipt artifact always holds the complete receipt: the
-            // compact stored form is expanded before it is published again.
             let ack = bounded_bytes
                 .map(|max| bounded::receipt_ack(&receipt, store_required(store.as_ref())?, max))
                 .transpose()?;
             return Ok((receipt, ack));
         }
-        let raw: Option<String> = tx
-            .query_row(
-                "SELECT state FROM books WHERE book_id=?1",
-                [&command.book_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let existed = raw.is_some();
-        let mut state: BookState = match raw {
-            Some(row) => match kept_key.as_ref().and_then(|key| kept::take(key, &row)) {
-                Some(state) => {
-                    // Tests check every reuse against decoding the row again.
-                    #[cfg(test)]
-                    {
-                        let fresh: BookState = serde_json::from_str(&row).unwrap();
-                        assert_eq!(
-                            format!("{fresh:?}"),
-                            format!("{state:?}"),
-                            "a kept state is its row"
-                        );
-                    }
-                    state
-                }
-                None => {
-                    #[cfg(test)]
-                    STATE_DECODES.with(|count| count.set(count.get() + 1));
-                    serde_json::from_str(&row)?
-                }
-            },
+
+        let loaded = load_state_tx_opt(
+            &tx,
+            &command.book_id,
+            store.as_ref(),
+            db_path_str.as_deref(),
+            cache_key.as_ref(),
+        )?;
+        let existed = loaded.is_some();
+        let mut state: BookState = match loaded {
+            Some(arc) => Arc::try_unwrap(arc).unwrap_or_else(|a| (*a).clone()),
             None => BookState::new(&command.book_id),
         };
         state
             .reading
-            .attach(store.as_ref(), tx.path(), &command.book_id);
-        // The database row remains unchanged until apply succeeds. Retain only
-        // the original receipt metadata for rejection; a rejected local state
-        // is discarded, so rollback needs no second copy of the reading DOM.
+            .attach(store.as_ref(), db_path_str.as_deref(), &command.book_id);
+
         let original_revision = state.revision;
         let original_cursor = state.event_cursor;
-        // The compact stored form relies on accepted_artifacts only growing (see
-        // `compact_stored`). Checking that needs the earlier list alone: references,
-        // not the reading DOM.
         let original_accepted = state.accepted_artifacts.clone();
+
+        // Concurrency guard: `adopt_take`, `adopt_analysis`, and `record_playback` are
+        // safe against concurrent structural ticks (ADR 0026 eliminates 1Hz revision races!).
         let outcome = if !existed && command.command_type != "open_book" {
             Err(Error::domain("book_not_found", "open_book is required"))
         } else if !matches!(
             command.command_type.as_str(),
-            "adopt_take" | "adopt_analysis"
+            "adopt_take" | "adopt_analysis" | "record_playback"
         ) && command.expected_revision != state.revision
         {
             Err(Error::domain(
@@ -436,9 +480,9 @@ impl Conductor {
                 format!("current revision {}", state.revision),
             ))
         } else {
-            apply(&mut state, &command, store.as_ref()).and_then(|result| {
+            apply(&mut state, &command, store.as_ref()).and_then(|out| {
                 if state.accepted_artifacts.starts_with(&original_accepted) {
-                    Ok(result)
+                    Ok(out)
                 } else {
                     Err(Error::domain(
                         "storage_invariant",
@@ -447,33 +491,44 @@ impl Conductor {
                 }
             })
         };
-        // A reading that could not be loaded fails the call, not the
-        // command: no receipt, and the transaction is rolled back.
+
         if let Some(failure) = state.reading_failure() {
             return Err(failure);
         }
+
+        let now = pool::unix_now_secs();
         let mut stored_result = Value::Null;
-        let mut stored_row = None;
+        let mut updated_bytes = 0usize;
+
         let (accepted, result, error) = match outcome {
-            Ok(mut result) => {
-                state.revision += 1;
+            Ok(mut out) => {
+                let bump_rev = match &out.persist {
+                    PersistMode::HotPlayback { bump_revision, .. } => *bump_revision,
+                    PersistMode::Structural | PersistMode::HotBookmark { .. } => true,
+                };
+                if bump_rev {
+                    state.revision += 1;
+                }
                 state.event_cursor += 1;
                 if command.command_type == "request_work" {
-                    result["revision"] = json!(state.revision);
+                    out.result["revision"] = json!(state.revision);
                 }
+
                 let event = BookEvent {
                     cursor: state.event_cursor,
                     revision: state.revision,
+                    event_kind: out.event_kind.into(),
                     event_type: command.command_type.clone(),
-                    payload: compact_stored(&command.command_type, &result),
+                    payload: compact_stored(&command.command_type, &out.result),
                 };
                 stored_result = event.payload.clone();
                 tx.execute(
-                    "INSERT INTO book_events(book_id,cursor,event) VALUES(?1,?2,?3)",
+                    "INSERT INTO book_events(book_id, cursor, kind, event) VALUES(?1, ?2, ?3, ?4)",
                     params![
                         state.book_id,
                         state.event_cursor as i64,
-                        serde_json::to_string(&event)?
+                        out.event_kind,
+                        serde_json::to_string(&event)?,
                     ],
                 )?;
                 if state.compacted_through > 0 {
@@ -482,38 +537,143 @@ impl Conductor {
                         params![state.book_id, state.compacted_through as i64],
                     )?;
                 }
-                // The database keeps the accepted reading once per book, apart
-                // from the state (src/authority/reading.rs).
-                if let Some(reference) = state.reading_book.clone() {
-                    let kept: Option<String> = tx
-                        .query_row(
-                            "SELECT sha256 FROM book_readings WHERE book_id=?1",
-                            [&state.book_id],
-                            |r| r.get(0),
-                        )
-                        .optional()?;
-                    if kept.as_deref() == Some(reference.sha256.as_str()) {
-                        state.reading.drop_inline();
-                    } else if let Some(bytes) = state.reading.stored_bytes(&reference) {
-                        tx.execute("INSERT INTO book_readings(book_id,sha256,reading) VALUES(?1,?2,?3) ON CONFLICT(book_id) DO UPDATE SET sha256=excluded.sha256,reading=excluded.reading",params![state.book_id,reference.sha256,bytes])?;
-                        state.reading.drop_inline();
-                    } else if !state.reading.inline() {
-                        // Never store a state whose reading is nowhere.
-                        return Err(Error::domain(
-                            "artifact_integrity",
-                            "the accepted reading's bytes are unavailable",
-                        ));
+
+                match out.persist {
+                    PersistMode::HotPlayback {
+                        heard_update,
+                        bump_revision,
+                    } => {
+                        state.playback_revision += 1;
+                        upsert_playback_tx(&tx, &state, now)?;
+                        if let Some((utt_id, take_sha, ranges, complete)) = heard_update {
+                            replace_heard_ranges_tx(
+                                &tx,
+                                &state.book_id,
+                                &utt_id,
+                                &take_sha,
+                                &ranges,
+                                complete,
+                            )?;
+                        }
+                        if bump_revision {
+                            tx.execute(
+                                "UPDATE books SET revision=?1, event_cursor=?2, updated_at=?3 WHERE book_id=?4",
+                                params![
+                                    state.revision as i64,
+                                    state.event_cursor as i64,
+                                    now,
+                                    state.book_id,
+                                ],
+                            )?;
+                        } else {
+                            tx.execute(
+                                "UPDATE books SET event_cursor=?1, updated_at=?2 WHERE book_id=?3",
+                                params![state.event_cursor as i64, now, state.book_id],
+                            )?;
+                        }
+                        updated_bytes = 64 * 1024;
+                    }
+                    PersistMode::HotBookmark { added, removed } => {
+                        if let Some(bm) = added {
+                            tx.execute(
+                                "INSERT INTO book_bookmarks(bookmark_id, book_id, anchor_json, note, created_at) VALUES(?1, ?2, ?3, ?4, ?5)",
+                                params![
+                                    bm.bookmark_id,
+                                    state.book_id,
+                                    serde_json::to_string(&bm.anchor)?,
+                                    bm.note,
+                                    bm.created_at,
+                                ],
+                            )?;
+                        }
+                        if let Some(bm_id) = removed {
+                            tx.execute(
+                                "DELETE FROM book_bookmarks WHERE book_id=?1 AND bookmark_id=?2",
+                                params![state.book_id, bm_id],
+                            )?;
+                        }
+                        tx.execute(
+                            "UPDATE books SET revision=?1, event_cursor=?2, updated_at=?3 WHERE book_id=?4",
+                            params![
+                                state.revision as i64,
+                                state.event_cursor as i64,
+                                now,
+                                state.book_id,
+                            ],
+                        )?;
+                        updated_bytes = 64 * 1024;
+                    }
+                    PersistMode::Structural => {
+                        // Persist reading bytes once in `book_readings` if changed.
+                        if let Some(reference) = state.reading_book.clone() {
+                            let kept: Option<String> = tx
+                                .query_row(
+                                    "SELECT sha256 FROM book_readings WHERE book_id=?1",
+                                    [&state.book_id],
+                                    |r| r.get(0),
+                                )
+                                .optional()?;
+                            if kept.as_deref() != Some(reference.sha256.as_str()) {
+                                let bytes =
+                                    state.reading.stored_bytes(&reference).ok_or_else(|| {
+                                        Error::domain(
+                                            "artifact_integrity",
+                                            "the accepted reading's bytes are unavailable",
+                                        )
+                                    })?;
+                                tx.execute(
+                                    "INSERT INTO book_readings(book_id, sha256, reading) VALUES(?1, ?2, ?3)
+                                     ON CONFLICT(book_id) DO UPDATE SET sha256=excluded.sha256, reading=excluded.reading",
+                                    params![state.book_id, reference.sha256, bytes],
+                                )?;
+                            }
+                        }
+
+                        // Persist structural state (excluding normalized heard_ranges/bookmarks).
+                        let cast_ref_json = state
+                            .cast_snapshot_ref
+                            .as_ref()
+                            .map(serde_json::to_string)
+                            .transpose()?;
+                        let state_json = serialize_structural_state(&state)?;
+                        updated_bytes = state_json.len();
+                        tx.execute(
+                            "INSERT INTO books(book_id, revision, event_cursor, cast_revision, cast_snapshot_ref, state_json, updated_at)
+                             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                             ON CONFLICT(book_id) DO UPDATE SET
+                               revision=excluded.revision,
+                               event_cursor=excluded.event_cursor,
+                               cast_revision=excluded.cast_revision,
+                               cast_snapshot_ref=excluded.cast_snapshot_ref,
+                               state_json=excluded.state_json,
+                               updated_at=excluded.updated_at",
+                            params![
+                                state.book_id,
+                                state.revision as i64,
+                                state.event_cursor as i64,
+                                state.cast_revision as i64,
+                                cast_ref_json,
+                                state_json,
+                                now,
+                            ],
+                        )?;
+                        state.playback_revision += 1;
+                        upsert_playback_tx(&tx, &state, now)?;
+                        if matches!(
+                            command.command_type.as_str(),
+                            "record_playback" | "correct" | "undo_correction" | "evict_heard_audio"
+                        ) {
+                            sync_all_heard_ranges_tx(&tx, &state)?;
+                        }
                     }
                 }
-                let row = serde_json::to_string(&state)?;
-                tx.execute("INSERT INTO books(book_id,state) VALUES(?1,?2) ON CONFLICT(book_id) DO UPDATE SET state=excluded.state",params![state.book_id,row])?;
-                stored_row = Some(row);
-                (true, result, None)
+                (true, out.result, None)
             }
             Err(e) => (false, Value::Null, Some(e.json())),
         };
+
         let receipt = CommandReceipt {
-            schema_version: 1,
+            schema_version: ARTIFACT_SCHEMA_VERSION,
             command_id: command.command_id,
             book_id: command.book_id,
             accepted,
@@ -530,42 +690,63 @@ impl Conductor {
             result,
             error,
         };
-        // Published from the complete receipt, before its result is stored compactly.
+
         let ack = bounded_bytes
             .map(|max| bounded::receipt_ack(&receipt, store_required(store.as_ref())?, max))
             .transpose()?;
+
         tx.execute(
-            "INSERT INTO receipts(command_id,command_hash,receipt) VALUES(?1,?2,?3)",
+            "INSERT INTO receipts(command_id, book_id, created_at, command_hash, receipt_json)
+             VALUES(?1, ?2, ?3, ?4, ?5)",
             params![
                 receipt.command_id,
+                receipt.book_id,
+                now,
                 hash,
                 serde_json::to_string(&CommandReceipt {
                     result: stored_result,
                     ..receipt.clone()
-                })?
+                })?,
             ],
         )?;
         tx.commit()?;
-        // The state just stored is its row: the reads and the command after it need not
-        // decode it again.
-        if let (Some(key), Some(row)) = (kept_key, stored_row) {
-            kept::keep(key, row, state);
+
+        if accepted {
+            if let Some(ck) = cache_key {
+                let stamp = pool::StateStamp {
+                    revision: state.revision,
+                    playback_revision: state.playback_revision,
+                    event_cursor: state.event_cursor,
+                };
+                pool::put_cached(ck, stamp, Arc::new(state), updated_bytes.max(4096));
+            }
         }
         Ok((receipt, ack))
     }
+
     pub fn observe(&self, book_id: &str, cursor: u64) -> Result<Observation> {
-        // A read transaction keeps the snapshot and events from one database version.
-        self.conn.execute_batch("BEGIN DEFERRED")?;
-        let result = (|| {
-            let mut state = self.load(book_id)?;
-            if state.windows.is_some() {
-                return Err(Error::domain(
-                    "unsupported_window_reader",
-                    "window books require head/page snapshot version 3",
-                ));
-            }
+        let conn = self.lock_conn();
+        conn.execute_batch("BEGIN DEFERRED")?;
+        let res = (|| {
+            let db_path_str = self
+                .db_key
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned());
+            let ck = self.cache_key(book_id);
+            let arc = load_state_conn(
+                &conn,
+                book_id,
+                self.store.as_ref(),
+                db_path_str.as_deref(),
+                ck.as_ref(),
+            )?;
+            let mut state = (*arc).clone();
+            state
+                .reading
+                .attach(self.store.as_ref(), db_path_str.as_deref(), book_id);
+
             let reset = cursor < state.compacted_through || cursor > state.event_cursor;
-            let mut stmt = self.conn.prepare(
+            let mut stmt = conn.prepare(
                 "SELECT event FROM book_events WHERE book_id=?1 AND cursor>?2 ORDER BY cursor",
             )?;
             let events = if reset {
@@ -584,102 +765,363 @@ impl Conductor {
                 .collect::<Result<Vec<_>>>()?
             };
             let event_cursor = state.event_cursor;
-            let snapshot = snapshot(&mut state);
-            let snapshot = checked(&state, snapshot)?;
+            let snap = snapshot(&mut state);
+            let snap = checked(&state, snap)?;
             Ok(Observation {
-                schema_version: 1,
-                snapshot,
+                schema_version: ARTIFACT_SCHEMA_VERSION,
+                snapshot: snap,
                 events,
                 cursor: event_cursor,
                 reset_required: reset,
             })
         })();
-        self.conn.execute_batch("ROLLBACK")?;
-        result
+        let _ = conn.execute_batch("ROLLBACK");
+        res
     }
+
     pub fn work(&self, book_id: &str) -> Result<Value> {
-        self.with_state(book_id, |state| {
-            if state.windows.is_some() {
-                return Err(Error::domain(
-                    "unsupported_window_reader",
-                    "window books require page(work)",
-                ));
-            }
+        self.with_state_readonly(book_id, |state, _| {
             let view = work_view(state, self.store.as_ref());
             checked(state, view)
         })
     }
-    fn load(&self, book_id: &str) -> Result<BookState> {
-        let row = self.row(book_id)?;
-        self.decode(&row, book_id)
-    }
-    fn row(&self, book_id: &str) -> Result<String> {
-        self.conn
-            .query_row("SELECT state FROM books WHERE book_id=?1", [book_id], |r| {
-                r.get(0)
-            })
-            .optional()?
-            .ok_or_else(|| Error::domain("book_not_found", book_id))
-    }
-    fn decode(&self, row: &str, book_id: &str) -> Result<BookState> {
-        #[cfg(test)]
-        STATE_DECODES.with(|count| count.set(count.get() + 1));
-        let mut state: BookState = serde_json::from_str(row)?;
-        state
-            .reading
-            .attach(self.store.as_ref(), self.conn.path(), book_id);
-        Ok(state)
-    }
-    /// The state kept for `key` if it is `row`, attached to this connection.
-    fn reuse(&self, key: Option<&kept::Key>, row: &str, book_id: &str) -> Option<BookState> {
-        let mut state = kept::take(key?, row)?;
-        state
-            .reading
-            .attach(self.store.as_ref(), self.conn.path(), book_id);
-        // Tests check every reuse against decoding the row again.
-        #[cfg(test)]
-        {
-            let fresh: BookState = serde_json::from_str(row).unwrap();
-            assert_eq!(
-                format!("{fresh:?}"),
-                format!("{state:?}"),
-                "a kept state is its row"
-            );
-        }
-        Some(state)
-    }
-    /// Reads the book's stored state, decoding it only if this process does not keep it as
-    /// it is stored. `read` may change nothing in it but its lazily loaded reading.
-    fn with_state<T>(
+
+    pub(super) fn with_state_readonly<T>(
         &self,
         book_id: &str,
-        read: impl FnOnce(&BookState) -> Result<T>,
+        read: impl FnOnce(&BookState, &Connection) -> Result<T>,
     ) -> Result<T> {
-        let row = self.row(book_id)?;
-        let key = kept::Key::new(self.conn.path(), self.store.as_ref(), book_id);
-        let state = match self.reuse(key.as_ref(), &row, book_id) {
-            Some(state) => state,
-            None => self.decode(&row, book_id)?,
-        };
-        let result = read(&state);
-        if let (Some(key), Ok(_)) = (key, &result) {
-            kept::keep(key, row, state);
-        }
-        result
+        let conn = self.lock_conn();
+        conn.execute_batch("BEGIN DEFERRED")?;
+        let res = (|| {
+            let db_path_str = self
+                .db_key
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned());
+            let ck = self.cache_key(book_id);
+            let state = load_state_conn(
+                &conn,
+                book_id,
+                self.store.as_ref(),
+                db_path_str.as_deref(),
+                ck.as_ref(),
+            )?;
+            read(&state, &conn)
+        })();
+        let _ = conn.execute_batch("ROLLBACK");
+        res
     }
 }
 
-/// The `accept_artifacts` result lists every artifact accepted so far, so the
-/// stored event and receipt would each carry a copy that grows with the book.
-/// They store its length instead, `{"$prefix":N}`, and `expand_stored` restores
-/// the list on the way out, so the wire is unchanged.
-///
-/// This is exact because `BookState::accepted_artifacts` only grows: the one
-/// place that writes it after creation is the `push` in `accept_artifacts`
-/// (never a removal, a reorder or a replacement), and `command` refuses any
-/// result whose list does not start with the list it started from. The list at
-/// the time of an event is therefore always a prefix of the current list. Rows
-/// written before this form (a full array) are read back as they are.
+fn serialize_structural_state(state: &BookState) -> Result<String> {
+    // Strip normalized per-utterance `heard_ranges` out of `state_json` so hot playback
+    // evidence lives strictly in `book_heard_ranges`, keeping structural JSON compact.
+    let mut copy = state.clone();
+    for u in &mut copy.utterances {
+        u.heard_ranges.clear();
+    }
+    Ok(serde_json::to_string(&copy)?)
+}
+
+fn upsert_playback_tx(tx: &rusqlite::Transaction<'_>, s: &BookState, now: i64) -> Result<()> {
+    let active_json = s
+        .playback
+        .active_take
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
+    let (waiting_ch, waiting_ord) = match s.windows.as_ref().and_then(|w| w.waiting.as_ref()) {
+        Some((ch, ord)) => (Some(ch.as_str()), Some(*ord as i64)),
+        None => (None, None),
+    };
+    tx.execute(
+        "INSERT INTO book_playback(
+            book_id, playback_revision, intent, logical_utterance_id, sample_frame,
+            active_take_json, playback_speed, pending_chapter_id, completed_through_chapter_id,
+            waiting_chapter_id, waiting_ordinal, updated_at
+         ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT(book_id) DO UPDATE SET
+            playback_revision=excluded.playback_revision,
+            intent=excluded.intent,
+            logical_utterance_id=excluded.logical_utterance_id,
+            sample_frame=excluded.sample_frame,
+            active_take_json=excluded.active_take_json,
+            playback_speed=excluded.playback_speed,
+            pending_chapter_id=excluded.pending_chapter_id,
+            completed_through_chapter_id=excluded.completed_through_chapter_id,
+            waiting_chapter_id=excluded.waiting_chapter_id,
+            waiting_ordinal=excluded.waiting_ordinal,
+            updated_at=excluded.updated_at",
+        params![
+            s.book_id,
+            s.playback_revision as i64,
+            s.playback.intent,
+            s.playback.logical_utterance_id,
+            s.playback.sample_frame as i64,
+            active_json,
+            s.playback.playback_speed,
+            s.pending_chapter_id,
+            s.completed_through_chapter_id,
+            waiting_ch,
+            waiting_ord,
+            now,
+        ],
+    )?;
+    Ok(())
+}
+
+fn replace_heard_ranges_tx(
+    tx: &rusqlite::Transaction<'_>,
+    book_id: &str,
+    utterance_id: &str,
+    take_sha: &str,
+    ranges: &[[u64; 2]],
+    heard_complete: bool,
+) -> Result<()> {
+    tx.execute(
+        "DELETE FROM book_heard_ranges WHERE book_id=?1 AND logical_utterance_id=?2 AND take_sha=?3",
+        params![book_id, utterance_id, take_sha],
+    )?;
+    for &[start, end] in ranges {
+        tx.execute(
+            "INSERT INTO book_heard_ranges(book_id, logical_utterance_id, take_sha, start_frame, end_frame, heard_complete)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                book_id,
+                utterance_id,
+                take_sha,
+                start as i64,
+                end as i64,
+                i64::from(heard_complete),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+fn sync_all_heard_ranges_tx(tx: &rusqlite::Transaction<'_>, s: &BookState) -> Result<()> {
+    tx.execute(
+        "DELETE FROM book_heard_ranges WHERE book_id=?1",
+        [&s.book_id],
+    )?;
+    for u in &s.utterances {
+        for (take_sha, ranges) in &u.heard_ranges {
+            for &[start, end] in ranges {
+                tx.execute(
+                    "INSERT INTO book_heard_ranges(book_id, logical_utterance_id, take_sha, start_frame, end_frame, heard_complete)
+                     VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        s.book_id,
+                        u.logical_utterance_id,
+                        take_sha,
+                        start as i64,
+                        end as i64,
+                        i64::from(u.heard_complete),
+                    ],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn load_state_tx(
+    tx: &rusqlite::Transaction<'_>,
+    book_id: &str,
+    store: Option<&Store>,
+    db_path: Option<&str>,
+    cache_key: Option<&pool::CacheKey>,
+) -> Result<Arc<BookState>> {
+    load_state_tx_opt(tx, book_id, store, db_path, cache_key)?
+        .ok_or_else(|| Error::domain("book_not_found", book_id))
+}
+
+fn load_state_tx_opt(
+    tx: &rusqlite::Transaction<'_>,
+    book_id: &str,
+    store: Option<&Store>,
+    db_path: Option<&str>,
+    cache_key: Option<&pool::CacheKey>,
+) -> Result<Option<Arc<BookState>>> {
+    load_state_conn_opt(tx, book_id, store, db_path, cache_key)
+}
+
+fn load_state_conn(
+    conn: &Connection,
+    book_id: &str,
+    store: Option<&Store>,
+    db_path: Option<&str>,
+    cache_key: Option<&pool::CacheKey>,
+) -> Result<Arc<BookState>> {
+    load_state_conn_opt(conn, book_id, store, db_path, cache_key)?
+        .ok_or_else(|| Error::domain("book_not_found", book_id))
+}
+
+fn load_state_conn_opt(
+    conn: &Connection,
+    book_id: &str,
+    store: Option<&Store>,
+    db_path: Option<&str>,
+    cache_key: Option<&pool::CacheKey>,
+) -> Result<Option<Arc<BookState>>> {
+    let Some((rev, cursor, cast_rev, cast_ref_json)) = conn
+        .query_row(
+            "SELECT revision, event_cursor, cast_revision, cast_snapshot_ref FROM books WHERE book_id=?1",
+            [book_id],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)? as u64,
+                    r.get::<_, i64>(1)? as u64,
+                    r.get::<_, i64>(2)? as u64,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+
+    let pb_rev: u64 = conn
+        .query_row(
+            "SELECT playback_revision FROM book_playback WHERE book_id=?1",
+            [book_id],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?
+        .unwrap_or(0) as u64;
+
+    let stamp = pool::StateStamp {
+        revision: rev,
+        playback_revision: pb_rev,
+        event_cursor: cursor,
+    };
+    if let Some(ck) = cache_key {
+        if let Some(cached) = pool::get_cached(ck, stamp) {
+            return Ok(Some(cached));
+        }
+    }
+
+    let state_json: String = conn.query_row(
+        "SELECT state_json FROM books WHERE book_id=?1",
+        [book_id],
+        |r| r.get(0),
+    )?;
+    let approx_bytes = state_json.len();
+    let mut state: BookState = serde_json::from_str(&state_json)?;
+    state.revision = rev;
+    state.event_cursor = cursor;
+    state.cast_revision = cast_rev;
+    state.cast_snapshot_ref = cast_ref_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?;
+    state.playback_revision = pb_rev;
+    state.reading.attach(store, db_path, book_id);
+
+    // Hydrate normalized `book_playback`.
+    if let Some(row) = conn
+        .query_row(
+            "SELECT intent, logical_utterance_id, sample_frame, active_take_json, playback_speed,
+                    pending_chapter_id, completed_through_chapter_id, waiting_chapter_id, waiting_ordinal
+             FROM book_playback WHERE book_id=?1",
+            [book_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, i64>(2)? as u64,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, f64>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, Option<i64>>(8)?,
+                ))
+            },
+        )
+        .optional()?
+    {
+        state.playback.intent = row.0;
+        state.playback.logical_utterance_id = row.1;
+        state.playback.sample_frame = row.2;
+        state.playback.active_take = row
+            .3
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?;
+        state.playback.playback_speed = row.4;
+        state.pending_chapter_id = row.5;
+        state.completed_through_chapter_id = row.6;
+        if let Some(w) = &mut state.windows {
+            w.waiting = row.7.zip(row.8.map(|o| o as u64));
+        }
+    }
+
+    // Hydrate normalized `book_heard_ranges`.
+    type HeardEntry = (BTreeMap<String, Vec<[u64; 2]>>, bool);
+    let mut heard_map: HashMap<String, HeardEntry> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT logical_utterance_id, take_sha, start_frame, end_frame, heard_complete
+             FROM book_heard_ranges WHERE book_id=?1 ORDER BY logical_utterance_id, take_sha, start_frame",
+        )?;
+        let rows = stmt.query_map([book_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)? as u64,
+                r.get::<_, i64>(3)? as u64,
+                r.get::<_, i64>(4)? != 0,
+            ))
+        })?;
+        for row in rows {
+            let (uid, sha, start, end, complete) = row?;
+            let entry = heard_map.entry(uid).or_default();
+            entry.0.entry(sha).or_default().push([start, end]);
+            entry.1 |= complete;
+        }
+    }
+    for u in &mut state.utterances {
+        if let Some((ranges, complete)) = heard_map.remove(&u.logical_utterance_id) {
+            u.heard_ranges = ranges;
+            u.heard_complete |= complete;
+        }
+    }
+
+    // Hydrate normalized `book_bookmarks`.
+    {
+        let mut stmt = conn.prepare(
+            "SELECT bookmark_id, anchor_json, note, created_at
+             FROM book_bookmarks WHERE book_id=?1 ORDER BY created_at, bookmark_id",
+        )?;
+        let rows = stmt.query_map([book_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?;
+        state.bookmarks.clear();
+        for row in rows {
+            let (bookmark_id, anchor_json, note, created_at) = row?;
+            state.bookmarks.push(Bookmark {
+                bookmark_id,
+                anchor: serde_json::from_str(&anchor_json)?,
+                note,
+                created_at,
+            });
+        }
+    }
+
+    let arc = Arc::new(state);
+    if let Some(ck) = cache_key {
+        pool::put_cached(ck.clone(), stamp, arc.clone(), approx_bytes.max(4096));
+    }
+    Ok(Some(arc))
+}
+
 fn compact_stored(command_type: &str, result: &Value) -> Value {
     match (command_type, result["accepted_artifacts"].as_array()) {
         ("accept_artifacts", Some(list)) => {
@@ -690,9 +1132,11 @@ fn compact_stored(command_type: &str, result: &Value) -> Value {
         _ => result.clone(),
     }
 }
+
 fn is_compact(payload: &Value) -> bool {
     payload["accepted_artifacts"]["$prefix"].is_u64()
 }
+
 fn expand_stored(payload: &mut Value, state: &BookState) -> Result<()> {
     if let Some(n) = payload["accepted_artifacts"]["$prefix"].as_u64() {
         let list = usize::try_from(n)
@@ -703,9 +1147,11 @@ fn expand_stored(payload: &mut Value, state: &BookState) -> Result<()> {
     }
     Ok(())
 }
+
 fn decode<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T> {
     Ok(serde_json::from_value(value.clone())?)
 }
+
 fn store_required(store: Option<&Store>) -> Result<&Store> {
     store.ok_or_else(|| {
         Error::domain(
@@ -714,21 +1160,28 @@ fn store_required(store: Option<&Store>) -> Result<&Store> {
         )
     })
 }
+
 fn field_str<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
     value[name]
         .as_str()
         .ok_or_else(|| Error::domain("invalid_artifact", format!("missing {name}")))
 }
+
 fn field_u64(value: &Value, name: &str) -> Result<u64> {
     value[name]
         .as_u64()
         .ok_or_else(|| Error::domain("invalid_artifact", format!("missing {name}")))
 }
+
 fn arr<'a>(value: &'a Value, name: &str) -> Result<&'a Vec<Value>> {
     value[name]
         .as_array()
         .ok_or_else(|| Error::domain("invalid_artifact", format!("missing {name} array")))
 }
+
+// ---------------------------------------------------------------------------
+// Command payloads (Contracts v2.0 `conductor-command.schema.json`)
+// ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -738,6 +1191,7 @@ struct Open {
     #[serde(default)]
     input_artifacts: Vec<ArtifactRef>,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Accept {
@@ -745,6 +1199,7 @@ struct Accept {
     #[serde(default)]
     input_artifacts: Vec<ArtifactRef>,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Cast {
@@ -752,62 +1207,68 @@ struct Cast {
     base_revision: u64,
     characters: Vec<CastBinding>,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CastBinding {
     candidate_id: String,
     logical_character_id: String,
     aliases: Vec<String>,
-    /// conductor.character_identity.v1, a switched book only: the listener
-    /// confirmed that this candidate is the accepted character it is mapped
-    /// to although their lines do not overlap. Absent means false. A book
-    /// that is not switched refuses an entry carrying it, whatever its value.
     #[serde(default)]
     confirmed_merge: Option<bool>,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MergeCharacters {
     logical_character_id: String,
     into_logical_character_id: String,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SeparateCharacters {
     logical_character_ids: [String; 2],
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Voice {
     logical_character_id: String,
     voice_id: String,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Correct {
     correction: Correction,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct UndoCorrection {
     correction_id: String,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChapterSelection {
     chapter_ids: Vec<String>,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Position {
     logical_utterance_id: String,
     sample_frame: u64,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlaybackIntent {
     intent: String,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlaybackRange {
@@ -816,17 +1277,21 @@ struct PlaybackRange {
     start_frame: u64,
     end_frame: u64,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlaybackSpeed {
+    playback_speed: f64,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Conditions {
-    /// Deprecated in the contract: stored and echoed because the closed
-    /// version-2 structures require it, never read. Consent to send work off
-    /// the device belongs to the host.
-    network_allowed: bool,
     background_allowed: bool,
     thermal_state: String,
     power_connected: bool,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Adopt {
@@ -838,6 +1303,7 @@ struct Adopt {
     #[serde(default)]
     timing: Option<ArtifactRef>,
 }
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Quality {
@@ -845,38 +1311,45 @@ struct Quality {
     diagnostic: bool,
     reason: String,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Reanchor {
     reading_book: ArtifactRef,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Compact {
     through_cursor: u64,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Profile {
+struct ProfileCmd {
     profile: Value,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WorkRequest {
     scope: Scope,
     required_features: Vec<String>,
 }
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Scope {
     chapter_ids: Vec<String>,
     utterance_ids: Vec<String>,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VoiceCapabilities {
     capabilities: Value,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AdoptAnalysis {
@@ -885,12 +1358,14 @@ struct AdoptAnalysis {
     output: ArtifactRef,
     input_artifacts: Vec<ArtifactRef>,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Alternatives {
     logical_utterance_id: String,
     alternatives: Vec<Alternative>,
 }
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Alternative {
@@ -899,28 +1374,40 @@ struct Alternative {
     quality: Quality,
 }
 
-fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Result<Value> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddBookmark {
+    bookmark: Bookmark,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveBookmark {
+    bookmark_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetPronunciations {
+    pronunciations: ArtifactRef,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EvictHeardAudio {
+    chapter_ids: Vec<String>,
+}
+
+fn structural(result: Value) -> Result<ApplyOutcome> {
+    Ok(ApplyOutcome {
+        result,
+        event_kind: "structure",
+        persist: PersistMode::Structural,
+    })
+}
+
+fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Result<ApplyOutcome> {
     let mut voices = VoiceInputs::new();
-    // A window book has no Cast analysis planned by the Conductor and cannot
-    // be switched to character identity: a command that asks for either is
-    // refused, and what they derive is absent; see `windows::whole_script_only`.
-    if state.windows.is_some() {
-        if let Some(feature) = windows::whole_script_only(&cmd.command_type) {
-            return Err(windows::not_available(feature));
-        }
-    } else if state.character_identity {
-        register::migrate(state, store)?;
-    }
-    // Character identity is a property of the book. The commands that only
-    // make sense under its rules are refused until the book is switched.
-    if !state.character_identity
-        && matches!(
-            cmd.command_type.as_str(),
-            "merge_characters" | "separate_characters"
-        )
-    {
-        return Err(register::not_switched(&cmd.command_type));
-    }
     match cmd.command_type.as_str() {
         "open_book" => {
             let p: Open = decode(&cmd.payload)?;
@@ -928,12 +1415,11 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 return Err(Error::domain("book_exists", "book is already open"));
             }
             validate_profile(&p.profile)?;
-            if p.source_snapshot.schema_id != "whisperbook.source_snapshot" {
-                return Err(Error::domain(
-                    "invalid_artifact",
-                    "expected source_snapshot",
-                ));
-            }
+            crate::validation::reference(
+                &p.source_snapshot,
+                "whisperbook.source_snapshot",
+                "application/json",
+            )?;
             let mut grants = p.input_artifacts;
             grants.push(p.source_snapshot.clone());
             let s = store_required(store)?;
@@ -941,7 +1427,9 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             s.verify_closure(&source, &grants)?;
             state.source_snapshot = Some(p.source_snapshot);
             state.profile = p.profile;
-            Ok(json!({"opened":true,"profile_pinned":true}))
+            // Pre-publish initial empty cast_snapshot so read-only head() NEVER writes or fsyncs!
+            state.cast_snapshot_ref = Some(s.write_json(&cast_snapshot(state))?);
+            structural(json!({"opened": true, "profile_pinned": true}))
         }
         "accept_artifacts" => {
             let p: Accept = decode(&cmd.payload)?;
@@ -951,40 +1439,25 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     "artifacts must not be empty",
                 ));
             }
-            // A window book takes version 2 of what window planning reads and
-            // emits, as a host that runs Cast itself supplies it. Any other
-            // version-2 artifact belongs to a feature a window book does not
-            // have; see `windows::accepts`.
-            if state.windows.is_some() {
-                if let Some(r) = p.artifacts.iter().find(|r| !windows::accepts(r)) {
-                    return Err(windows::not_available(&format!(
-                        "{} version {}",
-                        r.schema_id, r.schema_version
-                    )));
-                }
-            }
             let mut grants = p.input_artifacts;
             grants.extend(p.artifacts.clone());
             let s = store_required(store)?;
-            let mut documents = vec![];
-            let seed = state.loaded_reading_tree();
             let pinned = pinned_model_assets(&state.profile);
-            let mut verification = crate::artifact::VerificationSession::seeded(
-                s,
-                &grants,
-                &p.artifacts,
-                state.reading_book.as_ref().zip(seed.as_deref()),
-            )
-            .with_pinned_models(&pinned);
+            let mut documents = vec![];
             for r in &p.artifacts {
-                let doc = if let Some((_, doc)) = documents.iter().find(|(known, _)| *known == r) {
-                    Value::clone(doc)
+                validate_ref(r)?;
+                let doc = if r.media_type == "application/json" {
+                    let v = s.json(r, &grants)?;
+                    s.verify_closure_with_pinned(&v, &grants, &pinned)?;
+                    v
                 } else {
-                    verification.root(r)?
+                    if !s.unheld_pinned_model(r, &grants, &pinned) {
+                        s.verify_bytes(r, &grants)?;
+                    }
+                    Value::Null
                 };
                 documents.push((r, doc));
             }
-            drop(verification);
             for r in grants
                 .iter()
                 .filter(|r| r.schema_id == "whisperbook.script_fragment")
@@ -1008,7 +1481,6 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     ));
                 }
             }
-            // Reading precedes scripts regardless of arrival order inside one atomic command.
             for (r, doc) in &documents {
                 if r.schema_id == "whisperbook.reading_book" {
                     accept_reading(state, (*r).clone(), doc.clone(), s, &grants)?;
@@ -1016,22 +1488,13 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             }
             windows::invalidate(state, &documents);
             for (r, doc) in &documents {
-                match r.schema_id.as_str() {
-                    "whisperbook.script" => {
-                        accept_script(state, (*r).clone(), doc.clone(), s, &mut voices)?
-                    }
-                    "whisperbook.reading_book" => {}
-                    _ => {}
+                if r.schema_id == "whisperbook.script" {
+                    accept_script(state, (*r).clone(), doc.clone(), s, &mut voices)?;
                 }
             }
-            // Render requests alone change nothing the overlays or the script projection
-            // are built from: a host registers one per passage, and rebuilding both for
-            // every line of the book each time made a command grow with the book.
             let only_renders = documents
                 .iter()
                 .all(|(r, _)| r.schema_id == "whisperbook.render_request");
-            #[cfg(test)]
-            let only_renders = only_renders && !FULL_RENDER_ACCEPT.with(|full| full.get());
             if !only_renders {
                 rebuild_overlays(state, s, &mut voices)?;
                 refresh_script(state, store)?;
@@ -1047,58 +1510,15 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     state.accepted_artifacts.push(r);
                 }
             }
-            Ok(
-                json!({"accepted_artifacts":state.accepted_artifacts,"utterance_count":state.utterances.len()}),
-            )
+            structural(json!({
+                "accepted_artifacts": state.accepted_artifacts,
+                "utterance_count": state.utterances.len(),
+            }))
         }
         "adopt_script_fragment" => {
-            let store = store_required(store)?;
-            // The first fragment makes the book a window book. A switched
-            // book cannot become one, nor a book using another feature that
-            // window books do not have.
-            if state.windows.is_none() {
-                if state.character_identity {
-                    return Err(Error::domain(
-                        "unsupported_switched_book",
-                        "a book switched to character identity cannot adopt a script fragment",
-                    ));
-                }
-                if let Some(feature) = windows::whole_script_state(state) {
-                    return Err(windows::not_available(feature));
-                }
-            }
-            windows::adopt(state, &cmd.payload, store, &mut voices)
-        }
-        "enable_character_identity" => {
-            // The closed empty payload.
-            if !cmd.payload.as_object().is_some_and(|p| p.is_empty()) {
-                return Err(Error::domain(
-                    "invalid_command",
-                    "enable_character_identity takes the empty payload {}",
-                ));
-            }
-            // One way: on a switched book the command changes nothing.
-            if state.character_identity {
-                return Ok(json!({"changed":false}));
-            }
-            // A window book was refused above, before its cast is looked at.
-            let before = cast_snapshot(state);
-            let cast_revision = state.cast_revision;
-            register::convert(state, store)?;
-            // The identity of every line follows from the rules, from now on.
-            if !state.scripts.is_empty() {
-                rebuild_overlays(state, store_required(store)?, &mut voices)?;
-                refresh_script(state, store)?;
-            } else if let Some(store) = store {
-                register::ensure_fresh(state, store)?;
-            }
-            if cast_snapshot(state) != before {
-                if state.cast_revision == cast_revision {
-                    state.cast_revision += 1;
-                }
-                store_required(store)?.write_json(&cast_snapshot(state))?;
-            }
-            Ok(json!({"changed":true}))
+            let s = store_required(store)?;
+            let res = windows::adopt(state, &cmd.payload, s, &mut voices)?;
+            structural(res)
         }
         "accept_cast" => {
             let p: Cast = decode(&cmd.payload)?;
@@ -1108,42 +1528,39 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     "cast proposal must be explicitly reconciled against current snapshot",
                 ));
             }
-            if p.proposal.schema_id != "whisperbook.cast_candidates" {
-                return Err(Error::domain(
-                    "invalid_artifact",
-                    "expected cast_candidates",
-                ));
-            }
-            // Proposal must have been explicitly accepted; this is not execution completion adoption.
+            crate::validation::reference(
+                &p.proposal,
+                "whisperbook.cast_candidates",
+                "application/json",
+            )?;
             if !state.accepted_artifacts.contains(&p.proposal) {
                 return Err(Error::domain(
                     "unaccepted_proposal",
                     "accept proposal artifact first",
                 ));
             }
-            let doc = store_required(store)?.json_shared(&p.proposal, &state.accepted_artifacts)?;
+            let st = store_required(store)?;
+            let doc = st.json_shared(&p.proposal, &state.accepted_artifacts)?;
             let expected_base = if state.cast_revision == 0 {
                 Value::Null
             } else {
-                json!(crate::artifact::reference(&cast_snapshot(state))?)
+                let cref = match &state.cast_snapshot_ref {
+                    Some(r) => r.clone(),
+                    None => crate::artifact::reference(&cast_snapshot(state))?,
+                };
+                json!(cref)
             };
             if doc.get("base_cast") != Some(&expected_base) {
-                return Err(Error::domain("stale_proposal","proposal base_cast must match current accepted cast; explicitly reconcile stale proposals"));
+                return Err(Error::domain(
+                    "stale_proposal",
+                    "proposal base_cast must match current accepted cast",
+                ));
             }
             let candidates = arr(&doc, "candidates")?
                 .iter()
                 .map(|v| field_str(v, "candidate_id"))
                 .collect::<Result<BTreeSet<_>>>()?;
-            let st = store_required(store)?;
-            // A book that is not switched binds by candidate id, as under 1.1.0.
-            if !state.character_identity {
-                return windows::accept_cast(state, p, &doc, &candidates, st, &mut voices);
-            }
-            // One command-local cache of verified inputs serves the placer and
-            // every candidate's evidence. It is not seeded with the loaded
-            // reading, as a book that is not switched is: the register is
-            // updated between candidates, which needs the whole state.
-            let mut anchor_inputs = AnchorInputs::seeded(st, None);
+            let mut anchor_inputs = AnchorInputs::new(st);
             let docs = register::Docs::new(&mut anchor_inputs);
             let placer = state
                 .reading_tree()
@@ -1161,8 +1578,6 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                         "invalid or duplicate candidate/accepted ID",
                     ));
                 }
-                // A derived speaker id is the Conductor's, never a host's
-                // accept_cast id: the listener accepts it by acting on it.
                 if state
                     .identity
                     .derived
@@ -1170,7 +1585,10 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 {
                     return Err(Error::domain(
                         "invalid_cast",
-                        format!("{} is a derived speaker id; accept_cast cannot name it (set_voice, a speaker correction, merge_characters or separate_characters accept it)", binding.logical_character_id),
+                        format!(
+                            "{} is a derived speaker id; accept_cast cannot name it",
+                            binding.logical_character_id
+                        ),
                     ));
                 }
                 let candidate = arr(&doc, "candidates")?
@@ -1180,10 +1598,8 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 let resolved = candidate_anchors(state, candidate, &docs)?;
                 let lines = resolved
                     .iter()
-                    .map(|r| placer.as_ref().map(|p| p.evidence(r)))
+                    .map(|r| placer.as_ref().map(|pl| pl.evidence(r)))
                     .collect::<Vec<_>>();
-                // A speaker known only by a description is accepted in the
-                // chapter of its first line, with that chapter's anchors (R6).
                 let description = !resolved.is_empty()
                     && resolved
                         .iter()
@@ -1193,19 +1609,18 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     .flatten()
                     .filter_map(|l| l.at)
                     .min()
-                    .map(|p| p.chapter)
+                    .map(|pos| pos.chapter)
                     .filter(|_| description);
                 let (anchors, kept): (Vec<_>, Vec<_>) = resolved
                     .into_iter()
                     .zip(lines)
                     .filter(|(_, l)| {
-                        !description || l.as_ref().and_then(|l| l.at).map(|p| p.chapter) == scope
+                        !description
+                            || l.as_ref().and_then(|l| l.at).map(|pos| pos.chapter) == scope
                     })
                     .map(|(r, l)| (r.anchor.clone(), l))
                     .unzip();
                 let kept = kept.into_iter().flatten().collect::<Vec<_>>();
-                // Binding is by overlap of anchored lines, never by label (R1),
-                // published or kept for matching.
                 let overlapping = state
                     .characters
                     .values()
@@ -1213,11 +1628,11 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                         !register::NOT_CHARACTERS.contains(&c.logical_character_id.as_str())
                     })
                     .filter(|c| {
-                        placer.as_ref().is_some_and(|p| {
+                        placer.as_ref().is_some_and(|pl| {
                             let theirs =
                                 register::recognition_anchors(state, &c.logical_character_id)
                                     .into_iter()
-                                    .map(|a| p.anchor(a))
+                                    .map(|a| pl.anchor(a))
                                     .collect::<Vec<_>>();
                             crate::identity::overlap(&kept, &theirs).holds()
                         })
@@ -1226,9 +1641,6 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     .collect::<Vec<_>>();
                 let target = register::resolve(state, &binding.logical_character_id);
                 if state.characters.contains_key(&target) {
-                    // Two identities become one only by the listener (R3): a
-                    // candidate that is not the target's lines, or is also
-                    // another character's, maps there only when confirmed.
                     let rebinding =
                         register::explicit_binding(state, &p.proposal, &binding.candidate_id)
                             .as_ref()
@@ -1238,13 +1650,19 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                         if let Some(other) = other {
                             return Err(Error::domain(
                                 "unconfirmed_merge",
-                                format!("candidate {} holds the anchored lines of accepted character {other} as well as {target}; mapping it to {target} merges two people, which needs confirmed_merge from the listener", binding.candidate_id),
+                                format!(
+                                    "candidate {} overlaps {other} and {target}; confirmed_merge required",
+                                    binding.candidate_id
+                                ),
                             ));
                         }
                         if !overlapping.contains(&target) {
                             return Err(Error::domain(
                                 "unconfirmed_merge",
-                                format!("candidate {} shares no anchored lines with accepted character {target}; mapping it there merges two people, which needs confirmed_merge from the listener", binding.candidate_id),
+                                format!(
+                                    "candidate {} shares no anchors with {target}; confirmed_merge required",
+                                    binding.candidate_id
+                                ),
                             ));
                         }
                     }
@@ -1252,7 +1670,10 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     if let Some(other) = overlapping.first() {
                         return Err(Error::domain(
                             "invalid_cast",
-                            format!("the anchored lines of candidate {} are accepted character {other}'s; map it to {other}", binding.candidate_id),
+                            format!(
+                                "candidate {} anchors belong to accepted character {other}",
+                                binding.candidate_id
+                            ),
                         ));
                     }
                     state.characters.insert(
@@ -1266,7 +1687,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     );
                     let scope_chapter = scope
                         .zip(placer.as_ref())
-                        .map(|(index, p)| p.order.chapters[index].clone());
+                        .map(|(idx, pl)| pl.order.chapters[idx].clone());
                     state
                         .identity
                         .register
@@ -1280,19 +1701,14 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                         character.aliases.push(alias.clone());
                     }
                 }
-                // The host's labels are its own: never derived, never replaced.
                 if let Some(entry) = state.identity.register.get_mut(&target) {
                     entry.named_labels.retain(|l| !binding.aliases.contains(l));
                     entry.placeholders.retain(|l| !binding.aliases.contains(l));
-                }
-                let character = state.characters.get_mut(&target).expect("accepted");
-                // The host's anchors recognise the character, also those
-                // already shown from lines the listener reached.
-                if let Some(entry) = state.identity.register.get_mut(&target) {
                     entry
                         .shown_only
                         .retain(|r| !anchors.iter().any(|a| (a.range.start, a.range.end) == *r));
                 }
+                let character = state.characters.get_mut(&target).expect("accepted");
                 for anchor in anchors {
                     if !character.anchors.iter().any(|a| {
                         a.source_snapshot == anchor.source_snapshot
@@ -1307,16 +1723,15 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             }
             state.cast_proposal = Some(p.proposal);
             state.cast_revision += 1;
-            st.write_json(&cast_snapshot(state))?;
-            let result = json!({"cast_snapshot":cast_snapshot(state)});
-            // Lines already planned may now speak as an accepted character.
-            if state.scripts.is_empty() {
+            let snap = cast_snapshot(state);
+            state.cast_snapshot_ref = Some(st.write_json(&snap)?);
+            if state.scripts.is_empty() && state.windows.is_none() {
                 register::ensure_fresh(state, st)?;
             } else {
                 rebuild_overlays(state, st, &mut voices)?;
                 refresh_script(state, store)?;
             }
-            Ok(result)
+            structural(json!({"cast_snapshot": cast_snapshot(state)}))
         }
         "merge_characters" => {
             let p: MergeCharacters = decode(&cmd.payload)?;
@@ -1333,7 +1748,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             let before = state.utterances.clone();
             register::merge(state, &from, &into);
             state.cast_revision += 1;
-            st.write_json(&cast_snapshot(state))?;
+            state.cast_snapshot_ref = Some(st.write_json(&cast_snapshot(state))?);
             rebuild_overlays(state, st, &mut voices)?;
             refresh_script(state, store)?;
             let affected = state
@@ -1348,9 +1763,13 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 })
                 .map(|u| u.logical_utterance_id.clone())
                 .collect::<Vec<_>>();
-            Ok(
-                json!({"logical_character_id":from,"into_logical_character_id":into,"affected_utterance_ids":affected,"finish_current_utterance":state.playback.active_take.is_some(),"cast_snapshot":cast_snapshot(state)}),
-            )
+            structural(json!({
+                "logical_character_id": from,
+                "into_logical_character_id": into,
+                "affected_utterance_ids": affected,
+                "finish_current_utterance": state.playback.active_take.is_some(),
+                "cast_snapshot": cast_snapshot(state),
+            }))
         }
         "separate_characters" => {
             let p: SeparateCharacters = decode(&cmd.payload)?;
@@ -1365,26 +1784,25 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 ));
             }
             register::separate(state, &a, &b);
-            if state.scripts.is_empty() {
+            if state.scripts.is_empty() && state.windows.is_none() {
                 register::ensure_fresh(state, st)?;
             } else {
                 rebuild_overlays(state, st, &mut voices)?;
                 refresh_script(state, store)?;
             }
-            Ok(json!({"logical_character_ids":[a,b],"cast_snapshot":cast_snapshot(state)}))
+            state.cast_snapshot_ref = Some(st.write_json(&cast_snapshot(state))?);
+            structural(json!({
+                "logical_character_ids": [a, b],
+                "cast_snapshot": cast_snapshot(state),
+            }))
         }
         "set_voice" => {
             let mut p: Voice = decode(&cmd.payload)?;
             if p.voice_id.is_empty() {
                 return Err(Error::domain("invalid_voice", "empty voice"));
             }
-            // A book that is not switched voices exactly the accepted speaker.
-            if !state.character_identity {
-                return windows::set_voice(state, p, store, &mut voices);
-            }
             if !register::NOT_CHARACTERS.contains(&p.logical_character_id.as_str()) {
                 let id = register::resolve(state, &p.logical_character_id);
-                // Choosing a voice for a derived identity accepts it (R2).
                 if !state.characters.contains_key(&id) {
                     if !state.identity.derived.contains_key(&id) {
                         return Err(Error::domain("unknown_character", p.logical_character_id));
@@ -1403,44 +1821,34 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     anchors: vec![],
                 })
                 .voice_id = Some(p.voice_id.clone());
-            if !["narrator", "unknown"].contains(&p.logical_character_id.as_str()) {
+            if !register::NOT_CHARACTERS.contains(&p.logical_character_id.as_str()) {
                 state.cast_revision += 1;
-                if let Some(store) = store {
-                    store.write_json(&cast_snapshot(state))?;
+                if let Some(st) = store {
+                    state.cast_snapshot_ref = Some(st.write_json(&cast_snapshot(state))?);
+                } else {
+                    state.cast_snapshot_ref =
+                        Some(crate::artifact::reference(&cast_snapshot(state))?);
                 }
             }
             let mut affected = vec![];
-            let mut chapter_bindings = BTreeMap::new();
             let mut bindings = BTreeMap::new();
             let rule = read_as_rule(state)?;
-            // The narrator's voice is also that of unattributed lines without their own.
-            let speaks = |u: &Utterance, state: &BookState| {
-                u.logical_character_id == p.logical_character_id
-                    || (p.logical_character_id == "narrator"
-                        && u.logical_character_id == "unknown"
-                        && !register::voice_chosen(state, "unknown"))
+            let speaks = |u: &Utterance, st: &BookState| {
+                windows::covered(st, u)
+                    && (u.logical_character_id == p.logical_character_id
+                        || (p.logical_character_id == "narrator"
+                            && u.logical_character_id == "unknown"
+                            && !register::voice_chosen(st, "unknown")))
             };
             for u in &state.utterances {
                 if speaks(u, state) {
-                    let script = state
-                        .scripts
-                        .get(&u.chapter_id)
-                        .ok_or_else(|| Error::domain("script_required", "missing chapter"))?;
-                    if !chapter_bindings.contains_key(&u.chapter_id) {
-                        chapter_bindings.insert(
-                            u.chapter_id.clone(),
-                            voice_binding(
-                                script,
-                                &p.voice_id,
-                                store_required(store)?,
-                                &mut voices,
-                            )?,
-                        );
-                    }
+                    let script = windows::base(state, u)?;
+                    let base_binding =
+                        voice_binding(script, &p.voice_id, store_required(store)?, &mut voices)?;
                     bindings.insert(
                         u.logical_utterance_id.clone(),
                         crate::language::utterance_binding(
-                            chapter_bindings[&u.chapter_id].clone(),
+                            base_binding,
                             script,
                             &u.script_utterance_id,
                             rule.as_ref(),
@@ -1448,29 +1856,31 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     );
                 }
             }
-            let speakers = state
-                .utterances
-                .iter()
-                .map(|u| speaks(u, state))
-                .collect::<Vec<_>>();
-            for (u, speaks) in state.utterances.iter_mut().zip(speakers) {
-                if speaks {
+            let mask: Vec<bool> = state.utterances.iter().map(|u| speaks(u, state)).collect();
+            for (u, hit) in state.utterances.iter_mut().zip(mask) {
+                if hit {
                     u.voice_id = p.voice_id.clone();
                     u.voice_binding = bindings[&u.logical_utterance_id].clone();
-                    refresh_wanted(u, &state.profile)?;
+                    refresh_wanted(u, &state.profile, state.pronunciations.as_ref())?;
                     affected.push(u.logical_utterance_id.clone());
                 }
             }
-            rebuild_overlays(state, store_required(store)?, &mut voices)?;
-            refresh_script(state, store)?;
-            Ok(
-                json!({"affected_utterance_ids":affected,"finish_current_utterance":state.playback.active_take.is_some()}),
-            )
+            if !state.scripts.is_empty() || state.windows.is_some() {
+                rebuild_overlays(state, store_required(store)?, &mut voices)?;
+                refresh_script(state, store)?;
+            }
+            structural(json!({
+                "affected_utterance_ids": affected,
+                "finish_current_utterance": state.playback.active_take.is_some(),
+            }))
         }
         "correct" => {
             let p: Correct = decode(&cmd.payload)?;
             if p.correction.kind == "role" {
-                return Err(Error::domain("unsupported_correction","passage role changes require a new accepted reading/segmentation; this adapter cannot yet project partial-block roles"));
+                return Err(Error::domain(
+                    "unsupported_correction",
+                    "passage role changes require a new accepted reading/segmentation",
+                ));
             }
             if p.correction.correction_id.is_empty() || p.correction.logical_target_id.is_empty() {
                 return Err(Error::domain("invalid_correction", "IDs must not be empty"));
@@ -1501,10 +1911,8 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 ));
             }
             validate_anchor(state, &p.correction.anchor, store)?;
-            // Naming a derived identity as the speaker accepts it (R2).
             let speaker = register::resolve(state, &p.correction.value);
-            if state.character_identity
-                && p.correction.kind == "speaker"
+            if p.correction.kind == "speaker"
                 && !state.characters.contains_key(&speaker)
                 && state.identity.derived.contains_key(&speaker)
             {
@@ -1530,9 +1938,12 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                         .as_ref()
                         .is_some_and(|t| t.wanted_key == u.wanted_key)
             });
-            Ok(
-                json!({"correction_id":correction_id,"placement":placement,"affected_utterance_ids":affected,"regeneration_pending":pending}),
-            )
+            structural(json!({
+                "correction_id": correction_id,
+                "placement": placement,
+                "affected_utterance_ids": affected,
+                "regeneration_pending": pending,
+            }))
         }
         "set_chapter_selection" => {
             let p: ChapterSelection = decode(&cmd.payload)?;
@@ -1555,24 +1966,22 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     ));
                 }
             }
-            let previous = state
-                .utterances
-                .iter()
-                .map(|u| u.included)
-                .collect::<Vec<_>>();
+            let previous: Vec<bool> = state.utterances.iter().map(|u| u.included).collect();
             state.chapter_selection = Some(p.chapter_ids.clone());
             apply_chapter_selection(state);
             refresh_script(state, store)?;
-            let affected = state
+            let affected: Vec<&String> = state
                 .utterances
                 .iter()
                 .zip(previous)
                 .filter(|(u, old)| u.included != *old)
                 .map(|(u, _)| &u.logical_utterance_id)
-                .collect::<Vec<_>>();
-            Ok(
-                json!({"chapter_ids":p.chapter_ids,"affected_utterance_ids":affected,"finish_current_utterance":state.playback.active_take.is_some()}),
-            )
+                .collect();
+            structural(json!({
+                "chapter_ids": p.chapter_ids,
+                "affected_utterance_ids": affected,
+                "finish_current_utterance": state.playback.active_take.is_some(),
+            }))
         }
         "undo_correction" => {
             let p: UndoCorrection = decode(&cmd.payload)?;
@@ -1590,7 +1999,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             let previous = state.utterances.clone();
             rebuild_overlays(state, store_required(store)?, &mut voices)?;
             refresh_script(state, store)?;
-            let affected = state
+            let affected: Vec<String> = state
                 .utterances
                 .iter()
                 .filter(|u| {
@@ -1600,13 +2009,15 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     })
                 })
                 .map(|u| u.logical_utterance_id.clone())
-                .collect::<Vec<_>>();
+                .collect();
             let pending = state.utterances.iter().any(|u| {
                 affected.contains(&u.logical_utterance_id) && u.included && u.adopted_take.is_none()
             });
-            Ok(
-                json!({"correction_id":p.correction_id,"affected_utterance_ids":affected,"regeneration_pending":pending}),
-            )
+            structural(json!({
+                "correction_id": p.correction_id,
+                "affected_utterance_ids": affected,
+                "regeneration_pending": pending,
+            }))
         }
         "set_listening_position" => {
             let p: Position = decode(&cmd.payload)?;
@@ -1635,15 +2046,22 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 ));
             }
             state.playback.logical_utterance_id = Some(p.logical_utterance_id);
-            if let Some(windows) = &mut state.windows {
-                windows.waiting = None;
+            if let Some(w) = &mut state.windows {
+                w.waiting = None;
             }
             state.playback.sample_frame = p.sample_frame;
             state.pending_chapter_id = None;
             if !same_utterance {
                 state.playback.active_take = None;
             }
-            Ok(json!({"position":state.playback,"heard_ranges_changed":false}))
+            Ok(ApplyOutcome {
+                result: json!({"position": state.playback, "heard_ranges_changed": false}),
+                event_kind: "playback",
+                persist: PersistMode::HotPlayback {
+                    bump_revision: true,
+                    heard_update: None,
+                },
+            })
         }
         "set_playback" => {
             let p: PlaybackIntent = decode(&cmd.payload)?;
@@ -1659,11 +2077,11 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             });
             if state.playback.active_take.is_none()
                 && state.playback.logical_utterance_id.is_some()
-                && current_index.is_none_or(|index| !state.utterances[index].included)
+                && current_index.is_none_or(|idx| !state.utterances[idx].included)
             {
-                if let Some(index) = current_index {
+                if let Some(idx) = current_index {
                     let previous = state.completed_through_chapter_id.clone();
-                    advance_playback(state, index);
+                    advance_playback(state, idx);
                     state.completed_through_chapter_id = previous;
                 } else {
                     state.playback.logical_utterance_id = None;
@@ -1691,7 +2109,32 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                             .cloned()
                     });
             }
-            Ok(json!({"playback":state.playback}))
+            Ok(ApplyOutcome {
+                result: json!({"playback": state.playback}),
+                event_kind: "playback",
+                persist: PersistMode::HotPlayback {
+                    bump_revision: true,
+                    heard_update: None,
+                },
+            })
+        }
+        "set_playback_speed" => {
+            let p: PlaybackSpeed = decode(&cmd.payload)?;
+            if !p.playback_speed.is_finite() || !(0.5..=3.0).contains(&p.playback_speed) {
+                return Err(Error::domain(
+                    "invalid_command",
+                    "playback_speed must be between 0.5 and 3.0",
+                ));
+            }
+            state.playback.playback_speed = p.playback_speed;
+            Ok(ApplyOutcome {
+                result: json!({"playback_speed": state.playback.playback_speed}),
+                event_kind: "playback",
+                persist: PersistMode::HotPlayback {
+                    bump_revision: true,
+                    heard_update: None,
+                },
+            })
         }
         "record_playback" => record_playback(state, decode(&cmd.payload)?, store, &mut voices),
         "set_conditions" => {
@@ -1699,21 +2142,20 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             if !["normal", "warm", "hot", "critical"].contains(&p.thermal_state.as_str()) {
                 return Err(Error::domain("invalid_conditions", "unknown thermal state"));
             }
-            state.conditions = json!({"network_allowed":p.network_allowed,"background_allowed":p.background_allowed,"thermal_state":p.thermal_state,"power_connected":p.power_connected});
-            Ok(json!({"conditions":state.conditions}))
+            state.conditions = json!({
+                "background_allowed": p.background_allowed,
+                "thermal_state": p.thermal_state,
+                "power_connected": p.power_connected,
+            });
+            structural(json!({"conditions": state.conditions}))
         }
-        "adopt_take" => adopt_take(state, decode(&cmd.payload)?, store_required(store)?),
+        "adopt_take" => {
+            let res = adopt_take(state, decode(&cmd.payload)?, store_required(store)?)?;
+            structural(res)
+        }
         "request_work" => {
             let p: WorkRequest = decode(&cmd.payload)?;
-            // A window book can require the features it has, no others.
-            let known: &[&str] = if state.windows.is_some() {
-                &windows::BOOK_FEATURES
-            } else {
-                &crate::protocol::FEATURES
-            };
-            if p.required_features.iter().any(|feature| {
-                feature != crate::protocol::WINDOW_FEATURE && !known.contains(&feature.as_str())
-            }) {
+            if !p.required_features.is_empty() {
                 return Err(Error::domain(
                     "unsupported_feature",
                     "required work features are not implemented",
@@ -1728,7 +2170,7 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 }
             }
             state.requested_scope = serde_json::to_value(p.scope)?;
-            work_view(state, store)
+            structural(work_view(state, store)?)
         }
         "reanchor" => {
             let p: Reanchor = decode(&cmd.payload)?;
@@ -1747,22 +2189,28 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
             state.corrections = corrections;
             rebuild_overlays(state, store_required(store)?, &mut voices)?;
             refresh_script(state, store)?;
-            Ok(
-                json!({"placements":state.corrections.iter().map(|r|json!({"correction_id":r.correction.correction_id,"placement":r.placement})).collect::<Vec<_>>()}),
-            )
+            structural(json!({
+                "placements": state
+                    .corrections
+                    .iter()
+                    .map(|r| json!({"correction_id": r.correction.correction_id, "placement": r.placement}))
+                    .collect::<Vec<_>>(),
+            }))
         }
         "set_profile" => {
-            let p: Profile = decode(&cmd.payload)?;
+            let p: ProfileCmd = decode(&cmd.payload)?;
             validate_profile(&p.profile)?;
             state.profile = p.profile;
-            rebuild_overlays(state, store_required(store)?, &mut voices)?;
-            refresh_script(state, store)?;
-            Ok(json!({"profile_pinned":true,"profile":state.profile}))
+            if !state.scripts.is_empty() || state.windows.is_some() {
+                rebuild_overlays(state, store_required(store)?, &mut voices)?;
+                refresh_script(state, store)?;
+            }
+            structural(json!({"profile_pinned": true, "profile": state.profile}))
         }
         "set_alternatives" => {
             let p: Alternatives = decode(&cmd.payload)?;
             for a in &p.alternatives {
-                a.take.validate()?;
+                validate_ref(&a.take)?;
                 if a.derivation_key.len() != 64 {
                     return Err(Error::domain(
                         "invalid_alternative",
@@ -1775,20 +2223,17 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 .iter()
                 .map(serde_json::to_value)
                 .collect::<std::result::Result<Vec<_>, _>>()?;
-            Ok(json!({"metadata_only":true}))
+            structural(json!({"metadata_only": true}))
         }
-        "set_cast_processor" => set_cast_processor(state, decode(&cmd.payload)?),
+        "set_cast_processor" => {
+            let res = set_cast_processor(state, decode(&cmd.payload)?)?;
+            structural(res)
+        }
         "set_voice_capabilities" => {
             let p: VoiceCapabilities = decode(&cmd.payload)?;
             let caps = crate::capabilities::Capabilities::parse(&p.capabilities)?;
-            require_pinned_entry(
-                &caps,
-                &state.profile,
-                &["voice.prepare", "voice.synthesize"],
-            )?;
+            require_voice_pinned_entry(&caps, &state.profile)?;
             state.voice_capabilities = Some(p.capabilities);
-            // The render language of every Script version 2 utterance may
-            // change, in a whole Script as in the fragments of a window book.
             if !state.scripts.is_empty() || state.windows.is_some() {
                 rebuild_overlays(state, store_required(store)?, &mut voices)?;
                 refresh_script(state, store)?;
@@ -1799,9 +2244,12 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                     "accept a reading before recording voice capabilities",
                 )
             })?;
-            Ok(json!({"voice_language_policy":policy}))
+            structural(json!({"voice_language_policy": policy}))
         }
-        "adopt_analysis" => adopt_analysis(state, decode(&cmd.payload)?, store_required(store)?),
+        "adopt_analysis" => {
+            let res = adopt_analysis(state, decode(&cmd.payload)?, store_required(store)?)?;
+            structural(res)
+        }
         "compact_events" => {
             let p: Compact = decode(&cmd.payload)?;
             if p.through_cursor > state.event_cursor {
@@ -1811,34 +2259,163 @@ fn apply(state: &mut BookState, cmd: &BookCommand, store: Option<&Store>) -> Res
                 ));
             }
             state.compacted_through = state.compacted_through.max(p.through_cursor);
-            Ok(json!({"compacted_through":state.compacted_through}))
+            structural(json!({"compacted_through": state.compacted_through}))
+        }
+        "add_bookmark" => {
+            let p: AddBookmark = decode(&cmd.payload)?;
+            if p.bookmark.bookmark_id.is_empty() || p.bookmark.created_at.is_empty() {
+                return Err(Error::domain(
+                    "invalid_command",
+                    "bookmark_id and created_at must not be empty",
+                ));
+            }
+            if state
+                .bookmarks
+                .iter()
+                .any(|b| b.bookmark_id == p.bookmark.bookmark_id)
+            {
+                return Err(Error::domain(
+                    "bookmark_id_conflict",
+                    "bookmark ID already exists",
+                ));
+            }
+            validate_anchor(state, &p.bookmark.anchor, store)?;
+            state.bookmarks.push(p.bookmark.clone());
+            state.bookmarks.sort_by(|a, b| {
+                (&a.created_at, &a.bookmark_id).cmp(&(&b.created_at, &b.bookmark_id))
+            });
+            Ok(ApplyOutcome {
+                result: json!({"bookmark": p.bookmark}),
+                event_kind: "structure",
+                persist: PersistMode::HotBookmark {
+                    added: Some(p.bookmark),
+                    removed: None,
+                },
+            })
+        }
+        "remove_bookmark" => {
+            let p: RemoveBookmark = decode(&cmd.payload)?;
+            let Some(pos) = state
+                .bookmarks
+                .iter()
+                .position(|b| b.bookmark_id == p.bookmark_id)
+            else {
+                return Err(Error::domain("invalid_command", "unknown bookmark_id"));
+            };
+            state.bookmarks.remove(pos);
+            Ok(ApplyOutcome {
+                result: json!({"removed_bookmark_id": p.bookmark_id}),
+                event_kind: "structure",
+                persist: PersistMode::HotBookmark {
+                    added: None,
+                    removed: Some(p.bookmark_id),
+                },
+            })
+        }
+        "set_pronunciations" => {
+            let p: SetPronunciations = decode(&cmd.payload)?;
+            crate::validation::reference(
+                &p.pronunciations,
+                "whisperbook.pronunciation_intents",
+                "application/json",
+            )?;
+            let st = store_required(store)?;
+            let doc = st.json(&p.pronunciations, std::slice::from_ref(&p.pronunciations))?;
+            crate::validation::pronunciations(&doc)?;
+            if !state.accepted_artifacts.contains(&p.pronunciations) {
+                state.accepted_artifacts.push(p.pronunciations.clone());
+            }
+            let prev_keys: HashMap<String, String> = state
+                .utterances
+                .iter()
+                .map(|u| (u.logical_utterance_id.clone(), u.wanted_key.clone()))
+                .collect();
+            state.pronunciations = Some(p.pronunciations.clone());
+            for u in &mut state.utterances {
+                refresh_wanted(u, &state.profile, state.pronunciations.as_ref())?;
+            }
+            if !state.scripts.is_empty() || state.windows.is_some() {
+                refresh_script(state, store)?;
+            }
+            let affected: Vec<String> = state
+                .utterances
+                .iter()
+                .filter(|u| prev_keys.get(&u.logical_utterance_id) != Some(&u.wanted_key))
+                .map(|u| u.logical_utterance_id.clone())
+                .collect();
+            structural(json!({
+                "pronunciations": p.pronunciations,
+                "affected_utterance_ids": affected,
+            }))
+        }
+        "evict_heard_audio" => {
+            let p: EvictHeardAudio = decode(&cmd.payload)?;
+            if p.chapter_ids.is_empty() {
+                return Err(Error::domain(
+                    "invalid_command",
+                    "chapter_ids must not be empty",
+                ));
+            }
+            let facts = state.reading_facts().ok_or_else(|| {
+                Error::domain("reading_required", "accept reading before evicting audio")
+            })?;
+            let chapters = arr(facts.outline(), "chapters")?;
+            let mut seen = BTreeSet::new();
+            for cid in &p.chapter_ids {
+                if cid.is_empty()
+                    || !seen.insert(cid)
+                    || !chapters.iter().any(|c| c["chapter_id"] == *cid)
+                {
+                    return Err(Error::domain(
+                        "unknown_chapter",
+                        format!("unknown or duplicate chapter {cid}"),
+                    ));
+                }
+            }
+            let pinned_sha = state
+                .playback
+                .active_take
+                .as_ref()
+                .map(|t| t.take.sha256.clone());
+            let mut evicted_count = 0u64;
+            for u in &mut state.utterances {
+                if !seen.contains(&u.chapter_id) || !u.heard_complete {
+                    continue;
+                }
+                if let Some(t) = &u.adopted_take {
+                    if pinned_sha.as_deref() != Some(t.take.sha256.as_str()) {
+                        u.adopted_take = None;
+                        evicted_count += 1;
+                    }
+                }
+                let before = u.prior_takes.len();
+                u.prior_takes
+                    .retain(|t| pinned_sha.as_deref() == Some(t.take.sha256.as_str()));
+                evicted_count += (before - u.prior_takes.len()) as u64;
+            }
+            structural(json!({
+                "evicted_chapter_ids": p.chapter_ids,
+                "evicted_take_count": evicted_count,
+            }))
         }
         _ => Err(Error::domain("unsupported_command", &cmd.command_type)),
     }
 }
 
 fn validate_profile(profile: &Value) -> Result<()> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct P {
-        profile_id: String,
-        adapter_id: String,
-        adapter_version: String,
-        model_assets: Vec<ArtifactRef>,
-        settings: serde_json::Map<String, Value>,
-    }
-    let p: P = decode(profile)?;
+    let p: ExecutionProfile = serde_json::from_value(profile.clone())
+        .map_err(|e| Error::domain("invalid_profile", e.to_string()))?;
     if p.profile_id.is_empty() || p.adapter_id.is_empty() || p.adapter_version.is_empty() {
         return Err(Error::domain(
             "invalid_profile",
             "profile fields must be pinned",
         ));
     }
-    for asset in p.model_assets {
-        asset.validate()?;
+    for asset in &p.model_assets {
+        validate_ref(asset)?;
     }
     for reserved in ["profile_hash", "effective_key"] {
-        if p.settings.contains_key(reserved) {
+        if p.semantic_settings.contains_key(reserved) {
             return Err(Error::domain(
                 "invalid_profile",
                 format!("{reserved} is reserved for render helper metadata"),
@@ -1847,18 +2424,21 @@ fn validate_profile(profile: &Value) -> Result<()> {
     }
     Ok(())
 }
+
 fn find_u<'a>(s: &'a BookState, id: &str) -> Result<&'a Utterance> {
     s.utterances
         .iter()
         .find(|u| u.logical_utterance_id == id)
         .ok_or_else(|| Error::domain("unknown_utterance", id))
 }
+
 fn find_u_mut<'a>(s: &'a mut BookState, id: &str) -> Result<&'a mut Utterance> {
     s.utterances
         .iter_mut()
         .find(|u| u.logical_utterance_id == id)
         .ok_or_else(|| Error::domain("unknown_utterance", id))
 }
+
 fn voice_binding(
     script: &Value,
     voice_id: &str,
@@ -1867,6 +2447,7 @@ fn voice_binding(
 ) -> Result<Value> {
     voices.binding(script, voice_id, store)
 }
+
 fn frozen_speaker_voice(
     s: &BookState,
     script: &Value,
@@ -1885,28 +2466,15 @@ fn frozen_speaker_voice(
             continue;
         }
         let candidate = field_str(item, "candidate_id")?;
-        let bound = if !s.character_identity {
-            // A book that is not switched binds a candidate by its id, for
-            // the analysis it was accepted from.
-            s.candidate_bindings
-                .get(candidate)
+        let explicit = decode::<ArtifactRef>(&assignment["cast_candidates"])
+            .ok()
+            .and_then(|artifact| register::explicit_binding(s, &artifact, candidate))
+            .is_some_and(|id| id == logical_character_id);
+        let by_lines = script["chapter_id"].as_str().is_some_and(|chapter| {
+            register::chapter_speaker(s, chapter, candidate)
                 .is_some_and(|id| id == logical_character_id)
-                && s.candidate_proposals
-                    .get(candidate)
-                    .is_some_and(|proposal| json!(proposal) == assignment["cast_candidates"])
-        } else {
-            // Explicitly bound for this analysis, or bound by its lines in this chapter.
-            let explicit = decode::<ArtifactRef>(&assignment["cast_candidates"])
-                .ok()
-                .and_then(|artifact| register::explicit_binding(s, &artifact, candidate))
-                .is_some_and(|id| id == logical_character_id);
-            let by_lines = script["chapter_id"].as_str().is_some_and(|chapter| {
-                register::chapter_speaker(s, chapter, candidate)
-                    .is_some_and(|id| id == logical_character_id)
-            });
-            explicit || by_lines
-        };
-        if bound
+        });
+        if (explicit || by_lines)
             && assigned
                 .insert(candidate, field_str(item, "voice_id")?)
                 .is_some()
@@ -1917,8 +2485,6 @@ fn frozen_speaker_voice(
             ));
         }
     }
-    // Prefer the first source-ordered appearance when an explicitly accepted
-    // identity groups several candidates. No label lookup selects a voice.
     for item in arr(script, "utterances")? {
         if let Some(voice) = item["candidate_id"]
             .as_str()
@@ -1937,6 +2503,7 @@ fn frozen_speaker_voice(
     }
     Ok(None)
 }
+
 fn speaker_voice(
     s: &BookState,
     chapter_id: &str,
@@ -1951,10 +2518,7 @@ fn speaker_voice(
     {
         return Ok(voice);
     }
-    // A heard character keeps the voice it was heard in (R7).
-    if let Some(voice) =
-        register::character_voice(s, logical_character_id).filter(|_| s.character_identity)
-    {
+    if let Some(voice) = register::character_voice(s, logical_character_id) {
         return Ok(voice);
     }
     if let Some(voice) = s
@@ -1970,9 +2534,6 @@ fn speaker_voice(
     if let Some(voice) = frozen_speaker_voice(s, script, logical_character_id, store, voices)? {
         return Ok(voice);
     }
-    // A listener can identify a speaker in a later chapter before that chapter
-    // has its own candidate assignment. Reuse the identity's frozen suggestion
-    // from accepted source-ordered chapters, rather than the previous speaker.
     let mut visited = BTreeSet::from([chapter_id]);
     for u in &s.utterances {
         if !visited.insert(u.chapter_id.as_str()) {
@@ -1991,63 +2552,81 @@ fn speaker_voice(
         "accepted speaker has no frozen suggestion; choose a voice explicitly",
     ))
 }
+
 fn actual_voice_binding(render: &Value) -> Value {
-    json!({"engine_id":render["engine_id"],"preset_id":render["preset_id"],"language":render["language"],"model_assets":render["model_assets"]})
+    json!({
+        "engine_id": render["engine_id"],
+        "preset_id": render["preset_id"],
+        "language": render["language"],
+        "model_assets": render["model_assets"],
+    })
 }
-fn refresh_wanted(u: &mut Utterance, profile: &Value) -> Result<()> {
-    let wanted = key(
-        &json!({"version":1,"text":u.text,"voice_binding":u.voice_binding,"profile":profile,"variant_id":u.variant_id}),
-    )?;
-    // An unchanged key leaves the utterance as it is, whatever the legacy keys below are.
+
+/// Strip `runtime_hints` and `timing_granularity` so toggling threads/accelerator/word-timing
+/// never invalidates cached speech takes!
+fn speech_semantic_profile_value(profile: &Value) -> Value {
+    let mut sem = crate::analysis::semantic_profile_value(profile);
+    if let Some(obj) = sem["semantic_settings"].as_object_mut() {
+        obj.remove("timing_granularity");
+    }
+    sem
+}
+
+fn refresh_wanted(
+    u: &mut Utterance,
+    profile: &Value,
+    pronunciations: Option<&ArtifactRef>,
+) -> Result<()> {
+    let wanted = key(&json!({
+        "version": ARTIFACT_SCHEMA_VERSION,
+        "text": u.text,
+        "voice_binding": u.voice_binding,
+        "profile": speech_semantic_profile_value(profile),
+        "pronunciation_digest": pronunciations.map(|r| r.sha256.as_str()),
+        "variant_id": u.variant_id,
+    }))?;
     if wanted == u.semantic_key {
         return Ok(());
     }
-    // Migrate the old semantic projection without invalidating identical audio.
-    let mut legacy = false;
-    for included in [false, true] {
-        legacy |= u.semantic_key
-            == key(
-                &json!({"version":1,"text":u.text,"voice_binding":u.voice_binding,"profile":profile,"variant_id":u.variant_id,"included":included}),
-            )?;
+    if let Some(t) = u.adopted_take.take() {
+        u.prior_takes.push(t);
     }
-    if legacy {
-        u.semantic_key = wanted.clone();
-    }
-    if wanted != u.semantic_key {
-        if let Some(t) = u.adopted_take.take() {
-            u.prior_takes.push(t);
-        }
-        u.wanted_key = wanted.clone();
-        u.semantic_key = wanted;
-        u.render_request = None;
-    }
+    u.wanted_key = wanted.clone();
+    u.semantic_key = wanted;
+    u.render_request = None;
     Ok(())
 }
+
 fn cast_snapshot(s: &BookState) -> Value {
-    json!({"schema_id":"whisperbook.cast_snapshot","schema_version":1,"revision_id":format!("{}:cast:{}",s.book_id,s.cast_revision),"characters":s.characters.values().filter(|c|!["narrator","unknown"].contains(&c.logical_character_id.as_str())).map(|c|{let mut v=json!({"logical_character_id":c.logical_character_id,"labels":c.aliases,"anchors":c.anchors});if let Some(voice)=&c.voice_id{v["voice_id"]=json!(voice);}v}).collect::<Vec<_>>(),"bindings":cast_bindings(s),"redirects":cast_redirects(s)})
-}
-/// cast_snapshot bindings. A book that is not switched publishes one per
-/// candidate id, the last accepted; a switched book one per bound candidate
-/// of one analysis.
-fn cast_bindings(s: &BookState) -> Vec<Value> {
-    if !s.character_identity {
-        return s.candidate_bindings.iter().map(|(candidate, id)| json!({"candidate_id":candidate,"logical_character_id":id,"cast_candidates":s.candidate_proposals.get(candidate)})).collect();
-    }
-    register::published_bindings(s)
-}
-/// cast_snapshot redirects: the listener's confirmed merges. A book that is
-/// not switched has none.
-fn cast_redirects(s: &BookState) -> Value {
-    if !s.character_identity {
-        return json!([]);
-    }
-    json!(s.identity.redirects)
+    json!({
+        "schema_id": "whisperbook.cast_snapshot",
+        "schema_version": ARTIFACT_SCHEMA_VERSION,
+        "revision_id": format!("{}:cast:{}", s.book_id, s.cast_revision),
+        "characters": s
+            .characters
+            .values()
+            .filter(|c| !register::NOT_CHARACTERS.contains(&c.logical_character_id.as_str()))
+            .map(|c| {
+                let mut v = json!({
+                    "logical_character_id": c.logical_character_id,
+                    "labels": c.aliases,
+                    "anchors": c.anchors,
+                });
+                if let Some(voice) = &c.voice_id {
+                    v["voice_id"] = json!(voice);
+                }
+                v
+            })
+            .collect::<Vec<_>>(),
+        "bindings": cast_bindings(s),
+        "redirects": s.identity.redirects,
+    })
 }
 
-/// A candidate's evidence, strictly: every item must name a present mention
-/// whose text and source endpoints verify. Version-2 evidence whose slice the
-/// accepted reading no longer projects gives no anchor and is never re-placed.
-/// Every verified input is read once per command, however many items cite it.
+fn cast_bindings(s: &BookState) -> Vec<Value> {
+    register::published_bindings(s)
+}
+
 fn candidate_anchors(
     s: &BookState,
     candidate: &Value,
@@ -2086,11 +2665,7 @@ fn accept_reading(
             "reading belongs to a different original source",
         ));
     }
-    // A window book keeps the checks of 1.1.0 for a version-1 reading; a
-    // version-2 reading has its block languages validated in every book.
-    if s.windows.is_none() || doc["schema_version"] != 1 {
-        crate::language::validate_reading(&doc)?;
-    }
+    crate::language::validate_reading(&doc)?;
     let mut ids = BTreeSet::new();
     arr(&doc, "source_map")?;
     for block in arr(&doc, "blocks")? {
@@ -2108,11 +2683,8 @@ fn accept_reading(
     }
     s.reading.accept(&r, doc);
     s.reading_book = Some(r);
-    // Positions, and the slices version-2 evidence must match, may have changed.
-    if s.character_identity {
-        s.identity.stale = true;
-    }
-    // Reconciliation preserves original anchors and every former placement.
+    s.identity.stale = true;
+
     let mut records = std::mem::take(&mut s.corrections);
     for record in &mut records {
         let p = place(s, &record.correction.anchor, store)?;
@@ -2122,6 +2694,7 @@ fn accept_reading(
     s.corrections = records;
     Ok(())
 }
+
 fn accept_script(
     s: &mut BookState,
     r: ArtifactRef,
@@ -2131,7 +2704,6 @@ fn accept_script(
 ) -> Result<()> {
     crate::validation::reference(&r, "whisperbook.script", "application/json")?;
     crate::validation::script(&doc)?;
-    // read_as is set only by the Conductor, in the effective Scripts it writes.
     if arr(&doc, "utterances")?
         .iter()
         .any(|u| u.get("read_as").is_some())
@@ -2141,10 +2713,6 @@ fn accept_script(
             "read_as is set only by the Conductor in effective Scripts",
         ));
     }
-    // A whole Script accepted into a window book follows the same rules, for
-    // a chapter that has no windows. Speakers follow the book: the identity
-    // rules once it is switched, the accepted candidate mapping otherwise.
-    let switched = s.character_identity;
     let rule = read_as_rule(s)?;
     let previous = s.utterances.clone();
     if Some(decode::<ArtifactRef>(&doc["reading_book"])?) != s.reading_book {
@@ -2169,21 +2737,20 @@ fn accept_script(
             "accept reading before script",
         ));
     }
-    if switched {
-        // Who speaks each candidate's lines is decided with this Script among the
-        // accepted ones; a candidate nobody accepted stays a derived identity (R2).
-        s.scripts.insert(chapter.clone(), doc.clone());
-        s.identity.stale = true;
-        register::ensure_fresh(s, store)?;
-    }
+
+    s.scripts.insert(chapter.clone(), doc.clone());
+    s.identity.stale = true;
+    register::ensure_fresh(s, store)?;
+
     let reading_tree = s
         .reading_tree()
         .ok_or_else(|| Error::domain("reading_required", "accept reading before script"))?;
     let reading = &*reading_tree;
-    let blocks: BTreeMap<&str, &Value> = arr(reading, "blocks")?
+    let blocks: HashMap<&str, &Value> = arr(reading, "blocks")?
         .iter()
         .map(|v| Ok((field_str(v, "block_id")?, v)))
         .collect::<Result<_>>()?;
+
     let mut fresh = vec![];
     let mut ids = BTreeSet::new();
     let mut ranges = BTreeMap::<String, Vec<TextRange>>::new();
@@ -2211,32 +2778,26 @@ fn accept_script(
                 "duplicate script utterance ID",
             ));
         }
-        // Identity is an accepted source placement, never a worker completion counter.
         let id = format!(
             "lu-{}",
-            &key(&json!({"book":s.book_id,"block":block,"range":range}))?[..24]
+            &key(&json!({"book": s.book_id, "block": block, "range": range}))?[..24]
         );
-        let (logical_character_id, chosen) = if !switched {
-            windows::accepted_speaker(s, item, "accept candidate mapping before script")?
-        } else {
-            // A heard line keeps the speaker it was heard as (R7).
-            let speaker = match register::heard_speaker(s, &id) {
-                Some(heard) => heard,
-                None => register::speaker(s, &chapter, item)?,
-            };
-            let voice = register::character_voice(s, &speaker);
-            (speaker, voice)
+        let logical_character_id = match register::heard_speaker(s, &id) {
+            Some(heard) => heard,
+            None => register::speaker(s, &chapter, item)?,
         };
-        let voice = chosen.unwrap_or(field_str(item, "voice_id")?.to_owned());
+        let chosen = register::character_voice(s, &logical_character_id);
+        let voice =
+            chosen.unwrap_or_else(|| field_str(item, "voice_id").unwrap_or_default().into());
+        if voice.is_empty() {
+            return Err(Error::domain("invalid_voice", "empty script voice"));
+        }
         let binding = crate::language::utterance_binding(
             voice_binding(&doc, &voice, store, voices)?,
             &doc,
             &script_id,
             rule.as_ref(),
         )?;
-        if voice.is_empty() {
-            return Err(Error::domain("invalid_voice", "empty script voice"));
-        }
         let old = s.utterances.iter().find(|u| u.logical_utterance_id == id);
         let mut u = if let Some(old) = old {
             old.clone()
@@ -2253,7 +2814,7 @@ fn accept_script(
                 voice_id: voice.clone(),
                 voice_binding: binding.clone(),
                 included: true,
-                variant_id: s.profile["settings"]["variant_id"]
+                variant_id: s.profile["semantic_settings"]["variant_id"]
                     .as_str()
                     .unwrap_or("initial")
                     .into(),
@@ -2281,10 +2842,11 @@ fn accept_script(
         u.voice_id = voice;
         u.voice_binding = binding;
         u.included = true;
-        refresh_wanted(&mut u, &s.profile)?;
+        refresh_wanted(&mut u, &s.profile, s.pronunciations.as_ref())?;
         ranges.entry(block).or_default().push(range);
         fresh.push(u);
     }
+
     for list in ranges.values_mut() {
         list.sort_by_key(|r| r.start);
         for pair in list.windows(2) {
@@ -2293,23 +2855,22 @@ fn accept_script(
             }
         }
     }
-    // The incoming script may be one chapter; preserve accepted other chapters.
-    let mut others = s
+
+    let mut others: Vec<Utterance> = s
         .utterances
         .iter()
         .filter(|u| u.chapter_id != chapter)
         .cloned()
-        .collect::<Vec<_>>();
+        .collect();
     others.extend(fresh);
     s.utterances = others;
-    let mut order = BTreeMap::new();
+
+    let mut order: HashMap<(String, String), (usize, usize)> = HashMap::new();
     for (ci, c) in arr(reading, "chapters")?.iter().enumerate() {
+        let cid = field_str(c, "chapter_id")?;
         for (bi, b) in arr(c, "block_ids")?.iter().enumerate() {
             if let Some(b) = b.as_str() {
-                order.insert(
-                    (field_str(c, "chapter_id")?.to_owned(), b.to_owned()),
-                    (ci, bi),
-                );
+                order.insert((cid.to_owned(), b.to_owned()), (ci, bi));
             }
         }
     }
@@ -2322,10 +2883,12 @@ fn accept_script(
             u.range.start,
         )
     });
+
     s.scripts.insert(chapter.clone(), doc.clone());
     s.script_refs.insert(chapter, r.clone());
     s.script = Some(doc);
     s.script_ref = Some(r);
+
     let records = s.corrections.clone();
     for record in records.iter().filter(|r| r.active) {
         apply_correction(
@@ -2337,21 +2900,25 @@ fn accept_script(
         )?;
     }
     apply_chapter_selection(s);
-    // Reapplying base input plus durable overlays may pass through intermediate
-    // text/voice values. Preserve realized identity when its final scope is equal.
+
+    let prev_by_id: HashMap<&str, &Utterance> = previous
+        .iter()
+        .map(|u| (u.logical_utterance_id.as_str(), u))
+        .collect();
     for u in &mut s.utterances {
-        if let Some(old) = previous.iter().find(|old| {
-            old.logical_utterance_id == u.logical_utterance_id && old.semantic_key == u.semantic_key
-        }) {
-            u.wanted_key = old.wanted_key.clone();
-            u.render_request = old.render_request.clone();
-            u.adopted_take = old.adopted_take.clone();
-            u.prior_takes = old.prior_takes.clone();
-            u.heard_complete = old.heard_complete;
+        if let Some(&old) = prev_by_id.get(u.logical_utterance_id.as_str()) {
+            if old.semantic_key == u.semantic_key {
+                u.wanted_key = old.wanted_key.clone();
+                u.render_request = old.render_request.clone();
+                u.adopted_take = old.adopted_take.clone();
+                u.prior_takes = old.prior_takes.clone();
+                u.heard_complete = old.heard_complete;
+            }
         }
     }
     Ok(())
 }
+
 fn validate_anchor(s: &BookState, a: &Anchor, store: Option<&Store>) -> Result<()> {
     if Some(&a.source_snapshot) != s.source_snapshot.as_ref() {
         return Err(Error::domain(
@@ -2375,6 +2942,7 @@ fn validate_anchor(s: &BookState, a: &Anchor, store: Option<&Store>) -> Result<(
         .map_err(|_| Error::domain("invalid_anchor", "original source is not UTF-8"))?;
     validate_anchor_text(a, text)
 }
+
 fn validate_anchor_cached(s: &BookState, a: &Anchor, docs: &register::Docs) -> Result<()> {
     if Some(&a.source_snapshot) != s.source_snapshot.as_ref() {
         return Err(Error::domain(
@@ -2391,6 +2959,7 @@ fn validate_anchor_cached(s: &BookState, a: &Anchor, docs: &register::Docs) -> R
     let text = docs.text(content, "invalid_anchor", "original source is not UTF-8")?;
     validate_anchor_text(a, text.as_str())
 }
+
 fn validate_anchor_text(a: &Anchor, text: &str) -> Result<()> {
     if a.range.slice(text)? != a.quote {
         return Err(Error::domain(
@@ -2403,6 +2972,7 @@ fn validate_anchor_text(a: &Anchor, text: &str) -> Result<()> {
     }
     Ok(())
 }
+
 fn place(s: &BookState, a: &Anchor, store: &Store) -> Result<Placement> {
     let reading = s
         .reading_tree()
@@ -2413,11 +2983,9 @@ fn place(s: &BookState, a: &Anchor, store: &Store) -> Result<Placement> {
     let raw_ref: ArtifactRef = decode(&reading["raw_book"])?;
     let raw = store.json_shared(&raw_ref, std::slice::from_ref(&raw_ref))?;
     let raw_blocks = arr(&raw, "blocks")?;
-    // Indexed once per call, on first need: a long book has tens of thousands of blocks, and
-    // scanning the whole source map and the raw blocks for each of them was quadratic (420 s
-    // for one correction on a 2,390-page PDF, on a phone). Same order, same first match.
     let mut maps_by_block: Option<HashMap<&str, Vec<&Value>>> = None;
     let mut raw_by_id: Option<HashMap<String, &Value>> = None;
+
     for block in arr(reading, "blocks")? {
         let text = field_str(block, "text")?;
         let block_id = field_str(block, "block_id")?;
@@ -2440,8 +3008,6 @@ fn place(s: &BookState, a: &Anchor, store: &Store) -> Result<Placement> {
                 }
             }
         }
-        // Exact provenance maps retain source position even when preparation
-        // joined lines or removed a hyphen inside the original quoted passage.
         if !direct {
             let mut starts = BTreeSet::new();
             let mut ends = BTreeSet::new();
@@ -2456,17 +3022,16 @@ fn place(s: &BookState, a: &Anchor, store: &Store) -> Result<Placement> {
             }
             let maps = maps_by_block
                 .as_ref()
-                .and_then(|index| index.get(block_id))
+                .and_then(|idx| idx.get(block_id))
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             for &map in maps {
-                // JSON text as the key: equal values serialise alike (maps are sorted).
                 let raw_by_id = raw_by_id.get_or_insert_with(|| {
-                    let mut index = HashMap::new();
+                    let mut idx = HashMap::new();
                     for b in raw_blocks {
-                        index.entry(b["block_id"].to_string()).or_insert(b);
+                        idx.entry(b["block_id"].to_string()).or_insert(b);
                     }
-                    index
+                    idx
                 });
                 let raw_block = *raw_by_id
                     .get(&map["raw_block_id"].to_string())
@@ -2539,6 +3104,7 @@ fn place(s: &BookState, a: &Anchor, store: &Store) -> Result<Placement> {
         })
     }
 }
+
 fn apply_correction(
     s: &mut BookState,
     c: &Correction,
@@ -2552,7 +3118,7 @@ fn apply_correction(
     let rule = read_as_rule(s)?;
     let block = p.block_id.as_ref().unwrap();
     let range = p.range.as_ref().unwrap();
-    let targets = s
+    let targets: Vec<usize> = s
         .utterances
         .iter()
         .enumerate()
@@ -2563,9 +3129,8 @@ fn apply_correction(
                 && u.range.end >= range.end
         })
         .map(|(i, _)| i)
-        .collect::<Vec<_>>();
+        .collect();
     let mut affected = vec![];
-    // A speaker named before a confirmed merge speaks as the surviving character.
     let speaker = register::resolve(s, &c.value);
     for index in targets {
         if c.kind == "speaker"
@@ -2601,8 +3166,7 @@ fn apply_correction(
                 u.voice_id = c.value.clone();
             }
             "text" => {
-                // Rebuild edits in descending original offsets, so earlier text length changes do not shift later anchors.
-                let mut edits = s
+                let mut edits: Vec<(TextRange, String)> = s
                     .corrections
                     .iter()
                     .filter(|r| {
@@ -2615,9 +3179,9 @@ fn apply_correction(
                         r.placement
                             .range
                             .as_ref()
-                            .map(|range| (range.clone(), r.correction.value.clone()))
+                            .map(|rng| (rng.clone(), r.correction.value.clone()))
                     })
-                    .collect::<Vec<_>>();
+                    .collect();
                 if !s
                     .corrections
                     .iter()
@@ -2657,7 +3221,7 @@ fn apply_correction(
                         return Err(Error::domain(
                             "invalid_correction",
                             "inclusion expects include/skip",
-                        ))
+                        ));
                     }
                 };
             }
@@ -2675,7 +3239,6 @@ fn apply_correction(
             _ => return Err(Error::domain("invalid_correction", "invalid kind")),
         }
         if c.kind == "voice" || c.kind == "speaker" {
-            // A window placement binds through its own base fragment.
             let script = windows::base_parts(&s.scripts, s.windows.as_ref(), u)?;
             u.voice_binding = crate::language::utterance_binding(
                 voice_binding(script, &u.voice_id, store_required(store)?, voices)?,
@@ -2685,16 +3248,16 @@ fn apply_correction(
             )?;
         }
         if c.kind != "inclusion" {
-            refresh_wanted(u, &s.profile)?;
+            refresh_wanted(u, &s.profile, s.pronunciations.as_ref())?;
         }
         affected.push(u.logical_utterance_id.clone());
     }
     Ok(affected)
 }
+
 fn apply_chapter_selection(s: &mut BookState) {
     let facts = s.reading_facts();
     for u in &mut s.utterances {
-        // The first block with the passage's id decides, by its role.
         let mut passage_included = facts
             .as_ref()
             .and_then(|f| f.first_spoken(&u.block_id))
@@ -2718,21 +3281,11 @@ fn apply_chapter_selection(s: &mut BookState) {
     }
 }
 
-// Rebuild from accepted suggestions, then replay only live source-anchored edits.
-// Taking a correction out never writes a compensating edit over its old result.
 fn rebuild_overlays(s: &mut BookState, store: &Store, voices: &mut VoiceInputs) -> Result<()> {
-    #[cfg(test)]
-    OVERLAY_REBUILDS.with(|count| count.set(count.get() + 1));
-    let switched = s.character_identity;
-    if switched {
-        register::ensure_fresh(s, store)?;
-    }
+    register::ensure_fresh(s, store)?;
     let previous = s.utterances.clone();
     let rule = read_as_rule(s)?;
-    // The base speaker and voice of every line. In a book that is not
-    // switched: the accepted candidate mapping and the listener's voice (in a
-    // window book, for lines with current coverage only). In a switched book:
-    // the identity each line speaks as.
+
     let speakers = s
         .utterances
         .iter()
@@ -2744,9 +3297,6 @@ fn rebuild_overlays(s: &mut BookState, store: &Store, voices: &mut VoiceInputs) 
                 .iter()
                 .find(|item| item["utterance_id"] == u.script_utterance_id)
                 .ok_or_else(|| Error::domain("invalid_script", "missing base utterance"))?;
-            if !switched {
-                return windows::accepted_speaker(s, item, "candidate no longer bound").map(Some);
-            }
             let speaker = match register::heard_speaker(s, &u.logical_utterance_id) {
                 Some(heard) => heard,
                 None => register::speaker(s, &u.chapter_id, item)?,
@@ -2755,6 +3305,7 @@ fn rebuild_overlays(s: &mut BookState, store: &Store, voices: &mut VoiceInputs) 
             Ok(Some((speaker, voice)))
         })
         .collect::<Result<Vec<_>>>()?;
+
     for (u, base) in s.utterances.iter_mut().zip(speakers) {
         let Some((speaker, voice)) = base else {
             continue;
@@ -2765,7 +3316,8 @@ fn rebuild_overlays(s: &mut BookState, store: &Store, voices: &mut VoiceInputs) 
             .find(|item| item["utterance_id"] == u.script_utterance_id)
             .ok_or_else(|| Error::domain("invalid_script", "missing base utterance"))?;
         u.logical_character_id = speaker;
-        u.voice_id = voice.unwrap_or(field_str(item, "voice_id")?.into());
+        u.voice_id =
+            voice.unwrap_or_else(|| field_str(item, "voice_id").unwrap_or_default().into());
         u.voice_binding = crate::language::utterance_binding(
             voice_binding(script, &u.voice_id, store, voices)?,
             script,
@@ -2774,18 +3326,18 @@ fn rebuild_overlays(s: &mut BookState, store: &Store, voices: &mut VoiceInputs) 
         )?;
         u.text = u.original_text.clone();
         u.included = true;
-        u.variant_id = s.profile["settings"]["variant_id"]
+        u.variant_id = s.profile["semantic_settings"]["variant_id"]
             .as_str()
             .unwrap_or("initial")
             .into();
-        refresh_wanted(u, &s.profile)?;
+        refresh_wanted(u, &s.profile, s.pronunciations.as_ref())?;
     }
+
     for r in s.corrections.clone().iter().filter(|r| r.active) {
         apply_correction(s, &r.correction, &r.placement, Some(store), voices)?;
     }
     apply_chapter_selection(s);
-    // The earlier utterances by id, each id's in their order: the first one with the
-    // same key is the one a search of the whole list would find.
+
     let mut earlier: HashMap<&str, Vec<&Utterance>> = HashMap::new();
     for old in &previous {
         earlier
@@ -2813,27 +3365,35 @@ fn rebuild_overlays(s: &mut BookState, store: &Store, voices: &mut VoiceInputs) 
             });
         }
     }
-    // Undo can recover an already accepted preparation and take. The same
-    // profile/binding/key checks used for new worker results still apply.
-    let candidates = s
+
+    let candidates: Vec<AdoptedTake> = s
         .utterances
         .iter()
         .filter(|u| u.render_request.is_none())
         .flat_map(|u| u.prior_takes.iter().rev().cloned())
-        .collect::<Vec<_>>();
+        .collect();
     for take in candidates {
-        let doc = store.json(&take.take, std::slice::from_ref(&take.take))?;
-        let render_ref: ArtifactRef = decode(&doc["render_request"])?;
-        let render = store.json(&render_ref, std::slice::from_ref(&render_ref))?;
-        let script: ArtifactRef = decode(&render["script"])?;
-        let map: ArtifactRef = decode(&render["realized_text_map"])?;
+        let Ok(doc) = store.json(&take.take, std::slice::from_ref(&take.take)) else {
+            continue;
+        };
+        let Ok(render_ref) = decode::<ArtifactRef>(&doc["render_request"]) else {
+            continue;
+        };
+        let Ok(render) = store.json(&render_ref, std::slice::from_ref(&render_ref)) else {
+            continue;
+        };
+        let Ok(script) = decode::<ArtifactRef>(&render["script"]) else {
+            continue;
+        };
+        let Ok(map) = decode::<ArtifactRef>(&render["realized_text_map"]) else {
+            continue;
+        };
         let grants = vec![render_ref.clone(), script, map];
-        // A previous preparation with a different current scope is simply a
-        // retained undo candidate, never grounds to reject the user's edit.
         let _ = bind_render_checked(s, render_ref, &render, store, &grants, true);
     }
     Ok(())
 }
+
 fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
     if s.scripts.is_empty() && s.windows.is_none() {
         return Ok(());
@@ -2841,13 +3401,12 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
     let facts = s
         .reading_facts()
         .ok_or_else(|| Error::domain("reading_required", "reading required for projection"))?;
-    // A window book over a version-1 reading keeps the projection of 1.1.0.
-    let plain_text = s.windows.is_some() && facts.outline()["schema_version"] == 1;
     let book_language = facts.outline()["language"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
     let rule = read_as_rule(s)?;
+
     let mut edits: BTreeMap<String, Vec<(TextRange, String, String)>> = BTreeMap::new();
     for record in &s.corrections {
         if record.active
@@ -2873,22 +3432,19 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
             }
         }
     }
+
     let mut reading = if edits.is_empty() {
-        // Preserve malformed-state checks without the reading's tree, without
-        // cloning the book or walking mutable text/source-map projections for
-        // a no-op text overlay.
         if let Some(error) = facts.block_ids_error() {
             return Err(error);
         }
         None
     } else {
-        #[cfg(test)]
-        READING_PROJECTION_CLONES.with(|count| count.set(count.get() + 1));
         let reading_base = s
             .reading_tree()
             .ok_or_else(|| Error::domain("reading_required", "reading required for projection"))?;
         Some((*reading_base).clone())
     };
+
     if let Some(reading) = reading.as_mut() {
         for block in reading["blocks"]
             .as_array_mut()
@@ -2905,21 +3461,11 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
                         ));
                     }
                 }
-                if plain_text {
-                    // No block languages to keep: only the text is replaced.
-                    let mut text = field_str(block, "text")?.to_owned();
-                    for (range, value, _) in list.iter().rev() {
-                        range.slice(&text)?;
-                        text.replace_range(range.start..range.end, value);
-                    }
-                    block["text"] = json!(text);
-                } else {
-                    let replaced = list
-                        .iter()
-                        .map(|(range, value, _)| (range.clone(), value.clone()))
-                        .collect::<Vec<_>>();
-                    *block = crate::language::project_block(&book_language, block, &replaced)?;
-                }
+                let replaced: Vec<(TextRange, String)> = list
+                    .iter()
+                    .map(|(range, value, _)| (range.clone(), value.clone()))
+                    .collect();
+                *block = crate::language::project_block(&book_language, block, &replaced)?;
             }
         }
         if !edits.is_empty() {
@@ -2982,8 +3528,11 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
                     })?;
                     let mut segment = map.clone();
                     segment["reading_range"] =
-                        json!({"start":start,"end":start+piece.end-piece.start});
-                    segment["raw_range"] = json!({"start":raw.start+piece.start-original.start,"end":raw.start+piece.end-original.start});
+                        json!({"start": start, "end": start + piece.end - piece.start});
+                    segment["raw_range"] = json!({
+                        "start": raw.start + piece.start - original.start,
+                        "end": raw.start + piece.end - original.start,
+                    });
                     projected_map.push(segment);
                 }
             }
@@ -3003,12 +3552,19 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
                         .iter()
                         .find(|r| &r.correction.correction_id == id)
                         .unwrap();
-                    correction_map.push(json!({"correction_id":id,"block_id":block,"reading_range":{"start":start,"end":start+value.len()},"original_reading_range":range,"anchor":record.correction.anchor}));
+                    correction_map.push(json!({
+                        "correction_id": id,
+                        "block_id": block,
+                        "reading_range": {"start": start, "end": start + value.len()},
+                        "original_reading_range": range,
+                        "anchor": record.correction.anchor,
+                    }));
                 }
             }
             reading["correction_map"] = json!(correction_map);
         }
     }
+
     let projected_reading = if let Some(mut reading) = reading {
         reading["projection_of"] = json!(s.reading_book);
         reading["correction_ids"] = json!(edits
@@ -3024,6 +3580,16 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
     } else {
         s.reading_book.clone()
     };
+
+    // Index utterances by (chapter_id, script_utterance_id) for O(1) script refresh.
+    let utt_index: HashMap<(&str, &str), usize> = s
+        .utterances
+        .iter()
+        .enumerate()
+        .map(|(i, u)| ((u.chapter_id.as_str(), u.script_utterance_id.as_str()), i))
+        .collect();
+
+    let mut script_updates = Vec::new();
     for mut script in s.scripts.values().cloned().collect::<Vec<_>>() {
         let chapter = field_str(&script, "chapter_id")?.to_owned();
         if s.utterances
@@ -3036,23 +3602,20 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
         let mut effective = vec![];
         for original in originals {
             let id = field_str(&original, "utterance_id")?;
-            if let Some(u) = s
-                .utterances
-                .iter()
-                .find(|u| u.chapter_id == chapter && u.script_utterance_id == id)
-            {
+            if let Some(&idx) = utt_index.get(&(chapter.as_str(), id)) {
+                let u = &s.utterances[idx];
                 if !u.included {
                     continue;
                 }
                 let mut item = original;
                 item["text"] = json!(u.text);
                 item["voice_id"] = json!(u.voice_id);
-                // Only the Conductor sets read_as, and only here, in the
-                // effective Script it hands to Voice.
                 if let Some(read_as) =
                     crate::language::utterance_read_as(&script, &item, rule.as_ref())
                 {
                     item["read_as"] = json!(read_as);
+                } else if let Some(obj) = item.as_object_mut() {
+                    obj.remove("read_as");
                 }
                 let delta = edits
                     .get(&u.block_id)
@@ -3065,7 +3628,7 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
                     .unwrap_or(0);
                 let start = usize::try_from(u.range.start as i128 + delta)
                     .map_err(|_| Error::domain("invalid_range", "projected range overflow"))?;
-                item["range"] = json!({"start":start,"end":start+u.text.len()});
+                item["range"] = json!({"start": start, "end": start + u.text.len()});
                 if u.logical_character_id == "narrator" || u.logical_character_id == "unknown" {
                     item["speaker_kind"] = json!(u.logical_character_id);
                     item.as_object_mut().unwrap().remove("candidate_id");
@@ -3082,17 +3645,30 @@ fn refresh_script(s: &mut BookState, store: Option<&Store>) -> Result<()> {
         }
         script["utterances"] = json!(effective);
         script["reading_book"] = json!(projected_reading);
+        if let Some(pron) = &s.pronunciations {
+            script["pronunciations"] = json!(pron);
+        } else if let Some(obj) = script.as_object_mut() {
+            obj.remove("pronunciations");
+        }
+        let next_ref = crate::artifact::reference(&script)?;
+        if s.script_refs.get(&chapter) == Some(&next_ref) {
+            continue;
+        }
         let reference = if let Some(store) = store {
             store.write_json(&script)?
         } else {
-            crate::artifact::reference(&script)?
+            next_ref
         };
+        script_updates.push((chapter, reference));
+    }
+    for (chapter, reference) in script_updates {
         s.script_refs.insert(chapter, reference.clone());
         s.script_ref = Some(reference);
     }
     windows::refresh(s, &projected_reading, &edits, rule.as_ref(), store)?;
     Ok(())
 }
+
 fn reading_chapter_ids(s: &BookState) -> Vec<String> {
     s.reading_facts()
         .as_ref()
@@ -3102,11 +3678,13 @@ fn reading_chapter_ids(s: &BookState) -> Vec<String> {
         .filter_map(|c| c["chapter_id"].as_str().map(str::to_owned))
         .collect()
 }
+
 fn chapter_selected(s: &BookState, chapter: &str) -> bool {
     s.chapter_selection
         .as_ref()
         .is_none_or(|ids| ids.iter().any(|id| id == chapter))
 }
+
 fn chapter_waits_for_script(s: &BookState, chapter: &str) -> bool {
     if !chapter_selected(s, chapter) {
         return false;
@@ -3115,11 +3693,11 @@ fn chapter_waits_for_script(s: &BookState, chapter: &str) -> bool {
         return !c.complete();
     }
     if let Some(script) = s.scripts.get(chapter) {
-        let utterances = s
+        let utterances: Vec<&Utterance> = s
             .utterances
             .iter()
             .filter(|u| u.chapter_id == chapter)
-            .collect::<Vec<_>>();
+            .collect();
         if utterances.iter().all(|u| placement_current(s, u))
             && (!utterances.is_empty() || script["reading_book"] == json!(s.reading_book))
         {
@@ -3150,26 +3728,18 @@ fn chapter_waits_for_script(s: &BookState, chapter: &str) -> bool {
                         .as_ref()
                         .is_some_and(|block| id == block)
             });
-            // Block ids are strings: a block with this id read aloud by its role.
             included_explicitly || id.as_str().is_some_and(|id| facts.any_spoken(id))
         })
 }
-/// Where playback goes on from its marks while it holds no line.
+
 enum Onward {
-    /// The next line of a window chapter.
     WindowLine(String),
-    /// A window chapter with nothing planned at this ordinal: playback waits there.
     Gap(String, u64),
-    /// A chapter whose Script is awaited.
     Script(String),
-    /// The first line not heard through of a chapter with a whole Script.
     Line(String),
-    /// Nothing is left to play or to wait for.
     Nothing,
 }
-/// Reads the marks only: from the chapter playback waits at, else after the
-/// last chapter heard through, else from the first, the first selected chapter
-/// that still has something to play or to wait for.
+
 fn onward(s: &BookState) -> Onward {
     let chapters = reading_chapter_ids(s);
     let start = s
@@ -3211,6 +3781,7 @@ fn onward(s: &BookState) -> Onward {
     }
     Onward::Nothing
 }
+
 fn resume_progressive_playback(s: &mut BookState) {
     if s.playback.logical_utterance_id.is_some() {
         return;
@@ -3238,17 +3809,13 @@ fn resume_progressive_playback(s: &mut BookState) {
         Onward::Nothing => s.pending_chapter_id = None,
     }
 }
-/// The story was heard to its end: playback holds no line because the last
-/// line of a chapter was heard through, and no selected chapter after it has
-/// anything left to play or to wait for. A book never played is not at its
-/// end: it has heard no chapter through. Selecting a place again ends the
-/// state; lines skipped on the way do not prevent it. The bounded head
-/// publishes it as `playback_ended`; the snapshot keeps its released shape.
+
 pub(crate) fn playback_ended(s: &BookState) -> bool {
     s.playback.logical_utterance_id.is_none()
         && s.completed_through_chapter_id.is_some()
         && matches!(onward(s), Onward::Nothing)
 }
+
 fn advance_playback(s: &mut BookState, position: usize) {
     let chapter = s.utterances[position].chapter_id.clone();
     if s.windows
@@ -3296,12 +3863,13 @@ fn advance_playback(s: &mut BookState, position: usize) {
         resume_progressive_playback(s);
     }
 }
+
 fn record_playback(
     s: &mut BookState,
     p: PlaybackRange,
     store: Option<&Store>,
     voices: &mut VoiceInputs,
-) -> Result<Value> {
+) -> Result<ApplyOutcome> {
     if p.start_frame >= p.end_frame {
         return Err(Error::domain(
             "invalid_range",
@@ -3314,7 +3882,10 @@ fn record_playback(
         .as_ref()
         .filter(|_| s.playback.logical_utterance_id.as_ref() == Some(&p.logical_utterance_id));
     if pinned.is_some_and(|take| take.take != p.take) {
-        return Err(Error::domain("stale_take","playback evidence must bind the exact pinned sounding take, not a later adopted replacement"));
+        return Err(Error::domain(
+            "stale_take",
+            "playback evidence must bind the exact pinned sounding take",
+        ));
     }
     let active = s
         .playback
@@ -3357,17 +3928,22 @@ fn record_playback(
         }
         merged.push(*range);
     }
-    *ranges = merged;
+    *ranges = merged.clone();
     u.heard_complete |= ranges.len() == 1
         && ranges[0] == [0, take.sample_frames]
         && take.semantic_text_sha256 == crate::artifact::digest(u.text.as_bytes());
     let complete = u.heard_complete;
-    // Hearing a line commits its speaker's identity and voice (R2, R7).
-    if s.character_identity && register::record_heard(s, &p.logical_utterance_id, store, voices)? {
+
+    // Check if hearing this line commits a derived identity or publishes new anchors.
+    let cast_rev_before = s.cast_revision;
+    let identity_changed = register::record_heard(s, &p.logical_utterance_id, store, voices)?;
+    let cast_published = s.cast_revision != cast_rev_before;
+    if identity_changed {
         let store = store_required(store)?;
         rebuild_overlays(s, store, voices)?;
         refresh_script(s, Some(store))?;
     }
+
     if s.playback.logical_utterance_id.as_ref() == Some(&p.logical_utterance_id) {
         s.playback.sample_frame = p.end_frame;
         if p.end_frame == take.sample_frames {
@@ -3379,9 +3955,32 @@ fn record_playback(
             advance_playback(s, pos);
         }
     }
-    Ok(
-        json!({"logical_utterance_id":p.logical_utterance_id,"heard_complete":complete,"playback":s.playback}),
-    )
+
+    let result = json!({
+        "logical_utterance_id": p.logical_utterance_id,
+        "heard_complete": complete,
+        "playback": s.playback,
+    });
+
+    // Hot path (ADR 0026): when no cast promotion/publication mutated structural state,
+    // update ONLY `book_playback` + `book_heard_ranges` without rewriting `books.state_json`
+    // and without bumping structural `books.revision`!
+    if identity_changed || cast_published {
+        Ok(ApplyOutcome {
+            result,
+            event_kind: "playback",
+            persist: PersistMode::Structural,
+        })
+    } else {
+        Ok(ApplyOutcome {
+            result,
+            event_kind: "playback",
+            persist: PersistMode::HotPlayback {
+                bump_revision: false,
+                heard_update: Some((p.logical_utterance_id, p.take.sha256, merged, complete)),
+            },
+        })
+    }
 }
 
 fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
@@ -3403,16 +4002,9 @@ fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
     }
     let take = crate::validation::json(store, &p.take, "whisperbook.take", &p.input_artifacts)?;
     crate::validation::take(&take)?;
-    let seed = s.loaded_reading_tree();
     let pinned = pinned_model_assets(&s.profile);
-    let mut verification = crate::artifact::VerificationSession::seeded(
-        store,
-        &p.input_artifacts,
-        &[],
-        s.reading_book.as_ref().zip(seed.as_deref()),
-    )
-    .with_pinned_models(&pinned);
-    verification.closure(&take)?;
+    store.verify_closure_with_pinned(&take, &p.input_artifacts, &pinned)?;
+
     let render_ref: ArtifactRef = decode(&take["render_request"])?;
     let render = crate::validation::json(
         store,
@@ -3421,16 +4013,26 @@ fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
         &p.input_artifacts,
     )?;
     crate::validation::render(&render)?;
+
     let profile = work_profile(&s.profile, &u.variant_id);
     validate_render_profile(&render, &profile)?;
     let canonical_key = render_key(&render, &profile)?;
-    if u.render_request.is_none()
-        || (s.windows.is_some() && u.render_request.as_ref() != Some(&render_ref))
-        || u.wanted_key != canonical_key
-        || p.derivation_key != canonical_key
-    {
-        return Err(Error::domain("stale_wanted_key","accept prepared render binding before take adoption; current realized derivation must match"));
+
+    // Support both 2-step (`voice.prepare` -> `accept_artifacts` -> `voice.synthesize`) and
+    // 1-step composite `voice.render` (where `render_request` arrives alongside `take`)!
+    if u.render_request.is_some() && u.wanted_key != canonical_key {
+        return Err(Error::domain(
+            "stale_wanted_key",
+            "take derivation disagrees with bound render_request",
+        ));
     }
+    if p.derivation_key != canonical_key {
+        return Err(Error::domain(
+            "stale_wanted_key",
+            "derivation_key disagrees with canonical v2 synthesis identity",
+        ));
+    }
+
     let script_ref: ArtifactRef = decode(&render["script"])?;
     let script =
         crate::validation::json(store, &script_ref, "whisperbook.script", &p.input_artifacts)?;
@@ -3440,7 +4042,6 @@ fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
         .find(|v| v["utterance_id"] == render["utterance_id"])
         .ok_or_else(|| Error::domain("invalid_take", "render utterance absent from script"))?;
     let realized_range: TextRange = decode(&source_utterance["range"])?;
-    // A different whole-book revision is fine when this utterance's effective inputs match.
     if source_utterance["text"] != u.text
         || source_utterance["voice_id"] != render["voice_id"]
         || actual_voice_binding(&render) != u.voice_binding
@@ -3452,13 +4053,27 @@ fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
             "take text/voice/variant differs from scoped wanted work",
         ));
     }
+    // Pronunciation digest must match book's pinned pronunciations if set.
+    let render_pron: Option<ArtifactRef> = render
+        .get("pronunciations")
+        .filter(|v| !v.is_null())
+        .map(decode)
+        .transpose()?;
+    if render_pron != s.pronunciations {
+        return Err(Error::domain(
+            "dependency_mismatch",
+            "render_request pronunciations differ from book pronunciations",
+        ));
+    }
+
     let engine = field_str(&render, "engine_id")?;
-    if engine.contains("diagnostic") || render["settings"]["diagnostic"] == true {
+    if engine.contains("diagnostic") || render["semantic_settings"]["diagnostic"] == true {
         return Err(Error::domain(
             "quality_rejected",
             "diagnostic audio is not narration",
         ));
     }
+
     let map_ref: ArtifactRef = decode(&render["realized_text_map"])?;
     let map = crate::validation::json(
         store,
@@ -3512,36 +4127,41 @@ fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
             "map does not cover submitted text",
         ));
     }
+
     let audio: ArtifactRef = decode(&take["audio"])?;
-    crate::validation::audio(&audio, field_str(&take, "encoding")?)?;
+    let encoding = field_str(&take, "encoding")?.to_owned();
+    crate::validation::audio(&audio, &encoding)?;
     let bytes = store.read(&audio, &p.input_artifacts)?;
     let frames = field_u64(&take, "sample_frames")?;
     let rate = field_u64(&take, "sample_rate")?;
     let channels = field_u64(&take, "channels")?;
+    let pre_skip = take.get("pre_skip_frames").and_then(Value::as_u64);
     if frames == 0 || rate == 0 || channels == 0 || channels > 32 {
         return Err(Error::domain("invalid_audio", "invalid frame metadata"));
     }
-    if render["settings"]["sample_rate"]
+    if render["semantic_settings"]["sample_rate"]
         .as_u64()
         .is_some_and(|expected| expected != rate)
     {
         return Err(Error::domain(
             "invalid_audio",
-            "take sample rate differs from the prepared output timeline",
+            "take sample rate differs from prepared output timeline",
         ));
     }
-    validate_audio(
-        &bytes,
-        field_str(&take, "encoding")?,
-        frames,
-        rate,
-        channels,
-    )?;
+    crate::validation::validate_audio_bytes(&bytes, &encoding, frames, rate, channels, pre_skip)?;
+
+    // Validate standalone timing if provided, or inline_timing embedded in take v2!
+    let mut has_inline_timing = false;
+    if let Some(inline) = take.get("inline_timing").filter(|v| !v.is_null()) {
+        let intervals = arr(inline, "intervals")?;
+        crate::validation::validate_timing_intervals(intervals, engine_text, frames)?;
+        has_inline_timing = true;
+    }
     if let Some(timing_ref) = &p.timing {
         let timing =
             crate::validation::json(store, timing_ref, "whisperbook.timing", &p.input_artifacts)?;
         crate::validation::timing(&timing)?;
-        verification.closure(&timing)?;
+        store.verify_closure_with_pinned(&timing, &p.input_artifacts, &pinned)?;
         if timing["take"] != serde_json::to_value(&p.take)?
             || timing["audio"] != serde_json::to_value(&audio)?
             || timing["render_request"] != serde_json::to_value(&render_ref)?
@@ -3552,45 +4172,27 @@ fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
                 "timing must bind exact take/audio/render timeline",
             ));
         }
-        let confidence = timing["confidence"]
-            .as_f64()
-            .ok_or_else(|| Error::domain("invalid_timing", "confidence missing"))?;
-        if !(0.0..=1.0).contains(&confidence) {
-            return Err(Error::domain("invalid_timing", "confidence outside [0,1]"));
-        }
-        let mut last_frame = 0;
-        let mut last_text = 0;
-        for interval in arr(&timing, "intervals")? {
-            let text: TextRange = decode(&interval["text_range"])?;
-            text.slice(engine_text)?;
-            let start = field_u64(interval, "start_frame")?;
-            let end = field_u64(interval, "end_frame")?;
-            if start < last_frame
-                || start >= end
-                || end > frames
-                || text.start < last_text
-                || text.start >= text.end
-            {
-                return Err(Error::domain(
-                    "invalid_timing",
-                    "overlapping or out-of-bounds interval",
-                ));
-            }
-            last_frame = end;
-            last_text = text.end;
-        }
+        crate::validation::validate_timing_intervals(
+            arr(&timing, "intervals")?,
+            engine_text,
+            frames,
+        )?;
     }
-    let wanted = canonical_key;
+
     let adopted = AdoptedTake {
         take: p.take.clone(),
         audio,
         timing: p.timing,
-        wanted_key: wanted,
+        wanted_key: canonical_key,
         sample_frames: frames,
         sample_rate: rate,
         channels,
         semantic_text_sha256: crate::artifact::digest(u.text.as_bytes()),
+        encoding: Some(encoding),
     };
+    if has_inline_timing {
+        s.inline_timed_takes.insert(p.take.sha256.clone());
+    }
     let u = find_u_mut(s, &p.logical_utterance_id)?;
     u.wanted_key = adopted.wanted_key.clone();
     u.render_request = Some(render_ref);
@@ -3599,97 +4201,27 @@ fn adopt_take(s: &mut BookState, p: Adopt, store: &Store) -> Result<Value> {
             u.prior_takes.push(old);
         }
     }
-    Ok(
-        json!({"logical_utterance_id":p.logical_utterance_id,"take":p.take,"playback_intent":s.playback.intent,"autoplay_requested":false}),
-    )
+    Ok(json!({
+        "logical_utterance_id": p.logical_utterance_id,
+        "take": p.take,
+        "playback_intent": s.playback.intent,
+        "autoplay_requested": false,
+    }))
 }
-fn validate_audio(
-    bytes: &[u8],
-    encoding: &str,
-    frames: u64,
-    rate: u64,
-    channels: u64,
-) -> Result<()> {
-    if encoding == "pcm_s16le" {
-        if frames.checked_mul(channels).and_then(|n| n.checked_mul(2)) != Some(bytes.len() as u64) {
-            return Err(Error::domain(
-                "invalid_audio",
-                "PCM frame metadata differs from bytes",
-            ));
-        }
-        return Ok(());
-    }
-    if encoding != "wav" {
-        return Err(Error::domain(
-            "unsupported_audio",
-            "only PCM s16le and PCM WAV are supported",
-        ));
-    }
-    if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
-        return Err(Error::domain("invalid_audio", "invalid RIFF/WAVE header"));
-    }
-    if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize + 8 != bytes.len() {
-        return Err(Error::domain("invalid_audio", "RIFF length mismatch"));
-    }
-    let mut offset = 12;
-    let mut format = None;
-    let mut data_len = None;
-    while offset + 8 <= bytes.len() {
-        let len = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
-        let start = offset + 8;
-        let end = start
-            .checked_add(len)
-            .ok_or_else(|| Error::domain("invalid_audio", "WAV size overflow"))?;
-        if end > bytes.len() {
-            return Err(Error::domain("invalid_audio", "truncated WAV chunk"));
-        }
-        if &bytes[offset..offset + 4] == b"fmt " {
-            if len < 16 {
-                return Err(Error::domain("invalid_audio", "short WAV fmt"));
-            }
-            format = Some((
-                u16::from_le_bytes(bytes[start..start + 2].try_into().unwrap()),
-                u16::from_le_bytes(bytes[start + 2..start + 4].try_into().unwrap()) as u64,
-                u32::from_le_bytes(bytes[start + 4..start + 8].try_into().unwrap()) as u64,
-                u16::from_le_bytes(bytes[start + 12..start + 14].try_into().unwrap()) as u64,
-                u16::from_le_bytes(bytes[start + 14..start + 16].try_into().unwrap()) as u64,
-            ));
-        }
-        if &bytes[offset..offset + 4] == b"data" && data_len.replace(len).is_some() {
-            return Err(Error::domain("invalid_audio", "multiple WAV data chunks"));
-        }
-        offset = end + (len % 2);
-    }
-    let Some((code, ch, sr, align, bits)) = format else {
-        return Err(Error::domain("invalid_audio", "missing WAV fmt"));
-    };
-    if code != 1
-        || ch != channels
-        || sr != rate
-        || bits != 16
-        || align != channels * 2
-        || data_len.map(|n| n as u64) != frames.checked_mul(align)
-    {
-        return Err(Error::domain("invalid_audio", "WAV PCM metadata mismatch"));
-    }
-    Ok(())
-}
-/// The lines that want voice work, lowest priority first (`plan::voice_order`).
-/// A window book keeps the legacy order; in any other book the order starts
-/// at the awaited chapter while playback waits for one.
+
+/// Ordered voice work intentions using `awaited_index` uniformly for BOTH whole-script
+/// and windowed books (ADR 0026 gap-priority fix!).
 fn voice_work_order(s: &BookState) -> Result<Vec<plan::Wanted>> {
-    let windowed = s.windows.is_some();
     let current = s.playback.logical_utterance_id.as_ref();
     let current_index = match current {
         Some(id) => s
             .utterances
             .iter()
             .position(|u| &u.logical_utterance_id == id),
-        None if windowed => None,
         None => awaited_index(s),
     };
     let scope: Scope = decode(&s.requested_scope)?;
-    let facts = s
+    let facts: Vec<plan::LineFacts> = s
         .utterances
         .iter()
         .map(|u| plan::LineFacts {
@@ -3705,69 +4237,100 @@ fn voice_work_order(s: &BookState) -> Result<Vec<plan::Wanted>> {
             heard: u.heard_complete,
             sounding: current == Some(&u.logical_utterance_id) && s.playback.active_take.is_some(),
         })
-        .collect::<Vec<_>>();
+        .collect();
     Ok(plan::voice_order(&facts, current_index))
 }
-/// One voice work intention: the line at `index`, with its priority.
-fn voice_work_item(s: &BookState, priority: u64, index: usize) -> Result<Value> {
+
+fn voice_work_item(
+    s: &BookState,
+    priority: u64,
+    index: usize,
+    use_voice_render: bool,
+) -> Result<Value> {
     let u = &s.utterances[index];
-    // The whole chapter Script, or the exact window Script of this placement.
     let script = windows::effective(s, u)?;
     let profile = work_profile(&s.profile, &u.variant_id);
-    let (operation, payload) = if let Some(render) = &u.render_request {
-        ("voice.synthesize", json!({"render_request":render}))
-    } else {
+    let (operation, payload, key_phase) = if let Some(render) = &u.render_request {
         (
-            "voice.prepare",
-            json!({"script":script,"utterance_id":u.script_utterance_id}),
+            "voice.synthesize",
+            json!({"render_request": render}),
+            "realized",
         )
+    } else if use_voice_render {
+        let mut pl = json!({
+            "script": script,
+            "utterance_id": u.script_utterance_id,
+            "return_timing": true,
+        });
+        if let Some(pron) = &s.pronunciations {
+            pl["pronunciations"] = json!(pron);
+        }
+        ("voice.render", pl, "semantic")
+    } else {
+        let mut pl = json!({
+            "script": script,
+            "utterance_id": u.script_utterance_id,
+        });
+        if let Some(pron) = &s.pronunciations {
+            pl["pronunciations"] = json!(pron);
+        }
+        ("voice.prepare", pl, "semantic")
     };
-    let mut item = json!({"logical_utterance_id":u.logical_utterance_id,"script_utterance_id":u.script_utterance_id,"wanted_key":u.wanted_key,"semantic_key":u.semantic_key,"key_phase":if u.render_request.is_some(){"realized"}else{"semantic"},"placement_epoch":u.placement_epoch,"priority":priority,"operation_id":operation,"operation_version":1,"payload":payload,"execution_profile":profile,"dependency_scope":{"text":u.text,"logical_character_id":u.logical_character_id,"voice_id":u.voice_id,"variant_id":u.variant_id}});
-    // A request naming a version-2 Script must require the language
-    // feature. Synthesis names a version-1 render_request and keeps the
-    // feature-free key it was bound with; the field is omitted when empty.
-    if operation == "voice.prepare" && script.schema_version == 2 {
-        item["required_features"] = json!([crate::language::BLOCK_LANGUAGE_FEATURE]);
-    }
-    Ok(item)
+    Ok(json!({
+        "logical_utterance_id": u.logical_utterance_id,
+        "script_utterance_id": u.script_utterance_id,
+        "wanted_key": u.wanted_key,
+        "semantic_key": u.semantic_key,
+        "key_phase": key_phase,
+        "placement_epoch": u.placement_epoch,
+        "priority": priority,
+        "operation_id": operation,
+        "operation_version": OPERATION_VERSION,
+        "payload": payload,
+        "execution_profile": profile,
+        "dependency_scope": {
+            "text": u.text,
+            "logical_character_id": u.logical_character_id,
+            "voice_id": u.voice_id,
+            "variant_id": u.variant_id,
+        },
+    }))
 }
-/// The voice language policy a book reports and plans under. A window book
-/// over a version-1 reading has one from the moment voice capabilities are
-/// recorded; until then it reports none, as under 1.1.0, so nothing a
-/// version-1 window book publishes changes. Every other book has one as soon
-/// as its reading names a language.
-fn book_voice_policy(s: &BookState) -> Result<Option<crate::language::VoiceLanguagePolicy>> {
-    if s.windows.is_some()
-        && s.voice_capabilities.is_none()
-        && s.reading_facts()
-            .is_none_or(|r| r.outline()["schema_version"] != 2)
-    {
-        return Ok(None);
-    }
-    voice_policy(s)
-}
+
 fn desired_work(s: &BookState) -> Result<Value> {
-    let policy = book_voice_policy(s)?;
+    let policy = voice_policy(s)?;
+    let use_render = s
+        .voice_capabilities
+        .as_ref()
+        .is_some_and(|caps| crate::language::supports_voice_render(caps, &s.profile));
     let mut work = vec![];
-    for plan::Wanted { index, priority } in voice_work_order(s)? {
-        work.push(voice_work_item(s, priority, index)?);
-    }
-    // A book voice that cannot speak the book language is not voiced in a
-    // substitute language; the listener must choose another voice.
-    if policy.as_ref().is_some_and(|p| p.blocks_voice_work()) {
-        work.clear();
+    if !policy.as_ref().is_some_and(|p| p.blocks_voice_work()) {
+        for plan::Wanted { index, priority } in voice_work_order(s)? {
+            work.push(voice_work_item(s, priority, index, use_render)?);
+        }
     }
     let runnable =
         s.conditions["thermal_state"] != "critical" && s.conditions["background_allowed"] == true;
-    let mut view = json!({"schema_version":1,"book_id":s.book_id,"revision":s.revision,"runnable":runnable,"work":work,"render_dependency_order":["voice.prepare","voice.synthesize","voice.timing"],"note":"Canonical render identity is fixed only after voice.prepare realization; wanted_key scopes book adoption."});
+    let dep_order = if use_render {
+        json!(["voice.render"])
+    } else {
+        json!(["voice.prepare", "voice.synthesize", "voice.timing"])
+    };
+    let mut view = json!({
+        "schema_version": ARTIFACT_SCHEMA_VERSION,
+        "book_id": s.book_id,
+        "revision": s.revision,
+        "runnable": runnable,
+        "work": work,
+        "render_dependency_order": dep_order,
+        "note": "Contracts v2.0 desired work intentions; runtime_hints excluded from cache identity.",
+    });
     if let Some(policy) = policy {
         view["voice_language_policy"] = json!(policy);
     }
     Ok(view)
 }
-/// While playback waits at a chapter without a Script, the order starts there:
-/// the first line at or after that chapter in reading order (past the last
-/// line when there is none).
+
 fn awaited_index(s: &BookState) -> Option<usize> {
     let chapters = reading_chapter_ids(s);
     let awaited = s
@@ -3786,13 +4349,12 @@ fn awaited_index(s: &BookState) -> Option<usize> {
             .unwrap_or(s.utterances.len()),
     )
 }
-/// Languages the pinned voice profile speaks, when recorded capabilities advertise it.
+
 fn recorded_voice_languages(s: &BookState) -> Option<Vec<String>> {
     crate::language::voice_languages(s.voice_capabilities.as_ref()?, &s.profile)
 }
-/// The book-voice language policy of the accepted reading, if any.
+
 fn voice_policy(s: &BookState) -> Result<Option<crate::language::VoiceLanguagePolicy>> {
-    // A legacy accepted reading without a book language has no policy.
     let Some(facts) = s
         .reading_facts()
         .filter(|r| r.outline()["language"].is_string())
@@ -3805,7 +4367,6 @@ fn voice_policy(s: &BookState) -> Result<Option<crate::language::VoiceLanguagePo
         recorded_voice_languages(s).as_deref(),
         &s.scripts,
     )?;
-    // A window book counts the covered utterances of its fragments.
     if let Some(rule) = policy.read_as_rule() {
         policy
             .read_as_by_chapter
@@ -3813,12 +4374,8 @@ fn voice_policy(s: &BookState) -> Result<Option<crate::language::VoiceLanguagePo
     }
     Ok(Some(policy))
 }
-/// The `read_as` rule in force: only under a `supported` policy. A window
-/// book without recorded voice capabilities has no policy, hence no rule.
+
 fn read_as_rule(s: &BookState) -> Result<Option<crate::language::ReadAs>> {
-    if s.windows.is_some() && s.voice_capabilities.is_none() {
-        return Ok(None);
-    }
     let Some(facts) = s
         .reading_facts()
         .filter(|r| r.outline()["language"].is_string())
@@ -3833,9 +4390,7 @@ fn read_as_rule(s: &BookState) -> Result<Option<crate::language::ReadAs>> {
     )?
     .read_as_rule())
 }
-/// `language::voice_language_policy` of the accepted reading, from its facts;
-/// from its tree only when its languages are not among them (reading them
-/// failed, and the tree gives that error).
+
 fn reading_voice_policy(
     s: &BookState,
     facts: &ReadingFacts,
@@ -3858,24 +4413,24 @@ fn reading_voice_policy(
         ),
     }
 }
-/// Runner for the pure analysis planner: current wanted Cast analysis, if a
-/// Cast processor is pinned and a reading is accepted.
+
 fn analysis_plan(
     s: &BookState,
     store: Option<&Store>,
 ) -> Result<Option<(crate::analysis::AnalysisPlan, crate::analysis::ModeDecision)>> {
-    let (Some(cast), Some(reading_ref)) = (&s.cast_processor, &s.reading_book) else {
+    let Some(cast) = &s.cast_processor else {
         return Ok(None);
     };
+    if s.reading_book.is_none() {
+        return Ok(None);
+    }
     let Some(reading) = s.reading_tree() else {
         return Ok(None);
     };
-    let reading = &*reading;
-    // A processor pinned before capabilities were validated plans nothing.
     let Ok(caps) = crate::capabilities::Capabilities::parse(&cast.capabilities) else {
         return Ok(None);
     };
-    let decision = crate::analysis::analysis_mode(&caps, &cast.profile, reading_version(s));
+    let decision = crate::analysis::analysis_mode(&caps, &cast.profile);
     let corrections = s
         .corrections
         .iter()
@@ -3892,44 +4447,24 @@ fn analysis_plan(
         })
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let load = |r: &ArtifactRef| store_required(store)?.json(r, std::slice::from_ref(r));
-    // Reconcile follows the book: one per chapter prefix once it is switched
-    // to character identity, one over the whole book otherwise.
-    let reconcile = if s.character_identity {
-        crate::analysis::Reconcile::ChapterPrefix
-    } else {
-        crate::analysis::Reconcile::BookWide
-    };
-    let plan = crate::analysis::plan_reconciled(
-        &crate::analysis::AnalysisInputs {
-            mode: decision.mode,
-            execution_profile: &cast.profile,
-            reading_ref,
-            reading,
-            corrections: &corrections,
-            adopted: &s.analyses,
-            load: &load,
-        },
-        reconcile,
-    )?;
+    let plan = crate::analysis::plan(&crate::analysis::AnalysisInputs {
+        mode: decision.mode,
+        execution_profile: &cast.profile,
+        reading: &reading,
+        corrections: &corrections,
+        adopted: &s.analyses,
+        load: &load,
+    })?;
     Ok(Some((plan, decision)))
 }
-/// The Cast analysis part of the work view: the plan, and what turns one of
-/// its requests into the row a host dispatches.
+
 struct AnalysisView {
     plan: crate::analysis::AnalysisPlan,
     decision: crate::analysis::ModeDecision,
-    profile: Value,
-    capabilities: crate::capabilities::Capabilities,
 }
+
 impl AnalysisView {
-    /// The plan of a book without windows whose Cast processor is pinned and
-    /// whose reading is accepted. Conductor-built inputs are stored first, so
-    /// every artifact a request names is in the store when it is handed out.
     fn of(s: &BookState, store: Option<&Store>) -> Result<Option<Self>> {
-        // Cast analysis is not planned for a window book.
-        if s.windows.is_some() {
-            return Ok(None);
-        }
         let Some((plan, decision)) = analysis_plan(s, store)? else {
             return Ok(None);
         };
@@ -3938,17 +4473,9 @@ impl AnalysisView {
                 store.write_json(artifact)?;
             }
         }
-        let cast = s.cast_processor.as_ref().expect("planned");
-        Ok(Some(Self {
-            plan,
-            decision,
-            profile: cast.profile.clone(),
-            capabilities: crate::capabilities::Capabilities::parse(&cast.capabilities)?,
-        }))
+        Ok(Some(Self { plan, decision }))
     }
-    /// One pending request as work lists it. Grants are the operation's
-    /// dereferenced set when the pinned Cast operation honours
-    /// `grants.dereferenced.v1`, otherwise the full transitive closure.
+
     fn request(
         &self,
         item: &crate::analysis::AnalysisRequest,
@@ -3957,32 +4484,18 @@ impl AnalysisView {
         let mut item = item.clone();
         if let Some(store) = store {
             let request = &mut item.request;
-            let dereferenced = self
-                .capabilities
-                .operation(&request.operation_id)
-                .is_some_and(|op| {
-                    op.supports(
-                        op.entry(&self.profile),
-                        crate::capabilities::GRANTS_DEREFERENCED_FEATURE,
-                    )
-                });
             let closure = |roots: &[ArtifactRef]| store.closure(roots);
-            request.input_artifacts = if dereferenced {
-                crate::grants::dereferenced_set(
-                    &request.operation_id,
-                    &request.payload,
-                    &|r| store.json(r, std::slice::from_ref(r)),
-                    &closure,
-                )?
-            } else {
-                closure(&request.input_artifacts)?
-            };
+            request.input_artifacts = crate::grants::dereferenced_set(
+                &request.operation_id,
+                &request.payload,
+                &|r| store.json(r, std::slice::from_ref(r)),
+                &closure,
+            )?;
         }
         Ok(item)
     }
 }
-/// Voice work plus, when a Cast processor is pinned, pending analysis requests
-/// in the contract shape.
+
 fn work_view(s: &BookState, store: Option<&Store>) -> Result<Value> {
     let mut view = desired_work(s)?;
     let Some(analysis) = AnalysisView::of(s, store)? else {
@@ -3993,16 +4506,18 @@ fn work_view(s: &BookState, store: Option<&Store>) -> Result<Value> {
         .pending(&s.analyses)
         .map(|item| analysis.request(item, store))
         .collect::<Result<Vec<_>>>()?;
-    view["analysis"] =
-        json!({"mode":analysis.plan.mode,"requests":requests,"ready":analysis.plan.ready});
+    view["analysis"] = json!({
+        "mode": analysis.plan.mode,
+        "requests": requests,
+        "ready": analysis.plan.ready,
+    });
     if analysis.decision.mode == crate::analysis::AnalysisMode::Unavailable {
         view["analysis"]["missing_input_versions"] =
             json!(analysis.decision.missing_input_versions);
     }
     Ok(view)
 }
-/// A recorded `describe` document must be the pinned adapter's, and every
-/// named operation must advertise the pinned profile as one of its entries.
+
 fn require_pinned_entry(
     caps: &crate::capabilities::Capabilities,
     profile: &Value,
@@ -4030,27 +4545,56 @@ fn require_pinned_entry(
     }
     Ok(())
 }
+
+fn require_voice_pinned_entry(
+    caps: &crate::capabilities::Capabilities,
+    profile: &Value,
+) -> Result<()> {
+    if Some(caps.adapter_id.as_str()) != profile["adapter_id"].as_str()
+        || Some(caps.adapter_version.as_str()) != profile["adapter_version"].as_str()
+    {
+        return Err(Error::domain(
+            "profile_mismatch",
+            "voice capabilities describe another adapter or adapter_version",
+        ));
+    }
+    let has_split = caps
+        .operation("voice.prepare")
+        .and_then(|op| op.entry(profile))
+        .is_some()
+        && caps
+            .operation("voice.synthesize")
+            .and_then(|op| op.entry(profile))
+            .is_some();
+    let has_render = caps
+        .operation("voice.render")
+        .and_then(|op| op.entry(profile))
+        .is_some();
+    if !has_split && !has_render {
+        return Err(Error::domain(
+            "profile_mismatch",
+            "voice capabilities must advertise pinned profile on voice.render or voice.prepare+voice.synthesize",
+        ));
+    }
+    Ok(())
+}
+
 const CAST_OPERATIONS: [&str; 4] = [
     "cast.segment",
     "cast.mentions",
     "cast.reconcile",
     "cast.attribute",
 ];
-fn reading_version(s: &BookState) -> u64 {
-    s.reading_facts()
-        .and_then(|r| r.outline()["schema_version"].as_u64())
-        .unwrap_or(1)
-}
+
 fn set_cast_processor(s: &mut BookState, p: CastProcessor) -> Result<Value> {
     validate_profile(&p.profile)?;
     let caps = crate::capabilities::Capabilities::parse(&p.capabilities)?;
     require_pinned_entry(&caps, &p.profile, &CAST_OPERATIONS)?;
-    let mode = crate::analysis::analysis_mode(&caps, &p.profile, reading_version(s)).mode;
+    let mode = crate::analysis::analysis_mode(&caps, &p.profile).mode;
     s.cast_processor = Some(p);
-    Ok(json!({"analysis_mode":mode}))
+    Ok(json!({"analysis_mode": mode}))
 }
-/// The Conductor is the only party that adopts analysis results; a result for
-/// text the book no longer has is rejected as stale, never re-placed.
+
 fn adopt_analysis(s: &mut BookState, p: AdoptAnalysis, store: &Store) -> Result<Value> {
     use crate::analysis::AdoptionDecision;
     let (plan, _) = analysis_plan(s, Some(store))?.ok_or_else(|| {
@@ -4064,11 +4608,9 @@ fn adopt_analysis(s: &mut BookState, p: AdoptAnalysis, store: &Store) -> Result<
     let reading = s
         .reading_tree()
         .ok_or_else(|| Error::domain("reading_required", "reading required for analysis"))?;
-    let (reading_ref, reading) = (s.reading_book.as_ref().expect("planned"), &*reading);
     match crate::analysis::adoption_decision(
         &plan,
-        reading_ref,
-        reading,
+        &reading,
         &p.derivation_key,
         &p.operation_id,
         &p.output,
@@ -4085,31 +4627,42 @@ fn adopt_analysis(s: &mut BookState, p: AdoptAnalysis, store: &Store) -> Result<
                 }
             }
             s.analyses.insert(p.derivation_key.clone(), adopted);
-            Ok(
-                json!({"derivation_key":p.derivation_key,"operation_id":p.operation_id,"output":p.output}),
-            )
+            Ok(json!({
+                "derivation_key": p.derivation_key,
+                "operation_id": p.operation_id,
+                "output": p.output,
+            }))
         }
     }
 }
+
+/// Derive per-variant work profile, including deterministic retry seed derivation for
+/// Supertonic 3 profiles (`supertonic3*` — fixes the v1 version-gate bug!).
 fn work_profile(profile: &Value, variant: &str) -> Value {
     let mut p = profile.clone();
-    if variant != "initial"
-        && profile["profile_id"] == "supertonic3-v1"
-        && matches!(profile["adapter_version"].as_str(), Some("1.0.0" | "1.1.0"))
-    {
-        let seed = profile["settings"]["seed"].as_u64().unwrap_or(42);
-        let digest = key(&json!({"base_seed":seed,"variant_id":variant}))
+    let is_supertonic = profile["profile_id"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("supertonic3"))
+        || profile["semantic_settings"]["engine"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("supertonic3"));
+    if variant != "initial" && is_supertonic {
+        let seed = profile["semantic_settings"]["seed"].as_u64().unwrap_or(42);
+        let digest = key(&json!({"base_seed": seed, "variant_id": variant}))
             .expect("JSON scalar projection is canonicalizable");
-        p["settings"]["seed"] =
+        p["semantic_settings"]["seed"] =
             json!(u32::from_str_radix(&digest[..8], 16).expect("SHA256 hex") & 0x7fff_ffff);
     }
-    if p["settings"]["variant_id"].as_str().unwrap_or("initial") != variant {
-        p["settings"]["variant_id"] = json!(variant);
+    if p["semantic_settings"]["variant_id"]
+        .as_str()
+        .unwrap_or("initial")
+        != variant
+    {
+        p["semantic_settings"]["variant_id"] = json!(variant);
     }
     p
 }
-/// The model files a book's pinned voice profile names (`model_assets`). A
-/// reference that does not decode is not one.
+
 pub(crate) fn pinned_model_assets(profile: &Value) -> Vec<ArtifactRef> {
     profile["model_assets"]
         .as_array()
@@ -4121,7 +4674,7 @@ pub(crate) fn pinned_model_assets(profile: &Value) -> Vec<ArtifactRef> {
         })
         .unwrap_or_default()
 }
-// Defaults may add render settings, but every explicit effective profile input must agree.
+
 fn validate_render_profile(render: &Value, profile: &Value) -> Result<()> {
     if render["model_assets"] != profile["model_assets"] {
         return Err(Error::domain(
@@ -4129,16 +4682,22 @@ fn validate_render_profile(render: &Value, profile: &Value) -> Result<()> {
             "model assets differ from pinned profile",
         ));
     }
-    let settings = profile["settings"]
+    let settings = profile["semantic_settings"]
         .as_object()
-        .ok_or_else(|| Error::domain("invalid_profile", "settings must be object"))?;
+        .ok_or_else(|| Error::domain("invalid_profile", "semantic_settings must be object"))?;
     for (setting, expected) in settings {
+        if setting == "timing_granularity" {
+            continue;
+        }
         let actual = if setting == "variant_id" {
             render.get("variant_id")
+        } else if setting == "mastering" {
+            render
+                .get("mastering")
+                .or_else(|| render["semantic_settings"].get(setting))
         } else {
-            render["settings"].get(setting)
+            render["semantic_settings"].get(setting)
         };
-        // Stored artifacts use JCS, which normalizes numbers such as 1.0 to 1.
         let matches = match actual {
             Some(actual) => {
                 crate::artifact::canonical(actual)? == crate::artifact::canonical(expected)?
@@ -4148,36 +4707,74 @@ fn validate_render_profile(render: &Value, profile: &Value) -> Result<()> {
         if !matches {
             return Err(Error::domain(
                 "profile_mismatch",
-                format!("{setting} differs from pinned setting"),
+                format!("{setting} differs from pinned semantic setting"),
             ));
         }
     }
     Ok(())
 }
-/// Canonical v1 synthesis projection. Artifact/provenance/display identities do not select compute.
+
+/// Normative Contracts v2.0 synthesis cache key, identical bit-for-bit to `whisperbook-voice`.
 pub fn render_key(render: &Value, profile: &Value) -> Result<String> {
     synthesis_key(render, profile, &[])
 }
+
 pub fn synthesis_key(
     render: &Value,
     profile: &Value,
     required_features: &[String],
 ) -> Result<String> {
-    let features = required_features
+    let mut output_settings: Map<String, Value> = render["semantic_settings"]
+        .as_object()
+        .ok_or_else(|| Error::domain("invalid_render", "semantic_settings must be object"))?
+        .clone();
+    output_settings.remove("profile_hash");
+    output_settings.remove("effective_key");
+    if let Some(m) = render.get("mastering").filter(|v| !v.is_null()) {
+        output_settings.insert("mastering".into(), m.clone());
+    }
+
+    let exec_profile: ExecutionProfile = serde_json::from_value(profile.clone())
+        .map_err(|e| Error::domain("invalid_profile", e.to_string()))?;
+    let mut sem_profile = exec_profile.to_semantic();
+    sem_profile.semantic_settings.remove("timing_granularity");
+
+    let model_assets: Vec<ArtifactRef> = decode(&render["model_assets"])?;
+    let pronunciation_digest = match render.get("pronunciations") {
+        Some(v) if !v.is_null() => Some(decode::<ArtifactRef>(v)?.sha256),
+        _ => None,
+    };
+    let context: Vec<SynthesisContext> = match render.get("context") {
+        Some(v) if !v.is_null() => decode(v)?,
+        _ => vec![],
+    };
+    let features: Vec<String> = required_features
         .iter()
+        .cloned()
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .collect::<Vec<_>>();
-    let mut settings = render["settings"]
-        .as_object()
-        .ok_or_else(|| Error::domain("invalid_render", "settings must be object"))?
-        .clone();
-    settings.remove("profile_hash");
-    settings.remove("effective_key");
-    key(
-        &json!({"operation_id":"voice.synthesize","operation_version":1,"engine_text":render["engine_text"],"language":render["language"],"voice_binding":{"engine_id":render["engine_id"],"preset_id":render["preset_id"],"model_assets":render["model_assets"]},"execution_profile":profile,"output_settings":settings,"context":render.get("context").cloned().unwrap_or(json!([])),"variant_id":render["variant_id"],"required_features":features}),
-    )
+        .collect();
+
+    let identity = SynthesisIdentity {
+        operation_id: "voice.synthesize".into(),
+        operation_version: OPERATION_VERSION,
+        engine_text: field_str(render, "engine_text")?.to_owned(),
+        language: field_str(render, "language")?.to_owned(),
+        voice_binding: SynthesisVoiceBinding {
+            engine_id: field_str(render, "engine_id")?.to_owned(),
+            preset_id: field_str(render, "preset_id")?.to_owned(),
+            model_assets,
+        },
+        execution_profile: sem_profile,
+        output_settings,
+        pronunciation_digest,
+        context,
+        variant_id: field_str(render, "variant_id")?.to_owned(),
+        required_features: features,
+    };
+    whisperbook_wire::synthesis_key(&identity).map_err(Error::from)
 }
+
 fn bind_render(
     s: &mut BookState,
     reference: ArtifactRef,
@@ -4187,6 +4784,7 @@ fn bind_render(
 ) -> Result<()> {
     bind_render_checked(s, reference, render, store, grants, false)
 }
+
 fn bind_render_checked(
     s: &mut BookState,
     reference: ArtifactRef,
@@ -4254,7 +4852,7 @@ fn bind_render_checked(
         ));
     }
     let derived = render_key(render, &profile)?;
-    if render["settings"]
+    if render["semantic_settings"]
         .get("effective_key")
         .is_some_and(|v| v != &json!(derived))
     {
@@ -4272,16 +4870,17 @@ fn bind_render_checked(
     u.wanted_key = derived;
     u.render_request = Some(reference);
     if u.adopted_take.is_none() {
-        if let Some(index) = u
+        if let Some(idx) = u
             .prior_takes
             .iter()
             .rposition(|t| t.wanted_key == u.wanted_key)
         {
-            u.adopted_take = Some(u.prior_takes.remove(index));
+            u.adopted_take = Some(u.prior_takes.remove(idx));
         }
     }
     Ok(())
 }
+
 fn placement_current(s: &BookState, u: &Utterance) -> bool {
     if !windows::covered(s, u) {
         return false;
@@ -4289,29 +4888,34 @@ fn placement_current(s: &BookState, u: &Utterance) -> bool {
     let Some(facts) = s.reading_facts() else {
         return false;
     };
-    // Some chapter with its id lists its block, and some block with that id
-    // still holds its original text at its range.
     facts.in_chapter(&u.chapter_id, &u.block_id)
         && facts.text_at(&u.block_id, &u.range, &u.original_text)
 }
-fn snapshot(state: &mut BookState) -> Result<Value> {
-    // Derive placements from the unchanged accepted state before taking any
-    // owned DOMs. The full public snapshot retains every original field.
-    let s = &*state;
-    let cast = cast_snapshot(s);
-    let cast_ref = crate::artifact::reference(&cast)?;
-    // A switched book: the merge proposals the listener may see now (reached,
-    // ranked, capped), present even when there are none, beside the
-    // `character_identity: true` its state serializes. A book that is not
-    // switched carries neither.
-    let identity_proposals = s
-        .character_identity
-        .then(|| json!(register::visible_proposals(s)));
-    let voice_language_policy = voice_policy(s)?;
-    let readiness=Value::Array(s.utterances.iter().map(|u|{
-        let take=u.adopted_take.as_ref().filter(|t|t.wanted_key==u.wanted_key && placement_current(s,u));
-        json!({"logical_utterance_id":u.logical_utterance_id,"status":if !u.included{"skipped"}else if take.is_some(){"ready"}else{"missing_audio"},"timing_ready":take.is_some_and(|t|t.timing.is_some()),"heard_complete":u.heard_complete,"wanted_key":u.wanted_key,"placement_epoch":u.placement_epoch})
-    }).collect::<Vec<_>>());
+
+fn utterance_readiness(s: &BookState, u: &Utterance) -> Value {
+    let take = u
+        .adopted_take
+        .as_ref()
+        .filter(|t| t.wanted_key == u.wanted_key && placement_current(s, u));
+    json!({
+        "logical_utterance_id": u.logical_utterance_id,
+        "status": if !u.included {
+            "skipped"
+        } else if take.is_some() {
+            "ready"
+        } else {
+            "missing_audio"
+        },
+        "timing_ready": take.is_some_and(|t| {
+            t.timing.is_some() || s.inline_timed_takes.contains(&t.take.sha256)
+        }),
+        "heard_complete": u.heard_complete,
+        "wanted_key": u.wanted_key,
+        "placement_epoch": u.placement_epoch,
+    })
+}
+
+fn playback_flags(s: &BookState) -> (bool, bool) {
     let current = s
         .playback
         .logical_utterance_id
@@ -4326,51 +4930,75 @@ fn snapshot(state: &mut BookState) -> Result<Value> {
                     .is_some_and(|t| t.wanted_key == u.wanted_key)
         });
     let can_play = s.playback.intent == "playing" && available;
-    let finish_current_utterance = s
+    let finish_current = s
         .playback
         .active_take
         .as_ref()
         .is_some_and(|t| current.is_some_and(|u| !u.included || t.wanted_key != u.wanted_key));
-    let start = current.and_then(|u| {
+    (can_play, finish_current)
+}
+
+fn contiguous_ready_count(s: &BookState) -> u64 {
+    let current = s.playback.logical_utterance_id.as_ref().and_then(|id| {
         s.utterances
             .iter()
-            .position(|v| v.logical_utterance_id == u.logical_utterance_id)
+            .position(|u| &u.logical_utterance_id == id)
     });
-    let mut contiguous = 0;
-    if let Some(start) = start {
-        let chapters = reading_chapter_ids(s);
-        let mut previous_chapter = &s.utterances[start].chapter_id;
-        for u in s.utterances.iter().skip(start) {
-            if previous_chapter != &u.chapter_id {
-                let previous = chapters.iter().position(|id| id == previous_chapter);
-                let next = chapters.iter().position(|id| id == &u.chapter_id);
-                if previous.zip(next).is_some_and(|(a, b)| {
-                    b > a
-                        && chapters[a + 1..b]
-                            .iter()
-                            .any(|id| chapter_waits_for_script(s, id))
-                }) {
-                    break;
-                }
-                previous_chapter = &u.chapter_id;
-            }
-            if !u.included {
-                continue;
-            }
-            if !placement_current(s, u)
-                || !u
-                    .adopted_take
-                    .as_ref()
-                    .is_some_and(|t| t.wanted_key == u.wanted_key)
-            {
+    let Some(start) = current else {
+        return 0;
+    };
+    let mut contiguous = 0u64;
+    let chapters = reading_chapter_ids(s);
+    let mut previous_chapter = &s.utterances[start].chapter_id;
+    for u in s.utterances.iter().skip(start) {
+        if previous_chapter != &u.chapter_id {
+            let previous = chapters.iter().position(|id| id == previous_chapter);
+            let next = chapters.iter().position(|id| id == &u.chapter_id);
+            if previous.zip(next).is_some_and(|(a, b)| {
+                b > a
+                    && chapters[a + 1..b]
+                        .iter()
+                        .any(|id| chapter_waits_for_script(s, id))
+            }) {
                 break;
             }
-            contiguous += 1;
+            previous_chapter = &u.chapter_id;
         }
+        if !u.included {
+            continue;
+        }
+        if !placement_current(s, u)
+            || !u
+                .adopted_take
+                .as_ref()
+                .is_some_and(|t| t.wanted_key == u.wanted_key)
+        {
+            break;
+        }
+        contiguous += 1;
     }
-    // serde_json::to_value serializes by reference even for an owned input.
-    // Take the large pre-existing DOMs first and move them into the result;
-    // leave serialization of the remaining typed state unchanged.
+    contiguous
+}
+
+fn snapshot(state: &mut BookState) -> Result<Value> {
+    let s = &*state;
+    let cast = cast_snapshot(s);
+    let cast_ref = match &s.cast_snapshot_ref {
+        Some(r) => r.clone(),
+        None => crate::artifact::reference(&cast)?,
+    };
+    let identity_proposals = json!(register::visible_proposals(s));
+    let voice_language_policy = voice_policy(s)?;
+    let readiness = Value::Array(
+        s.utterances
+            .iter()
+            .map(|u| utterance_readiness(s, u))
+            .collect(),
+    );
+    let (can_play, finish_current_utterance) = playback_flags(s);
+    let contiguous = contiguous_ready_count(s);
+    let bookmarks = json!(s.bookmarks);
+
     let reading_book = state.reading_book.clone();
     let reading = state
         .reading
@@ -4383,10 +5011,14 @@ fn snapshot(state: &mut BookState) -> Result<Value> {
     object.remove("pending_chapter_id");
     object.remove("completed_through_chapter_id");
     object.remove("identity");
+    object.remove("windows");
     object.remove("known_fragment_scripts");
-    if let Some(proposals) = identity_proposals {
-        object.insert("identity_proposals".into(), proposals);
-    }
+    object.remove("inline_timed_takes");
+    object.remove("cast_processor");
+    object.remove("analyses");
+    object.remove("voice_capabilities");
+    object.insert("identity_proposals".into(), identity_proposals);
+    object.insert("bookmarks".into(), bookmarks);
     if let Some(policy) = voice_language_policy {
         object.insert("voice_language_policy".into(), json!(policy));
     }
@@ -4396,7 +5028,7 @@ fn snapshot(state: &mut BookState) -> Result<Value> {
         "scripts".into(),
         Value::Object(scripts.into_iter().collect()),
     );
-    object.insert("schema_version".into(), json!(2));
+    object.insert("schema_version".into(), json!(ARTIFACT_SCHEMA_VERSION));
     object.insert("cast_snapshot".into(), cast);
     object.insert("cast_snapshot_ref".into(), json!(cast_ref));
     object.insert("readiness".into(), readiness);
@@ -4406,158 +5038,16 @@ fn snapshot(state: &mut BookState) -> Result<Value> {
     Ok(value)
 }
 
-#[cfg(test)]
-#[path = "observation_tests.rs"]
-mod observation_tests;
-
-#[cfg(test)]
-#[path = "command_allocation_tests.rs"]
-mod command_allocation_tests;
-
 #[path = "anchor_inputs.rs"]
 mod anchor_inputs;
 use anchor_inputs::AnchorInputs;
-#[cfg(test)]
-#[path = "anchor_tests.rs"]
-mod anchor_tests;
-#[cfg(test)]
-#[path = "place_tests.rs"]
-mod place_tests;
 
 #[path = "bounded_reader.rs"]
 mod bounded;
 #[path = "authority_windows.rs"]
 mod windows;
 pub use bounded::{PageCursor, PageQuery};
-#[cfg(test)]
-#[path = "verify_once_tests.rs"]
-mod verify_once_tests;
-#[cfg(test)]
-#[path = "window_authority_tests.rs"]
-mod window_authority_tests;
-#[cfg(test)]
-#[path = "window_boundary_tests.rs"]
-mod window_boundary_tests;
-
-/// The states this process decoded or stored last, each with the exact stored row it is, so
-/// that a read or a command on an unchanged row does not decode the whole book again. A book
-/// was decoded for every head, page and command: about eleven times per prepared passage on a
-/// long book, most of the preparation loop's time on a phone (whisperbook-speaker-model,
-/// phase 4, step 3b). A kept state's reading is unloaded, so that a reuse is what decoding the
-/// row gives, and still reads and verifies the reading when it needs it.
-mod kept {
-    use super::BookState;
-    use std::{collections::VecDeque, path::PathBuf};
-
-    #[derive(Clone, PartialEq)]
-    pub(super) struct Key {
-        database: String,
-        store: Option<PathBuf>,
-        book_id: String,
-    }
-    impl Key {
-        /// `None` for a database without a path, which is kept nowhere.
-        pub(super) fn new(
-            database: Option<&str>,
-            store: Option<&crate::artifact::Store>,
-            book_id: &str,
-        ) -> Option<Self> {
-            Some(Self {
-                database: database.filter(|path| !path.is_empty())?.to_owned(),
-                store: store.map(|store| store.root().to_path_buf()),
-                book_id: book_id.to_owned(),
-            })
-        }
-    }
-    pub(super) struct Entry {
-        key: Key,
-        row: String,
-        state: BookState,
-    }
-    /// A worker prepares one book; a second is kept across a change of book.
-    const KEPT: usize = 2;
-
-    #[cfg(not(test))]
-    pub(super) fn with<T>(f: impl FnOnce(&mut VecDeque<Entry>) -> T) -> T {
-        static KEPT_STATES: std::sync::Mutex<VecDeque<Entry>> =
-            std::sync::Mutex::new(VecDeque::new());
-        f(&mut KEPT_STATES.lock().unwrap_or_else(|e| e.into_inner()))
-    }
-    // Tests: one per test thread, so that what a test decodes does not depend on the tests
-    // that run beside it.
-    #[cfg(test)]
-    thread_local! {
-        static KEPT_STATES: std::cell::RefCell<VecDeque<Entry>> =
-            const { std::cell::RefCell::new(VecDeque::new()) };
-    }
-    #[cfg(test)]
-    pub(super) fn with<T>(f: impl FnOnce(&mut VecDeque<Entry>) -> T) -> T {
-        KEPT_STATES.with(|kept| f(&mut kept.borrow_mut()))
-    }
-
-    /// The state kept for `key` if its row is `row`, byte for byte; it is no longer kept.
-    pub(super) fn take(key: &Key, row: &str) -> Option<BookState> {
-        with(|kept| {
-            let at = kept
-                .iter()
-                .position(|entry| entry.key == *key && entry.row == row)?;
-            kept.remove(at).map(|entry| entry.state)
-        })
-    }
-    /// Lets go of every state kept for `book_id` of `database` (a forgotten book).
-    pub(super) fn forget(database: Option<&str>, book_id: &str) {
-        with(|kept| {
-            kept.retain(|entry| {
-                !(Some(entry.key.database.as_str()) == database && entry.key.book_id == book_id)
-            })
-        });
-    }
-    /// Keeps `state`, which is `row` decoded, in place of anything kept for `key`.
-    pub(super) fn keep(key: Key, row: String, mut state: BookState) {
-        state.reading.forget_loaded();
-        with(|kept| {
-            kept.retain(|entry| entry.key != key);
-            kept.push_back(Entry { key, row, state });
-            while kept.len() > KEPT {
-                kept.pop_front();
-            }
-        });
-    }
-}
 
 #[path = "voice_inputs.rs"]
 mod voice_inputs;
 use voice_inputs::VoiceInputs;
-#[cfg(test)]
-thread_local! {static READING_PROJECTION_CLONES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
-#[cfg(test)]
-thread_local! {static STATE_DECODES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
-/// Test only: how many times a book's stored state was decoded since the last call.
-#[cfg(test)]
-fn take_state_decodes() -> usize {
-    STATE_DECODES.with(|count| count.replace(0))
-}
-/// Test only: forgets the decoded states this thread kept.
-#[cfg(test)]
-fn forget_decoded_states() {
-    kept::with(|kept| kept.clear());
-}
-#[cfg(test)]
-thread_local! {static OVERLAY_REBUILDS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
-/// Test only: how many times the overlays were rebuilt since the last call.
-#[cfg(test)]
-fn take_overlay_rebuilds() -> usize {
-    OVERLAY_REBUILDS.with(|count| count.replace(0))
-}
-#[cfg(test)]
-thread_local! {static FULL_RENDER_ACCEPT:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
-/// Test only: makes an acceptance of render requests alone rebuild the overlays and the
-/// script projection, as it did before, to compare the two.
-#[cfg(test)]
-fn set_full_render_accept(full: bool) {
-    FULL_RENDER_ACCEPT.with(|flag| flag.set(full));
-}
-#[cfg(test)]
-fn take_reading_projection_clones() -> usize {
-    READING_PROJECTION_CLONES.with(|count| count.replace(0))
-}

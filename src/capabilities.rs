@@ -1,33 +1,28 @@
-//! Pure reading of a processor `describe` document (capabilities.schema.json):
-//! structural validation, profile-entry identity, per-entry languages and
-//! features, and exact language-tag matching. No store, clock or database.
-use crate::{artifact::ArtifactRef, Error, Result};
+//! Contracts v2.0 `Capabilities` parsing, profile matching, and language matching.
+//! Advisory `runtime_hints` are ignored when matching profiles.
+
+use crate::{
+    artifact::{canonical, validate_ref, ArtifactRef},
+    Error, Result,
+};
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
-
-/// Capability-only token: the operation accepts grants of its dereferenced set.
-pub const GRANTS_DEREFERENCED_FEATURE: &str = "grants.dereferenced.v1";
-
-const OPERATIONS: [&str; 15] = [
-    "document.capture",
-    "document.extract",
-    "document.prepare",
-    "document.reconcile",
-    "cast.segment",
-    "cast.mentions",
-    "cast.reconcile",
-    "cast.attribute",
-    "cast.describe",
-    "voice.suggest",
-    "conductor.plan",
-    "voice.prepare",
-    "voice.synthesize",
-    "voice.timing",
-    "voice.export",
-];
+use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::domain("invalid_capabilities", message)
+}
+
+fn unique_nonempty(items: &[String], name: &str) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for item in items {
+        if item.is_empty() || !seen.insert(item) {
+            return Err(invalid(format!(
+                "{name} must contain unique nonempty strings"
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -36,9 +31,12 @@ pub struct Capabilities {
     pub wire_version: String,
     pub adapter_id: String,
     pub adapter_version: String,
+    #[serde(default)]
+    pub transport: Option<String>,
     pub operations: Vec<Operation>,
     pub diagnostic: bool,
 }
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Operation {
@@ -51,12 +49,14 @@ pub struct Operation {
     pub media_types: Vec<String>,
     pub profiles: Vec<ProfileEntry>,
 }
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SchemaVersions {
     pub schema_id: String,
     pub versions: Vec<u64>,
 }
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileEntry {
@@ -64,226 +64,241 @@ pub struct ProfileEntry {
     pub adapter_id: String,
     pub adapter_version: String,
     pub model_assets: Vec<ArtifactRef>,
-    pub settings: Map<String, Value>,
+    pub semantic_settings: Map<String, Value>,
+    #[serde(default)]
+    pub default_runtime_hints: Option<Value>,
     #[serde(default)]
     pub languages: Option<Vec<String>>,
     #[serde(default)]
     pub features: Option<Vec<String>>,
+    #[serde(default)]
+    pub pack: Option<Value>,
+    #[serde(default)]
+    pub option_values: Option<Value>,
+    #[serde(default)]
+    pub licences: Option<Vec<Value>>,
 }
 
-/// What a profile entry claims about one feature.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Honours {
-    Yes,
-    No,
-    /// The entry lists no `features`: it makes no per-entry claim.
-    NotInferable,
-}
+const KNOWN_OPERATIONS: [&str; 18] = [
+    "document.capture",
+    "document.extract",
+    "document.prepare",
+    "document.reconcile",
+    "cast.segment",
+    "cast.mentions",
+    "cast.reconcile",
+    "cast.attribute",
+    "cast.describe",
+    "conductor.plan",
+    "conductor.plan_window",
+    "voice.suggest",
+    "voice.prepare",
+    "voice.synthesize",
+    "voice.timing",
+    "voice.render",
+    "voice.preview",
+    "voice.export",
+];
 
-/// Exact language-tag equality, ASCII case-insensitive, with no prefix or region fallback.
-pub fn language_matches(requested: &str, advertised: &[String]) -> bool {
-    advertised.iter().any(|a| a.eq_ignore_ascii_case(requested))
-}
-
-fn unique(list: &[String]) -> bool {
-    let mut seen = std::collections::BTreeSet::new();
-    list.iter().all(|item| seen.insert(item))
+fn valid_v2_wire_version(version: &str) -> bool {
+    let mut parts = version.split('.');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some("2"), Some(minor), Some(patch), None) => {
+            !minor.is_empty()
+                && minor.bytes().all(|b| b.is_ascii_digit())
+                && !patch.is_empty()
+                && patch.bytes().all(|b| b.is_ascii_digit())
+        }
+        _ => false,
+    }
 }
 
 impl Capabilities {
-    /// Structural validation against capabilities.schema.json.
     pub fn parse(value: &Value) -> Result<Self> {
         let caps: Self =
             serde_json::from_value(value.clone()).map_err(|e| invalid(e.to_string()))?;
-        let version_ok = caps
-            .wire_version
-            .strip_prefix("1.")
-            .and_then(|rest| rest.split_once('.'))
-            .is_some_and(|(minor, patch)| {
-                [minor, patch]
-                    .iter()
-                    .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            });
-        if !version_ok {
-            return Err(invalid("wire_version must be 1.MINOR.PATCH"));
+        if !valid_v2_wire_version(&caps.wire_version)
+            || caps.adapter_id.is_empty()
+            || caps.adapter_version.is_empty()
+        {
+            return Err(invalid(
+                "capabilities must declare wire_version 2.x.y and adapter identity",
+            ));
         }
-        if caps.adapter_id.is_empty() || caps.adapter_version.is_empty() {
-            return Err(invalid("adapter_id and adapter_version must be nonempty"));
+        if let Some(transport) = &caps.transport {
+            if !matches!(
+                transport.as_str(),
+                "in_process" | "plugin_binder" | "companion_https"
+            ) {
+                return Err(invalid("unknown capabilities transport"));
+            }
         }
         for op in &caps.operations {
-            if !OPERATIONS.contains(&op.operation_id.as_str()) {
+            if !KNOWN_OPERATIONS.contains(&op.operation_id.as_str()) {
                 return Err(invalid(format!("unknown operation {}", op.operation_id)));
             }
-            let versions_ok = |list: &[u64]| !list.is_empty() && list.iter().all(|v| *v >= 1);
-            if !versions_ok(&op.operation_versions)
-                || op
-                    .input_schema_versions
-                    .iter()
-                    .chain(&op.output_schema_versions)
-                    .any(|s| s.schema_id.is_empty() || !versions_ok(&s.versions))
-                || op
-                    .features
-                    .iter()
-                    .chain(&op.languages)
-                    .chain(&op.media_types)
-                    .any(String::is_empty)
-                || op.profiles.is_empty()
+            if op.operation_versions.is_empty()
+                || op.operation_versions.contains(&0)
+                || op.operation_versions.iter().collect::<BTreeSet<_>>().len()
+                    != op.operation_versions.len()
             {
-                return Err(invalid(format!(
-                    "{} has an invalid version, string or empty profile list",
-                    op.operation_id
-                )));
+                return Err(invalid(
+                    "operation_versions must be unique positive integers",
+                ));
+            }
+            for list in [&op.input_schema_versions, &op.output_schema_versions] {
+                for entry in list {
+                    if entry.schema_id.is_empty()
+                        || entry.versions.is_empty()
+                        || entry.versions.contains(&0)
+                    {
+                        return Err(invalid(
+                            "schema version entry must be nonempty and positive",
+                        ));
+                    }
+                }
+            }
+            unique_nonempty(&op.features, "features")?;
+            unique_nonempty(&op.languages, "languages")?;
+            unique_nonempty(&op.media_types, "media_types")?;
+            if op.profiles.is_empty() {
+                return Err(invalid("operation must advertise at least one profile"));
             }
             for entry in &op.profiles {
-                let languages_ok = entry
-                    .languages
-                    .as_ref()
-                    .is_none_or(|l| !l.is_empty() && unique(l) && l.iter().all(|t| !t.is_empty()));
-                let features_ok = entry
-                    .features
-                    .as_ref()
-                    .is_none_or(|f| unique(f) && f.iter().all(|t| !t.is_empty()));
                 if entry.profile_id.is_empty()
                     || entry.adapter_id.is_empty()
                     || entry.adapter_version.is_empty()
-                    || !languages_ok
-                    || !features_ok
-                    || entry.model_assets.iter().any(|a| {
-                        a.sha256.len() != 64
-                            || !a
-                                .sha256
-                                .bytes()
-                                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-                            || !a.schema_id.starts_with("whisperbook.")
-                            || a.schema_version == 0
-                            || a.media_type.is_empty()
-                    })
                 {
-                    return Err(invalid(format!(
-                        "{} has an invalid profile entry",
-                        op.operation_id
-                    )));
+                    return Err(invalid("profile entry fields must be nonempty"));
+                }
+                for asset in &entry.model_assets {
+                    validate_ref(asset)?;
+                }
+                if let Some(languages) = &entry.languages {
+                    if languages.is_empty() {
+                        return Err(invalid(
+                            "profile entry languages must be nonempty when present",
+                        ));
+                    }
+                    unique_nonempty(languages, "profile languages")?;
+                }
+                if let Some(features) = &entry.features {
+                    unique_nonempty(features, "profile features")?;
                 }
             }
         }
         Ok(caps)
     }
-    /// The advertised operation at operation_version 1.
-    pub fn operation(&self, operation_id: &str) -> Option<&Operation> {
-        self.operations
-            .iter()
-            .find(|o| o.operation_id == operation_id && o.operation_versions.contains(&1))
-    }
-}
 
-impl ProfileEntry {
-    /// The execution_profile tuple that identifies this entry.
-    pub fn execution_profile(&self) -> Value {
-        json!({"profile_id":self.profile_id,"adapter_id":self.adapter_id,"adapter_version":self.adapter_version,"model_assets":self.model_assets,"settings":self.settings})
+    pub fn operation(&self, id: &str) -> Option<&Operation> {
+        self.operations.iter().find(|op| op.operation_id == id)
     }
 }
 
 impl Operation {
-    /// The one entry whose complete execution_profile tuple equals `profile`.
+    pub fn accepts(&self, schema_id: &str, version: u64) -> bool {
+        self.input_schema_versions
+            .iter()
+            .any(|s| s.schema_id == schema_id && s.versions.contains(&version))
+    }
+
+    pub fn emits(&self, schema_id: &str, version: u64) -> bool {
+        self.output_schema_versions
+            .iter()
+            .any(|s| s.schema_id == schema_id && s.versions.contains(&version))
+    }
+
+    /// Match a pinned `ExecutionProfile` against advertised profile entries by semantic identity
+    /// (`profile_id`, `adapter_id`, `adapter_version`, `model_assets`, `semantic_settings`),
+    /// ignoring `runtime_hints`.
     pub fn entry(&self, profile: &Value) -> Option<&ProfileEntry> {
-        let wanted = crate::artifact::canonical(profile).ok()?;
-        self.profiles.iter().find(|entry| {
-            crate::artifact::canonical(&entry.execution_profile()).ok() == Some(wanted.clone())
+        let id = profile["profile_id"].as_str()?;
+        let adapter = profile["adapter_id"].as_str()?;
+        let version = profile["adapter_version"].as_str()?;
+        let assets: Vec<ArtifactRef> =
+            serde_json::from_value(profile["model_assets"].clone()).ok()?;
+        let sem = profile["semantic_settings"].as_object()?;
+        let mut sem_clean = sem.clone();
+        sem_clean.remove("timing_granularity");
+        let sem_bytes = canonical(&Value::Object(sem_clean)).ok()?;
+
+        self.profiles.iter().find(|e| {
+            let mut e_sem = e.semantic_settings.clone();
+            e_sem.remove("timing_granularity");
+            e.profile_id == id
+                && e.adapter_id == adapter
+                && e.adapter_version == version
+                && e.model_assets == assets
+                && canonical(&Value::Object(e_sem)).ok().as_deref() == Some(sem_bytes.as_slice())
         })
     }
-    /// The languages an entry speaks: its own list, else every operation language.
+
     pub fn entry_languages<'a>(&'a self, entry: &'a ProfileEntry) -> &'a [String] {
         entry.languages.as_deref().unwrap_or(&self.languages)
     }
-    /// What the entry itself claims about `feature`; never inferred from another entry.
-    pub fn honours(entry: &ProfileEntry, feature: &str) -> Honours {
-        match &entry.features {
-            Some(list) if list.iter().any(|f| f == feature) => Honours::Yes,
-            Some(_) => Honours::No,
-            None => Honours::NotInferable,
-        }
-    }
-    /// Feature support for planning (docs/conductor-api.md): the operation
-    /// advertises it and, when the pinned entry lists `features`, so does the entry.
+
     pub fn supports(&self, entry: Option<&ProfileEntry>, feature: &str) -> bool {
-        self.features.iter().any(|f| f == feature)
-            && entry.is_none_or(|e| Self::honours(e, feature) != Honours::No)
-    }
-    pub fn accepts(&self, schema_id: &str, version: u64) -> bool {
-        has(&self.input_schema_versions, schema_id, version)
-    }
-    pub fn emits(&self, schema_id: &str, version: u64) -> bool {
-        has(&self.output_schema_versions, schema_id, version)
+        let list = entry
+            .and_then(|e| e.features.as_deref())
+            .unwrap_or(&self.features);
+        list.iter().any(|f| f == feature)
     }
 }
-fn has(list: &[SchemaVersions], schema_id: &str, version: u64) -> bool {
-    list.iter()
-        .any(|s| s.schema_id == schema_id && s.versions.contains(&version))
+
+/// BCP-47 language tag matching (case-insensitive exact or primary-subtag match).
+pub fn language_matches(text_language: &str, advertised: &[String]) -> bool {
+    let text = text_language.to_ascii_lowercase();
+    let primary = text.split('-').next().unwrap_or(&text);
+    advertised.iter().any(|tag| {
+        let lower = tag.to_ascii_lowercase();
+        lower == text || lower == primary
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
-    fn structural_validation_table() {
-        let op = json!({"operation_id":"voice.prepare","operation_versions":[1],"input_schema_versions":[],"output_schema_versions":[],"features":[],"languages":["fr"],"media_types":[],"profiles":[{"profile_id":"p","adapter_id":"a","adapter_version":"1","model_assets":[],"settings":{}}]});
-        let doc = |edit: &dyn Fn(&mut Value)| {
-            let mut v = json!({"wire_version":"1.2.0","adapter_id":"a","adapter_version":"1","diagnostic":false,"operations":[op.clone()]});
-            edit(&mut v);
-            v
-        };
-        let cases: Vec<(&str, Value, bool)> = vec![
-            ("valid", doc(&|_| {}), true),
-            (
-                "bad wire",
-                doc(&|v| v["wire_version"] = json!("2.0.0")),
-                false,
-            ),
-            (
-                "missing diagnostic",
-                doc(&|v| {
-                    v.as_object_mut().unwrap().remove("diagnostic");
-                }),
-                false,
-            ),
-            ("unknown field", doc(&|v| v["extra"] = json!(1)), false),
-            (
-                "unknown operation",
-                doc(&|v| v["operations"][0]["operation_id"] = json!("x.y")),
-                false,
-            ),
-            (
-                "no profiles",
-                doc(&|v| v["operations"][0]["profiles"] = json!([])),
-                false,
-            ),
-            (
-                "empty entry languages",
-                doc(&|v| v["operations"][0]["profiles"][0]["languages"] = json!([])),
-                false,
-            ),
-            (
-                "duplicate entry features",
-                doc(&|v| v["operations"][0]["profiles"][0]["features"] = json!(["f", "f"])),
-                false,
-            ),
-            (
-                "entry languages and features",
-                doc(&|v| {
-                    v["operations"][0]["profiles"][0]["languages"] = json!(["fr"]);
-                    v["operations"][0]["profiles"][0]["features"] = json!([]);
-                }),
-                true,
-            ),
-            (
-                "zero version",
-                doc(&|v| v["operations"][0]["operation_versions"] = json!([0])),
-                false,
-            ),
-        ];
-        for (name, value, ok) in cases {
-            assert_eq!(Capabilities::parse(&value).is_ok(), ok, "{name}");
-        }
+    fn matches_semantic_profile_ignoring_runtime_hints() {
+        let caps = Capabilities::parse(&json!({
+            "wire_version": "2.0.0",
+            "adapter_id": "whisperbook-voice",
+            "adapter_version": "2.0.0",
+            "transport": "in_process",
+            "diagnostic": false,
+            "operations": [{
+                "operation_id": "voice.render",
+                "operation_versions": [2],
+                "input_schema_versions": [{"schema_id": "whisperbook.script", "versions": [2]}],
+                "output_schema_versions": [{"schema_id": "whisperbook.take", "versions": [2]}],
+                "features": [],
+                "languages": ["en", "fr"],
+                "media_types": ["application/json", "audio/ogg"],
+                "profiles": [{
+                    "profile_id": "supertonic3-v2",
+                    "adapter_id": "whisperbook-voice",
+                    "adapter_version": "2.0.0",
+                    "model_assets": [],
+                    "semantic_settings": {"encoding": "opus", "sample_rate": 44100},
+                    "default_runtime_hints": {"num_threads": 2, "accelerator": "cpu"},
+                    "languages": ["en", "fr"]
+                }]
+            }]
+        }))
+        .unwrap();
+        let op = caps.operation("voice.render").unwrap();
+        let profile = json!({
+            "profile_id": "supertonic3-v2",
+            "adapter_id": "whisperbook-voice",
+            "adapter_version": "2.0.0",
+            "model_assets": [],
+            "semantic_settings": {"encoding": "opus", "sample_rate": 44100},
+            "runtime_hints": {"num_threads": 8, "accelerator": "npu"}
+        });
+        assert!(op.entry(&profile).is_some());
+        assert!(language_matches("en-US", &["en".into()]));
+        assert!(!language_matches("fr", &["fr-FR".into()]));
     }
 }

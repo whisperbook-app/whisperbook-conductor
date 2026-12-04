@@ -1,565 +1,273 @@
-//! Stateless fixed windows of the canonical conductor.plan utterance sequence.
-//! The four input references decide that sequence: a version-2 reading_book
-//! yields the Script version 2 sequence, split at language boundaries, and
-//! version-2 segmentation and attribution are bound by recomputing their
-//! chapter slice. Negotiation of the matching required features belongs to the
-//! caller (src/protocol.rs). Only selected utterances are materialized;
-//! validation and sorting borrow input text.
+//! Pure stateless `conductor.plan_window` planner for Contracts v2.0.
+//!
+//! Emits a bounded v2 `whisperbook.script` (`<= 131,072` bytes, `<= 64` utterances)
+//! and its v2 `whisperbook.script_fragment` manifest.
+
 use crate::{
-    artifact::{canonical, key, ArtifactRef},
-    passages::{grouped, passage_id, Row},
-    planner::{block_runs, slice_binds, split_by_language, TextRange},
+    artifact::{canonical, key, ArtifactRef, Store, ARTIFACT_SCHEMA_VERSION},
+    planner::{build_script_doc, plan_chapter, PlanInput},
     Error, Result,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
 
-pub const MAX_UTTERANCES: usize = 64;
+pub const MAX_WINDOW_UTTERANCES: usize = 64;
 pub const MAX_SCRIPT_BYTES: usize = 131_072;
-const MAX_ORDINAL: u64 = 9_007_199_254_740_991;
-fn default_utterances() -> usize {
-    MAX_UTTERANCES
-}
-fn default_bytes() -> usize {
-    MAX_SCRIPT_BYTES
-}
-// Absent controls are optional, but an explicitly supplied JSON null is not
-// one of the two selector forms admitted by the operation schema.
-fn present<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(deserializer).map(Some)
-}
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WindowCursor {
     pub plan_key: String,
     pub ordinal: u64,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanWindowPayload {
     pub reading_book: ArtifactRef,
     pub segmentation: ArtifactRef,
     pub attribution: ArtifactRef,
     pub voice_assignment: ArtifactRef,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default)]
     pub start_ordinal: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
+    #[serde(default)]
     pub cursor: Option<WindowCursor>,
-    #[serde(default = "default_utterances")]
-    pub max_utterances: usize,
-    #[serde(default = "default_bytes")]
-    pub max_script_bytes: usize,
-}
-impl PlanWindowPayload {
-    pub fn inputs(&self) -> Value {
-        json!({"reading_book":self.reading_book,"segmentation":self.segmentation,
-            "attribution":self.attribution,"voice_assignment":self.voice_assignment})
-    }
-    /// The key of the one-utterance-per-span sequence (semantics v1).
-    pub fn plan_key(&self) -> Result<String> {
-        self.plan_key_with(false)
-    }
-    /// The key of the sequence under `conductor.passages.v1` (semantics v2) or without it (v1).
-    pub fn plan_key_with(&self, passages: bool) -> Result<String> {
-        let semantics = if passages {
-            "whisperbook.conductor.plan_window.v2"
-        } else {
-            "whisperbook.conductor.plan_window.v1"
-        };
-        key(&json!({"semantics":semantics,"inputs":self.inputs()}))
-    }
-    /// The version of the Script, and of the manifest that binds it: the
-    /// version of the reading_book.
-    pub fn script_version(&self) -> u32 {
-        self.reading_book.schema_version
-    }
-    pub fn validate(&self) -> Result<()> {
-        for (reference, name) in [
-            (&self.reading_book, "reading_book"),
-            (&self.segmentation, "segmentation"),
-            (&self.attribution, "attribution"),
-            (&self.voice_assignment, "voice_assignment"),
-        ] {
-            reference.validate()?;
-            if reference.schema_id != format!("whisperbook.{name}")
-                || reference.media_type != "application/json"
-            {
-                return Err(Error::domain(
-                    "invalid_artifact_ref",
-                    format!("expected {name} JSON"),
-                ));
-            }
-        }
-        if !(1..=MAX_UTTERANCES).contains(&self.max_utterances)
-            || !(1..=MAX_SCRIPT_BYTES).contains(&self.max_script_bytes)
-        {
-            return Err(Error::domain(
-                "invalid_window",
-                "window limits exceed supported bounds",
-            ));
-        }
-        match (&self.start_ordinal, &self.cursor) {
-            (Some(ordinal), None) if *ordinal <= MAX_ORDINAL => Ok(()),
-            (None, Some(cursor))
-                if cursor.ordinal <= MAX_ORDINAL
-                    && cursor.plan_key.len() == 64
-                    && cursor
-                        .plan_key
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
-            {
-                Ok(())
-            }
-            _ => Err(Error::domain(
-                "invalid_cursor",
-                "exactly one valid start_ordinal or cursor is required",
-            )),
-        }
-    }
-}
-#[derive(Debug)]
-pub struct WindowOutput {
-    pub script: Value,
-    pub plan_key: String,
-    pub chapter_id: String,
-    pub start_ordinal: u64,
-    pub end_ordinal: u64,
-    pub total_utterances: u64,
-    pub next_cursor: Option<WindowCursor>,
-    inputs: Value,
-    script_version: u32,
-}
-impl WindowOutput {
-    /// Bind coverage to the reference of the exact returned ordinary Script.
-    /// The manifest has the version of that Script.
-    pub fn fragment(&self, script: &ArtifactRef) -> Value {
-        json!({"schema_id":"whisperbook.script_fragment","schema_version":self.script_version,
-            "inputs":self.inputs,"plan_key":self.plan_key,"chapter_id":self.chapter_id,
-            "start_ordinal":self.start_ordinal,"end_ordinal":self.end_ordinal,
-            "total_utterances":self.total_utterances,
-            "status":if self.next_cursor.is_some() { "partial" } else { "final" },
-            "next_cursor":self.next_cursor,"script":script})
-    }
-}
-fn array<'a>(v: &'a Value, field: &str) -> Result<&'a Vec<Value>> {
-    v[field]
-        .as_array()
-        .ok_or_else(|| Error::domain("invalid_artifact", format!("missing {field} array")))
-}
-fn string<'a>(v: &'a Value, field: &str) -> Result<&'a str> {
-    v[field]
-        .as_str()
-        .ok_or_else(|| Error::domain("invalid_artifact", format!("missing {field} string")))
-}
-struct Span<'a> {
-    position: usize,
-    span_id: &'a str,
-    block_id: &'a str,
-    range: TextRange,
-    kind: &'a str,
-    candidate: Option<&'a str>,
-    voice: &'a str,
-    pause: u32,
-    /// Script version 2 only: the one text language of this row.
-    language: Option<String>,
-}
-#[derive(Serialize)]
-struct Utterance<'a> {
-    utterance_id: String,
-    block_id: &'a str,
-    range: TextRange,
-    text: &'a str,
-    speaker_kind: &'a str,
-    voice_id: &'a str,
-    pause_after_ms: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    candidate_id: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    language: Option<&'a str>,
-}
-impl Span<'_> {
-    fn row(&self) -> Row<'_> {
-        Row {
-            position: self.position,
-            range: &self.range,
-            kind: self.kind,
-            candidate: self.candidate,
-            voice: self.voice,
-            language: self.language.as_deref(),
-        }
-    }
-}
-/// The utterance of one passage: `members`, one speaker's consecutive rows of one block
-/// (src/passages.rs), said as one take over the union of their ranges.
-fn passage<'a>(
-    members: &'a [Span<'a>],
-    chapter_id: &str,
-    block_text: &'a str,
-) -> Result<Utterance<'a>> {
-    let (first, last) = (&members[0], &members[members.len() - 1]);
-    let range = TextRange {
-        start: first.range.start,
-        end: last.range.end,
-    };
-    let mut spans: Vec<&str> = members.iter().map(|m| m.span_id).collect();
-    spans.dedup();
-    Ok(Utterance {
-        utterance_id: passage_id(chapter_id, first.block_id, &spans, &range)?,
-        block_id: first.block_id,
-        text: range.slice(block_text)?,
-        range,
-        speaker_kind: first.kind,
-        voice_id: first.voice,
-        pause_after_ms: last.pause,
-        candidate_id: first.candidate,
-        language: first.language.as_deref(),
-    })
-}
-/// Count without cloning text or buffering a potentially oversized JSON record.
-/// String escaping and integer encoding have identical lengths in JSON and JCS;
-/// object key order cannot affect length. This record contains no floating numbers.
-fn bounded_record_bytes(utterance: &Utterance<'_>, limit: usize) -> Result<Option<usize>> {
-    struct Counter {
-        bytes: usize,
-        limit: usize,
-        exceeded: bool,
-    }
-    impl std::io::Write for Counter {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            if bytes.len() > self.limit - self.bytes {
-                self.exceeded = true;
-                return Err(std::io::Error::other("record exceeds byte limit"));
-            }
-            self.bytes += bytes.len();
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut counter = Counter {
-        bytes: 0,
-        limit,
-        exceeded: false,
-    };
-    let result = serde_json::to_writer(&mut counter, utterance);
-    if counter.exceeded {
-        return Ok(None);
-    }
-    result?;
-    Ok(Some(counter.bytes))
+    #[serde(default)]
+    pub max_utterances: Option<u64>,
+    #[serde(default)]
+    pub max_script_bytes: Option<u64>,
+    #[serde(default)]
+    pub accepted_cast: Option<ArtifactRef>,
+    #[serde(default)]
+    pub pronunciations: Option<ArtifactRef>,
+    #[serde(default)]
+    pub constraints: Option<ArtifactRef>,
 }
 
-/// The window of the one-utterance-per-span sequence.
-pub fn plan_window(
-    payload: &PlanWindowPayload,
-    reading: &Value,
-    segmentation: &Value,
-    attribution: &Value,
-    voices: &Value,
-) -> Result<WindowOutput> {
-    plan_window_with(payload, reading, segmentation, attribution, voices, false)
+/// Canonical `plan_key` of a chapter window sequence (Contracts v2.0).
+pub fn window_plan_key(
+    reading_book: &ArtifactRef,
+    segmentation: &ArtifactRef,
+    attribution: &ArtifactRef,
+    voice_assignment: &ArtifactRef,
+    pronunciations: Option<&ArtifactRef>,
+    accepted_cast: Option<&ArtifactRef>,
+    constraints: Option<&ArtifactRef>,
+) -> Result<String> {
+    let mut obj = json!({
+        "schema_version": ARTIFACT_SCHEMA_VERSION,
+        "reading_book": reading_book,
+        "segmentation": segmentation,
+        "attribution": attribution,
+        "voice_assignment": voice_assignment,
+    });
+    if let Some(p) = pronunciations {
+        obj["pronunciations"] = json!(p);
+    }
+    if let Some(c) = accepted_cast {
+        obj["accepted_cast"] = json!(c);
+    }
+    if let Some(c) = constraints {
+        obj["constraints"] = json!(c);
+    }
+    key(&obj)
 }
-/// The window of the passage sequence when `passages` (`conductor.passages.v1`), else of the
-/// one-utterance-per-span sequence. The plan key names which.
-pub fn plan_window_with(
-    payload: &PlanWindowPayload,
-    reading: &Value,
-    segmentation: &Value,
-    attribution: &Value,
-    voices: &Value,
-    passages: bool,
+
+pub struct WindowOutput {
+    pub script_ref: ArtifactRef,
+    pub script_doc: Value,
+    pub fragment_ref: ArtifactRef,
+    pub fragment_doc: Value,
+}
+
+/// Execute `conductor.plan_window` against verified artifacts in `store`.
+pub fn execute_plan_window(
+    store: &Store,
+    payload: &Value,
+    grants: &[ArtifactRef],
 ) -> Result<WindowOutput> {
-    payload.validate()?;
-    let plan_key = payload.plan_key_with(passages)?;
-    let start = if let Some(cursor) = &payload.cursor {
+    let p: PlanWindowPayload = serde_json::from_value(payload.clone())
+        .map_err(|e| Error::domain("invalid_input", format!("invalid plan_window payload: {e}")))?;
+
+    let start_ordinal = match (p.start_ordinal, &p.cursor) {
+        (Some(start), None) => start,
+        (None, Some(cursor)) => cursor.ordinal,
+        _ => {
+            return Err(Error::domain(
+                "invalid_input",
+                "plan_window requires exactly one of start_ordinal or cursor",
+            ));
+        }
+    };
+    let max_utterances = p.max_utterances.unwrap_or(MAX_WINDOW_UTTERANCES as u64) as usize;
+    let max_script_bytes = p.max_script_bytes.unwrap_or(MAX_SCRIPT_BYTES as u64) as usize;
+    if max_utterances == 0
+        || max_utterances > MAX_WINDOW_UTTERANCES
+        || max_script_bytes == 0
+        || max_script_bytes > MAX_SCRIPT_BYTES
+    {
+        return Err(Error::domain(
+            "invalid_input",
+            "max_utterances (1..=64) or max_script_bytes (1..=131072) out of range",
+        ));
+    }
+
+    let reading =
+        crate::validation::json(store, &p.reading_book, "whisperbook.reading_book", grants)?;
+    crate::language::validate_reading(&reading)?;
+    let segmentation =
+        crate::validation::json(store, &p.segmentation, "whisperbook.segmentation", grants)?;
+    let attribution =
+        crate::validation::json(store, &p.attribution, "whisperbook.attribution", grants)?;
+    let voice_assignment = crate::validation::json(
+        store,
+        &p.voice_assignment,
+        "whisperbook.voice_assignment",
+        grants,
+    )?;
+    let accepted_cast = p
+        .accepted_cast
+        .as_ref()
+        .map(|r| crate::validation::json(store, r, "whisperbook.cast_snapshot", grants))
+        .transpose()?;
+    if let Some(pron_ref) = &p.pronunciations {
+        let pron =
+            crate::validation::json(store, pron_ref, "whisperbook.pronunciation_intents", grants)?;
+        crate::validation::pronunciations(&pron)?;
+    }
+    let constraints = p
+        .constraints
+        .as_ref()
+        .map(|r| crate::validation::json(store, r, "whisperbook.corrections", grants))
+        .transpose()?;
+
+    let plan_key = window_plan_key(
+        &p.reading_book,
+        &p.segmentation,
+        &p.attribution,
+        &p.voice_assignment,
+        p.pronunciations.as_ref(),
+        p.accepted_cast.as_ref(),
+        p.constraints.as_ref(),
+    )?;
+    if let Some(cursor) = &p.cursor {
         if cursor.plan_key != plan_key {
             return Err(Error::domain(
-                "stale_window",
-                "cursor does not bind the requested semantic inputs",
+                "conflict",
+                "window cursor plan_key differs from current inputs",
             ));
         }
-        cursor.ordinal
-    } else {
-        payload.start_ordinal.unwrap()
+    }
+
+    let plan_input = PlanInput {
+        reading_ref: &p.reading_book,
+        reading: &reading,
+        segmentation_ref: &p.segmentation,
+        segmentation: &segmentation,
+        attribution_ref: &p.attribution,
+        attribution: &attribution,
+        voice_assignment_ref: &p.voice_assignment,
+        voice_assignment: &voice_assignment,
+        accepted_cast: accepted_cast.as_ref(),
+        pronunciations_ref: p.pronunciations.as_ref(),
+        constraints: constraints.as_ref(),
     };
-    // Each document has the version its reference names: 1, or 2 for the
-    // reading_book, the segmentation and the attribution.
-    for (doc, name, reference, latest) in [
-        (reading, "reading_book", &payload.reading_book, 2),
-        (segmentation, "segmentation", &payload.segmentation, 2),
-        (attribution, "attribution", &payload.attribution, 2),
-        (voices, "voice_assignment", &payload.voice_assignment, 1),
-    ] {
-        if doc["schema_id"] != format!("whisperbook.{name}")
-            || doc["schema_version"] != reference.schema_version
-            || !(1..=latest).contains(&reference.schema_version)
-        {
-            return Err(Error::domain(
-                "invalid_artifact",
-                format!("expected {name} v{}", reference.schema_version),
-            ));
-        }
-    }
-    // The Script version follows the reading_book, as in conductor.plan under
-    // reading.block_language.v1.
-    let by_language = payload.script_version() == 2;
-    // Version 1 names the reading_book. Version 2 names the chapter slice,
-    // which must be the projection of this reading_book's chapter: it is
-    // recomputed, never read.
-    let mut bound_slice: Option<&Value> = None;
-    for (doc, field, expected) in [
-        (segmentation, "reading_book", &payload.reading_book),
-        (attribution, "reading_book", &payload.reading_book),
-        (attribution, "segmentation", &payload.segmentation),
-    ] {
-        if field == "reading_book" && doc["schema_version"] == 2 {
-            let slice = &doc["chapter_slice"];
-            if doc.get("reading_book").is_some()
-                || (bound_slice != Some(slice)
-                    && !slice_binds(reading, string(segmentation, "chapter_id")?, slice)?)
-            {
-                return Err(Error::domain(
-                    "dependency_mismatch",
-                    "chapter_slice is not the projection of this reading_book's chapter",
-                ));
-            }
-            bound_slice = Some(slice);
-            continue;
-        }
-        if doc[field] != serde_json::to_value(expected)? {
-            return Err(Error::domain(
-                "dependency_mismatch",
-                format!("{field} does not bind requested artifact"),
-            ));
-        }
-    }
-    if attribution["cast_candidates"] != voices["cast_candidates"] {
+    let planned = plan_chapter(&plan_input)?;
+    let total = planned.utterances.len() as u64;
+    if start_ordinal > total {
         return Err(Error::domain(
-            "dependency_mismatch",
-            "cast proposal differs",
+            "invalid_input",
+            format!("start_ordinal {start_ordinal} exceeds total_utterances {total}"),
         ));
     }
-    let chapter_id = string(segmentation, "chapter_id")?;
-    let chapter = array(reading, "chapters")?
-        .iter()
-        .find(|c| c["chapter_id"] == chapter_id)
-        .ok_or_else(|| Error::domain("invalid_artifact", "chapter not present in reading book"))?;
-    let order: BTreeMap<&str, usize> = array(chapter, "block_ids")?
-        .iter()
-        .enumerate()
-        .map(|(i, b)| {
-            b.as_str()
-                .map(|s| (s, i))
-                .ok_or_else(|| Error::domain("invalid_artifact", "block_id must be string"))
-        })
-        .collect::<Result<_>>()?;
-    let mut blocks = BTreeMap::new();
-    for block in array(reading, "blocks")? {
-        if blocks
-            .insert(string(block, "block_id")?, (string(block, "text")?, block))
-            .is_some()
-        {
-            return Err(Error::domain("invalid_artifact", "duplicate block id"));
-        }
-    }
-    let mut decisions = BTreeMap::new();
-    for decision in array(attribution, "decisions")? {
-        if decisions
-            .insert(string(decision, "span_id")?, decision)
-            .is_some()
-        {
-            return Err(Error::domain("invalid_artifact", "duplicate attribution"));
-        }
-    }
-    let mut assignments = BTreeMap::new();
-    for assignment in array(voices, "assignments")? {
-        let kind = string(assignment, "speaker_kind")?;
-        if kind == "candidate" {
-            if assignments
-                .insert(
-                    string(assignment, "candidate_id")?,
-                    string(assignment, "voice_id")?,
-                )
-                .is_some()
-            {
-                return Err(Error::domain(
-                    "invalid_artifact",
-                    "duplicate voice assignment",
-                ));
-            }
-        } else if kind != "narrator" && kind != "unknown" {
-            return Err(Error::domain("invalid_artifact", "unknown speaker kind"));
-        }
-    }
-    let narrator = string(voices, "narrator_voice_id")?;
-    let mut ordered = Vec::with_capacity(array(segmentation, "spans")?.len());
-    let mut span_ids = BTreeSet::new();
-    let mut runs = BTreeMap::new();
-    for span in array(segmentation, "spans")? {
-        let block_id = string(span, "block_id")?;
-        let span_id = string(span, "span_id")?;
-        if !span_ids.insert(span_id) {
-            return Err(Error::domain("invalid_artifact", "duplicate span id"));
-        }
-        let position = *order
-            .get(block_id)
-            .ok_or_else(|| Error::domain("invalid_artifact", "span is outside chapter"))?;
-        let (block_text, block) = *blocks
-            .get(block_id)
-            .ok_or_else(|| Error::domain("invalid_artifact", "span block missing"))?;
-        let range: TextRange = serde_json::from_value(span["range"].clone())?;
-        let text = range.slice(block_text)?;
-        if text.is_empty() {
-            return Err(Error::domain("invalid_range", "empty utterance"));
-        }
-        if span["kind"] != "narration" && span["kind"] != "dialogue" {
-            return Err(Error::domain("invalid_artifact", "invalid span kind"));
-        }
-        let decision = decisions
-            .get(span_id)
-            .ok_or_else(|| Error::domain("incomplete_attribution", span_id))?;
-        let kind = string(decision, "speaker_kind")?;
-        let candidate = if kind == "candidate" {
-            Some(string(decision, "candidate_id")?)
-        } else {
-            None
-        };
-        let voice = match kind {
-            "candidate" => *assignments
-                .get(candidate.unwrap())
-                .ok_or_else(|| Error::domain("missing_voice", candidate.unwrap()))?,
-            "narrator" | "unknown" => narrator,
-            _ => return Err(Error::domain("invalid_artifact", "invalid speaker kind")),
-        };
-        if !by_language {
-            ordered.push(Span {
-                position,
-                span_id,
-                block_id,
-                range,
-                kind,
-                candidate,
-                voice,
-                pause: 250,
-                language: None,
-            });
-            continue;
-        }
-        // One row per language run, as conductor.plan splits the span: each
-        // id from that part's range, the span's pause on the last part only.
-        if !runs.contains_key(block_id) {
-            runs.insert(block_id, block_runs(string(reading, "language")?, block)?);
-        }
-        let parts = split_by_language(&range, &runs[block_id]);
-        let last = parts.len().saturating_sub(1);
-        for (index, part) in parts.into_iter().enumerate() {
-            part.range.slice(block_text)?;
-            ordered.push(Span {
-                position,
-                span_id,
-                block_id,
-                range: part.range,
-                kind,
-                candidate,
-                voice,
-                pause: if index == last { 250 } else { 0 },
-                language: Some(part.language),
-            });
-        }
-    }
-    if decisions.len() != span_ids.len() {
-        return Err(Error::domain(
-            "invalid_artifact",
-            "attribution contains an unknown span",
-        ));
-    }
-    ordered.sort_by_key(|s| (s.position, s.range.start));
-    for pair in ordered.windows(2) {
-        if pair[0].position == pair[1].position && pair[0].range.end > pair[1].range.start {
-            return Err(Error::domain("invalid_range", "overlapping utterances"));
-        }
-    }
-    let rows: Vec<_> = ordered.iter().map(Span::row).collect();
-    let groups = grouped(&rows, passages);
-    let total = groups.len() as u64;
-    if start > total {
-        return Err(Error::domain(
-            "invalid_cursor",
-            "start ordinal exceeds canonical sequence",
-        ));
-    }
-    let mut script = json!({"schema_id":"whisperbook.script","schema_version":payload.script_version(),
-        "reading_book":payload.reading_book,"segmentation":payload.segmentation,
-        "attribution":payload.attribution,"voice_assignment":payload.voice_assignment,
-        "chapter_id":chapter_id,"utterances":[]});
-    let mut bytes = canonical(&script)?.len();
-    if bytes > payload.max_script_bytes {
+
+    // Build bounded slice incrementally without O(k^2) re-canonicalization of the whole script:
+    // compute base empty script byte length once, then add each utterance's JCS byte length + comma.
+    let base_doc = build_script_doc(&plan_input, &planned.chapter_id, vec![]);
+    let base_bytes = canonical(&base_doc)?.len();
+    if base_bytes > max_script_bytes {
         return Err(Error::domain(
             "resource_exhausted",
-            "Script envelope exceeds max_script_bytes",
+            "script envelope alone exceeds max_script_bytes",
         ));
     }
-    let mut utterances = Vec::with_capacity(payload.max_utterances);
-    for group in groups
-        .iter()
-        .skip(start as usize)
-        .take(payload.max_utterances)
-    {
-        let members = &ordered[group.clone()];
-        let utterance = passage(members, chapter_id, blocks[members[0].block_id].0)?;
-        let comma = usize::from(!utterances.is_empty());
-        let remaining = payload.max_script_bytes - bytes;
-        let added = if remaining >= comma {
-            bounded_record_bytes(&utterance, remaining - comma)?.map(|length| length + comma)
+
+    let mut slice_utterances = Vec::new();
+    let mut running_bytes = base_bytes;
+    let start_idx = start_ordinal as usize;
+    let remaining = &planned.utterances[start_idx..];
+
+    for item in remaining.iter().take(max_utterances) {
+        let item_len = canonical(item)?.len();
+        let added = if slice_utterances.is_empty() {
+            item_len
         } else {
-            None
+            item_len + 1 // comma separator in JCS array
         };
-        let Some(added) = added else {
-            if utterances.is_empty() {
+        if running_bytes + added > max_script_bytes {
+            if slice_utterances.is_empty() {
                 return Err(Error::domain(
                     "resource_exhausted",
-                    "next canonical utterance exceeds max_script_bytes",
+                    "single utterance exceeds max_script_bytes",
                 ));
             }
             break;
-        };
-        bytes += added;
-        utterances.push(serde_json::to_value(utterance)?);
+        }
+        running_bytes += added;
+        slice_utterances.push(item.clone());
     }
-    let end = start + utterances.len() as u64;
-    script["utterances"] = Value::Array(utterances);
-    debug_assert_eq!(canonical(&script)?.len(), bytes);
+
+    let end_ordinal = start_ordinal + slice_utterances.len() as u64;
+    let script_doc = build_script_doc(&plan_input, &planned.chapter_id, slice_utterances);
+    let script_ref = store.write_json(&script_doc)?;
+    if script_ref.byte_length as usize > max_script_bytes {
+        return Err(Error::domain(
+            "resource_exhausted",
+            "emitted script exceeded max_script_bytes",
+        ));
+    }
+
+    let (status, next_cursor) = if end_ordinal >= total {
+        ("final", Value::Null)
+    } else {
+        (
+            "partial",
+            json!({
+                "plan_key": plan_key,
+                "ordinal": end_ordinal,
+            }),
+        )
+    };
+
+    let mut inputs_obj = json!({
+        "reading_book": p.reading_book,
+        "segmentation": p.segmentation,
+        "attribution": p.attribution,
+        "voice_assignment": p.voice_assignment,
+    });
+    if let Some(pron) = p.pronunciations {
+        inputs_obj["pronunciations"] = json!(pron);
+    }
+
+    let fragment_doc = json!({
+        "schema_id": "whisperbook.script_fragment",
+        "schema_version": ARTIFACT_SCHEMA_VERSION,
+        "inputs": inputs_obj,
+        "plan_key": plan_key,
+        "chapter_id": planned.chapter_id,
+        "start_ordinal": start_ordinal,
+        "end_ordinal": end_ordinal,
+        "total_utterances": total,
+        "status": status,
+        "next_cursor": next_cursor,
+        "script": script_ref,
+    });
+    let fragment_ref = store.write_json(&fragment_doc)?;
+
     Ok(WindowOutput {
-        script,
-        plan_key: plan_key.clone(),
-        chapter_id: chapter_id.into(),
-        start_ordinal: start,
-        end_ordinal: end,
-        total_utterances: total,
-        next_cursor: if end < total {
-            Some(WindowCursor {
-                plan_key,
-                ordinal: end,
-            })
-        } else {
-            None
-        },
-        inputs: payload.inputs(),
-        script_version: payload.script_version(),
+        script_ref,
+        script_doc,
+        fragment_ref,
+        fragment_doc,
     })
 }

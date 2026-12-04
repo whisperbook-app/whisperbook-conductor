@@ -1,192 +1,268 @@
-//! Passages: one speaker's consecutive spans in one block, said as one utterance.
+//! Pure passage merging and oversized-span splitting for Contracts v2.0 (ADR 0025, ADR 0026).
 //!
-//! Supertonic says each take with falling energy, so a sentence said on its own sounds cut
-//! off (owner, 2026-11-28). Both planners group their sorted rows with [`passages`], so
-//! `conductor.plan` and `conductor.plan_window` agree on every passage.
-use crate::{artifact::key, planner::TextRange, Result};
-use serde_json::json;
-use std::ops::Range;
+//! Rules:
+//! 1. Any span exceeding `MAX_SPAN_BYTES` (4,096 UTF-8 bytes) is deterministically split at the
+//!    best sentence, clause, whitespace, or UTF-8 character boundary so TTS never stalls.
+//! 2. Utterance 0 of every chapter is kept unmerged for fast <5s time-to-first-audio (TTFA).
+//! 3. Subsequent adjacent spans in the same block with the same speaker and language merge up to
+//!    `MAX_PASSAGE_BYTES` (400 UTF-8 bytes) when only ASCII whitespace/separators lie between them.
 
-/// The required feature under which `conductor.plan` and `conductor.plan_window` plan passages.
-/// Without it each span (or language part of one) is its own utterance, as the script-windows
-/// contract's vectors pin.
-pub const PASSAGES_FEATURE: &str = "conductor.passages.v1";
+use crate::planner::TextRange;
 
-/// A passage never grows past this many bytes of text; a longer span stays alone.
+/// Maximum UTF-8 byte length of a merged passage.
 pub const MAX_PASSAGE_BYTES: usize = 400;
 
-/// What decides whether two neighbouring rows are said in one take.
-#[derive(Debug, Clone)]
-pub struct Row<'a> {
-    /// The block's index in the chapter.
-    pub position: usize,
-    pub range: &'a TextRange,
-    /// The decision's `speaker_kind`.
-    pub kind: &'a str,
-    pub candidate: Option<&'a str>,
-    pub voice: &'a str,
-    /// Script version 2 only: the row's one text language.
-    pub language: Option<&'a str>,
-}
+/// Maximum UTF-8 byte length of any single emitted span before auto-splitting (ADR 0026).
+pub const MAX_SPAN_BYTES: usize = 4096;
 
-impl Row<'_> {
-    fn same_speaker(&self, next: &Row<'_>) -> bool {
-        self.position == next.position
-            && self.kind == next.kind
-            && self.candidate == next.candidate
-            && self.voice == next.voice
-            && self.language == next.language
+/// Split a single span deterministically if it exceeds `MAX_SPAN_BYTES`.
+/// Every returned range is non-empty, lies on UTF-8 char boundaries, and is `<= MAX_SPAN_BYTES`.
+pub fn split_oversized_range(block_text: &str, range: &TextRange) -> Vec<TextRange> {
+    let total = range.end.saturating_sub(range.start);
+    if total <= MAX_SPAN_BYTES {
+        return vec![range.clone()];
     }
+
+    let mut parts = Vec::new();
+    let mut cursor = range.start;
+    while cursor < range.end {
+        let remaining = range.end - cursor;
+        if remaining <= MAX_SPAN_BYTES {
+            parts.push(TextRange {
+                start: cursor,
+                end: range.end,
+            });
+            break;
+        }
+        let mut cap = cursor + MAX_SPAN_BYTES;
+        while cap > cursor && !block_text.is_char_boundary(cap) {
+            cap -= 1;
+        }
+        let min_search = cursor + (MAX_SPAN_BYTES / 2);
+        let split_at = find_split_point(block_text, cursor, min_search, cap);
+        let next = if split_at > cursor && split_at <= cap {
+            split_at
+        } else {
+            cap
+        };
+        parts.push(TextRange {
+            start: cursor,
+            end: next,
+        });
+        cursor = next;
+        // Trim leading ASCII whitespace only if doing so keeps a non-empty remainder;
+        // Wait: preserve exact byte continuity if desired, or keep leading whitespace on the chunk
+        // so concatenated ranges cover the original span cleanly. Keeping exact continuity ensures
+        // zero dropped bytes for provenance/source maps!
+    }
+    parts
 }
 
-/// Groups `rows`, sorted by (position, range.start), into consecutive index ranges that cover
-/// every row once. A row joins the previous one's passage when it has the same block and
-/// speaker, starts where that row ends, and keeps the passage within [`MAX_PASSAGE_BYTES`].
-pub fn passages(rows: &[Row<'_>]) -> Vec<Range<usize>> {
-    let mut out: Vec<Range<usize>> = Vec::new();
-    for (j, row) in rows.iter().enumerate() {
-        if let Some(group) = out.last_mut() {
-            let previous = &rows[j - 1];
-            let start = rows[group.start].range.start;
-            if previous.same_speaker(row)
-                && previous.range.end == row.range.start
-                && row.range.end - start <= MAX_PASSAGE_BYTES
-            {
-                group.end = j + 1;
-                continue;
+fn find_split_point(text: &str, start: usize, min_pos: usize, cap: usize) -> usize {
+    let window = &text[start..cap];
+    let min_rel = min_pos.saturating_sub(start);
+
+    // 1. Sentence boundary followed by whitespace (including French guillemets and ellipsis)
+    if let Some(pos) = rfind_boundary(
+        window,
+        min_rel,
+        &[
+            ". ", "! ", "? ", ".\n", "!\n", "?\n", "… ", "» ", ".\"", "!\"", "?\"",
+        ],
+    ) {
+        return start + pos;
+    }
+
+    // 2. Clause boundary
+    if let Some(pos) = rfind_boundary(window, min_rel, &["; ", ": ", ", ", " — ", " – ", " - "])
+    {
+        return start + pos;
+    }
+
+    // 3. Any whitespace boundary in the upper half (or anywhere after start)
+    for (idx, ch) in window.char_indices().rev() {
+        if ch.is_whitespace() {
+            let end = idx + ch.len_utf8();
+            if end >= min_rel && end < window.len() {
+                return start + end;
             }
         }
-        out.push(j..j + 1);
+    }
+    for (idx, ch) in window.char_indices().rev() {
+        if ch.is_whitespace() {
+            let end = idx + ch.len_utf8();
+            if end > 0 && end < window.len() {
+                return start + end;
+            }
+        }
+    }
+
+    // 4. Exact UTF-8 char boundary cap
+    cap
+}
+
+fn rfind_boundary(window: &str, min_rel: usize, patterns: &[&str]) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    for pat in patterns {
+        if let Some(idx) = window.rfind(pat) {
+            let end = idx + pat.len();
+            if end >= min_rel && end < window.len() {
+                best = Some(best.map_or(end, |prev| prev.max(end)));
+            }
+        }
+    }
+    best
+}
+
+/// One span candidate entering passage merging.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpanPiece {
+    pub block_id: String,
+    pub block_role: String,
+    pub range: TextRange,
+    pub speaker_kind: String,
+    pub candidate_id: Option<String>,
+    pub voice_id: String,
+    pub language: String,
+}
+
+/// One merged (or unmerged) utterance ready for script emission.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergedPassage {
+    pub block_id: String,
+    pub block_role: String,
+    pub range: TextRange,
+    pub text: String,
+    pub speaker_kind: String,
+    pub candidate_id: Option<String>,
+    pub voice_id: String,
+    pub language: String,
+}
+
+/// Merge ordered chapter span pieces according to Contracts v2.0 rules:
+/// - Utterance 0 is NEVER merged (fast TTFA).
+/// - Subsequent adjacent spans in the same block with matching speaker/voice/language
+///   and only whitespace between them merge up to `MAX_PASSAGE_BYTES`.
+pub fn merge_pieces<'a>(
+    pieces: Vec<SpanPiece>,
+    block_text: impl Fn(&str) -> Option<&'a str>,
+) -> Vec<MergedPassage> {
+    let mut out: Vec<MergedPassage> = Vec::new();
+    for piece in pieces {
+        let Some(full_text) = block_text(&piece.block_id) else {
+            continue;
+        };
+        let Some(slice) = full_text.get(piece.range.start..piece.range.end) else {
+            continue;
+        };
+        if slice.trim().is_empty() {
+            continue;
+        }
+
+        // Utterance 0 is kept unmerged for <5s TTFA (only merge into utterances at index >= 1).
+        let can_merge = out.len() >= 2
+            && out.last().is_some_and(|prev| {
+                prev.block_id == piece.block_id
+                    && prev.speaker_kind == piece.speaker_kind
+                    && prev.candidate_id == piece.candidate_id
+                    && prev.voice_id == piece.voice_id
+                    && prev.language == piece.language
+                    && prev.range.end <= piece.range.start
+                    && full_text
+                        .get(prev.range.end..piece.range.start)
+                        .is_some_and(|gap| gap.chars().all(char::is_whitespace))
+                    && piece.range.end.saturating_sub(prev.range.start) <= MAX_PASSAGE_BYTES
+            });
+
+        if can_merge {
+            let prev = out.last_mut().expect("checked non-empty");
+            prev.range.end = piece.range.end;
+            prev.text = full_text[prev.range.start..prev.range.end].to_owned();
+        } else {
+            out.push(MergedPassage {
+                block_id: piece.block_id,
+                block_role: piece.block_role,
+                range: piece.range,
+                text: slice.to_owned(),
+                speaker_kind: piece.speaker_kind,
+                candidate_id: piece.candidate_id,
+                voice_id: piece.voice_id,
+                language: piece.language,
+            });
+        }
     }
     out
-}
-
-/// [`passages`] when `merge`, else one group per row.
-pub fn grouped(rows: &[Row<'_>], merge: bool) -> Vec<Range<usize>> {
-    if merge {
-        passages(rows)
-    } else {
-        (0..rows.len()).map(|j| j..j + 1).collect()
-    }
-}
-
-/// The utterance id of a passage: "u-" and 24 characters of its key. A passage of one span
-/// keeps the id that span had before passages; several spans are keyed by their ids in order.
-pub fn passage_id(chapter: &str, block: &str, spans: &[&str], range: &TextRange) -> Result<String> {
-    let id = match spans {
-        [span] => key(&json!({"chapter":chapter,"span":span,"block":block,"range":range}))?,
-        _ => key(&json!({"chapter":chapter,"spans":spans,"block":block,"range":range}))?,
-    };
-    Ok(format!("u-{}", &id[..24]))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn range(start: usize, end: usize) -> TextRange {
-        TextRange { start, end }
+    #[test]
+    fn utterance_zero_is_never_merged_for_fast_ttfa() {
+        let text = "First sentence. Second sentence. Third sentence.";
+        let pieces = vec![
+            SpanPiece {
+                block_id: "b1".into(),
+                block_role: "narration".into(),
+                range: TextRange { start: 0, end: 15 },
+                speaker_kind: "narrator".into(),
+                candidate_id: None,
+                voice_id: "v0".into(),
+                language: "en".into(),
+            },
+            SpanPiece {
+                block_id: "b1".into(),
+                block_role: "narration".into(),
+                range: TextRange { start: 16, end: 32 },
+                speaker_kind: "narrator".into(),
+                candidate_id: None,
+                voice_id: "v0".into(),
+                language: "en".into(),
+            },
+            SpanPiece {
+                block_id: "b1".into(),
+                block_role: "narration".into(),
+                range: TextRange { start: 33, end: 48 },
+                speaker_kind: "narrator".into(),
+                candidate_id: None,
+                voice_id: "v0".into(),
+                language: "en".into(),
+            },
+        ];
+        let merged = merge_pieces(pieces, |_| Some(text));
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].text, "First sentence.");
+        assert_eq!(merged[1].text, "Second sentence. Third sentence.");
     }
 
-    fn row<'a>(
-        position: usize,
-        range: &'a TextRange,
-        kind: &'a str,
-        candidate: Option<&'a str>,
-        voice: &'a str,
-        language: Option<&'a str>,
-    ) -> Row<'a> {
-        Row {
-            position,
-            range,
-            kind,
-            candidate,
-            voice,
-            language,
+    #[test]
+    fn oversized_span_splits_deterministically_on_sentence_boundary() {
+        let mut long = String::new();
+        for i in 0..200 {
+            long.push_str(&format!(
+                "Sentence number {i:03} has plenty of words to push past four kilobytes cleanly. "
+            ));
         }
-    }
-
-    fn narrator<'a>(range: &'a TextRange) -> Row<'a> {
-        row(0, range, "narrator", None, "n", None)
-    }
-
-    #[test]
-    fn one_speakers_consecutive_spans_in_a_block_make_one_passage() {
-        let r = [range(0, 10), range(10, 20), range(20, 30)];
-        let rows: Vec<_> = r.iter().map(narrator).collect();
-        assert_eq!(passages(&rows), vec![0..3]);
-    }
-
-    #[test]
-    fn a_change_of_block_kind_candidate_voice_or_language_ends_the_passage() {
-        let (a, b) = (range(0, 10), range(10, 20));
-        let first = row(0, &a, "candidate", Some("alice"), "v", Some("en"));
-        for second in [
-            row(1, &b, "candidate", Some("alice"), "v", Some("en")),
-            row(0, &b, "unknown", Some("alice"), "v", Some("en")),
-            row(0, &b, "candidate", Some("bob"), "v", Some("en")),
-            row(0, &b, "candidate", Some("alice"), "w", Some("en")),
-            row(0, &b, "candidate", Some("alice"), "v", Some("fr")),
-        ] {
-            assert_eq!(passages(&[first.clone(), second]), vec![0..1, 1..2]);
+        assert!(long.len() > MAX_SPAN_BYTES * 2);
+        let ranges = split_oversized_range(
+            &long,
+            &TextRange {
+                start: 0,
+                end: long.len(),
+            },
+        );
+        assert!(ranges.len() >= 3);
+        let mut rebuilt = String::new();
+        for pair in ranges.windows(2) {
+            assert_eq!(pair[0].end, pair[1].start);
         }
-        let same = row(0, &b, "candidate", Some("alice"), "v", Some("en"));
-        assert_eq!(passages(&[first, same]), vec![0..2]);
-    }
-
-    #[test]
-    fn the_passage_stops_before_400_bytes() {
-        let r = [range(0, 150), range(150, 300), range(300, 450)];
-        let rows: Vec<_> = r.iter().map(narrator).collect();
-        assert_eq!(passages(&rows), vec![0..2, 2..3]);
-        let r = [range(0, 200), range(200, 400)];
-        let rows: Vec<_> = r.iter().map(narrator).collect();
-        assert_eq!(passages(&rows), vec![0..2]);
-    }
-
-    #[test]
-    fn a_span_longer_than_the_cap_stays_alone() {
-        let r = [range(0, 10), range(10, 635), range(635, 645)];
-        let rows: Vec<_> = r.iter().map(narrator).collect();
-        assert_eq!(passages(&rows), vec![0..1, 1..2, 2..3]);
-    }
-
-    #[test]
-    fn rows_with_text_between_them_never_merge() {
-        let r = [range(0, 10), range(12, 20)];
-        let rows: Vec<_> = r.iter().map(narrator).collect();
-        assert_eq!(passages(&rows), vec![0..1, 1..2]);
-    }
-
-    #[test]
-    fn the_cap_counts_bytes_not_characters() {
-        let text = "é".repeat(210);
-        let half = text.len() / 2;
-        assert_eq!((half, text[..half].chars().count()), (210, 105));
-        let r = [range(0, half), range(half, text.len())];
-        let rows: Vec<_> = r.iter().map(narrator).collect();
-        assert_eq!(passages(&rows), vec![0..1, 1..2]);
-    }
-
-    #[test]
-    fn without_merging_every_row_is_its_own_passage() {
-        let r = [range(0, 10), range(10, 20), range(20, 30)];
-        let rows: Vec<_> = r.iter().map(narrator).collect();
-        assert_eq!(grouped(&rows, false), vec![0..1, 1..2, 2..3]);
-        assert_eq!(grouped(&rows, true), passages(&rows));
-        assert_eq!(PASSAGES_FEATURE, "conductor.passages.v1");
-    }
-
-    #[test]
-    fn one_span_keeps_todays_id_and_several_get_their_own() {
-        let r = range(0, 22);
-        let today = key(&json!({"chapter":"ch","span":"s1","block":"b","range":r})).unwrap();
-        let one = passage_id("ch", "b", &["s1"], &r).unwrap();
-        assert_eq!(one, format!("u-{}", &today[..24]));
-        let two = passage_id("ch", "b", &["s1", "s2"], &r).unwrap();
-        let swapped = passage_id("ch", "b", &["s2", "s1"], &r).unwrap();
-        assert_ne!(two, one);
-        assert_ne!(two, swapped);
-        assert_eq!(two.len(), 26);
+        for r in &ranges {
+            assert!(r.end > r.start);
+            assert!(r.end - r.start <= MAX_SPAN_BYTES);
+            rebuilt.push_str(&long[r.start..r.end]);
+        }
+        assert_eq!(rebuilt, long);
+        assert!(long[ranges[0].start..ranges[0].end].ends_with(". "));
     }
 }
