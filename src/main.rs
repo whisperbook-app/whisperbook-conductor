@@ -53,7 +53,16 @@ fn run() -> Result<()> {
     Ok(())
 }
 fn stdin() -> Result<String> {
-    let mut text = String::new();
-    io::stdin().read_to_string(&mut text)?;
-    Ok(text)
+    let limit = whisperbook_conductor::ffi::MAX_INPUT_BYTES;
+    let mut bytes = Vec::new();
+    io::stdin()
+        .take((limit as u64).saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(Error::domain(
+            "resource_exhausted",
+            format!("stdin exceeds {limit} bytes"),
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| Error::domain("invalid_request", "stdin must be UTF-8"))
 }

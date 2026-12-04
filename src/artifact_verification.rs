@@ -134,7 +134,7 @@ impl<'a> VerificationSession<'a> {
         let outcome: Result<Vec<ArtifactRef>> = (|| {
             if reference.media_type != "application/json" {
                 if !unheld {
-                    self.store.read(reference, self.grants)?;
+                    self.store.verify_bytes(reference, self.grants)?;
                 }
                 Ok(vec![])
             } else if self.future_roots.contains(reference) {

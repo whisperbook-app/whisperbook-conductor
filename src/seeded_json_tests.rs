@@ -152,9 +152,13 @@ fn seed_never_hides_full_ref_header_canonical_missing_store_or_symlink_failures(
         let path = store.root().join("objects").join(&r.sha256);
         std::fs::remove_file(&path).unwrap();
         std::os::unix::fs::symlink(&target, path).unwrap();
-        assert!(store
+        let old = store.json(&r, std::slice::from_ref(&r)).unwrap_err();
+        let new = store
             .json_seeded(&r, std::slice::from_ref(&r), Some((&r, &value)))
-            .is_ok());
+            .err()
+            .unwrap();
+        assert_eq!(new.code(), "artifact_integrity");
+        assert_eq!(old.json(), new.json());
         std::fs::write(target, b"changed target").unwrap();
         assert_eq!(
             store

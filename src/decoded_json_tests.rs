@@ -88,7 +88,10 @@ fn cached_decode_does_not_hide_missing_alternate_store_or_symlink_target_changes
         let path = store.root().join("objects").join(&r.sha256);
         std::fs::remove_file(&path).unwrap();
         std::os::unix::fs::symlink(&target, &path).unwrap();
-        assert_eq!(store.json(&r, std::slice::from_ref(&r)).unwrap(), value);
+        assert_eq!(
+            store.json(&r, std::slice::from_ref(&r)).unwrap_err().code(),
+            "artifact_integrity"
+        );
         std::fs::write(target, b"changed symlink target").unwrap();
         assert_eq!(
             store.json(&r, std::slice::from_ref(&r)).unwrap_err().code(),

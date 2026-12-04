@@ -552,7 +552,7 @@ pub(super) fn verified_inputs(
                             out.insert(r, value);
                         }
                     } else if !store.unheld_pinned_model(&r, grants, with.pinned) {
-                        store.read(&r, grants)?;
+                        store.verify_bytes(&r, grants)?;
                     }
                 }
             }

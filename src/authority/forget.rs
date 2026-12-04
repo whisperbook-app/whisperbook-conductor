@@ -69,33 +69,29 @@ impl Conductor {
     /// that keeps each object named here keeps every object the remaining
     /// books need from the database.
     pub fn referenced_digests(&self) -> Result<Value> {
-        self.conn.execute_batch("BEGIN DEFERRED")?;
-        let result = (|| {
-            let mut found = BTreeSet::new();
-            for sql in [
-                "SELECT state FROM books",
-                "SELECT sha256 FROM book_readings",
-                "SELECT reading FROM book_readings",
-                "SELECT event FROM book_events",
-                "SELECT receipt FROM receipts",
-            ] {
-                let mut stmt = self.conn.prepare(sql)?;
-                let mut rows = stmt.query([])?;
-                while let Some(row) = rows.next()? {
-                    let value = row.get_ref(0)?;
-                    let bytes = match value {
-                        rusqlite::types::ValueRef::Text(bytes)
-                        | rusqlite::types::ValueRef::Blob(bytes) => bytes,
-                        _ => continue,
-                    };
-                    digests_in(bytes, &mut found);
-                }
+        let tx = self.conn.unchecked_transaction()?;
+        let mut found = BTreeSet::new();
+        for sql in [
+            "SELECT state FROM books",
+            "SELECT sha256 FROM book_readings",
+            "SELECT reading FROM book_readings",
+            "SELECT event FROM book_events",
+            "SELECT receipt FROM receipts",
+        ] {
+            let mut stmt = tx.prepare(sql)?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let value = row.get_ref(0)?;
+                let bytes = match value {
+                    rusqlite::types::ValueRef::Text(bytes)
+                    | rusqlite::types::ValueRef::Blob(bytes) => bytes,
+                    _ => continue,
+                };
+                digests_in(bytes, &mut found);
             }
-            Ok(json!({ "sha256": found.into_iter().collect::<Vec<_>>() }))
-        })();
-        self.conn
-            .execute_batch(if result.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
-        result
+        }
+        tx.commit()?;
+        Ok(json!({ "sha256": found.into_iter().collect::<Vec<_>>() }))
     }
 }
 

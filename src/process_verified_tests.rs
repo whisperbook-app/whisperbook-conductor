@@ -240,16 +240,17 @@ fn a_replaced_truncated_or_symlinked_file_is_never_taken_as_verified() {
     let code = same_error(f.verify(&f.members), f.in_full(&f.top, &f.members));
     assert_eq!(code, "artifact_integrity");
 
-    // A symlink to a settled file with the right bytes is read through on
-    // every command, as a full verification reads it, and never recorded.
+    // A symlink to a settled file with the right bytes is rejected on every
+    // command with the same integrity error as a full verification, and never
+    // recorded.
     std::fs::remove_file(&path).unwrap();
     std::os::unix::fs::symlink(&target, &path).unwrap();
     assert!(settled(&target).is_some());
     assert!(fingerprint(&path).is_none() && settled(&path).is_none());
     let before = f.reads(&f.raw);
     for _ in 0..3 {
-        f.verify(&f.members).unwrap();
-        f.in_full(&f.top, &f.members).unwrap();
+        let code = same_error(f.verify(&f.members), f.in_full(&f.top, &f.members));
+        assert_eq!(code, "artifact_integrity");
     }
     assert_eq!(f.reads(&f.raw), before + 6);
     assert!(!f.recorded(&f.raw));

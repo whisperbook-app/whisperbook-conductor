@@ -140,7 +140,7 @@ fn book(blocks: usize, edit: impl FnOnce(&mut Value, &mut Value)) -> Book {
         } else {
             reading_parts.push(vec![raw_texts.len(), raw_texts.len() + 1]);
             raw_texts.push(format!("Block {i} begins "));
-            raw_texts.push(format!("and ends here. "));
+            raw_texts.push("and ends here. ".to_string());
         }
     }
     let mut starts = vec![];
@@ -254,7 +254,8 @@ fn placements_and_errors_match_the_frozen_form() {
     }
     // An unknown raw block, source-map bytes that differ, duplicated raw ids (the first wins),
     // a map whose block id is not a string, and no source map while every block is direct.
-    let cases: Vec<Box<dyn Fn(&mut Value, &mut Value)>> = vec![
+    type Mutator = Box<dyn Fn(&mut Value, &mut Value)>;
+    let cases: Vec<Mutator> = vec![
         Box::new(|_, r| r["source_map"][3]["raw_block_id"] = json!("missing")),
         Box::new(|raw, _| raw["blocks"][2]["text"] = json!("Block 1 begxns ")),
         Box::new(|raw, _| {

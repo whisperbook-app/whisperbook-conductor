@@ -5,9 +5,15 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
+
+/// Maximum single-artifact byte length `Store::read` will buffer in memory.
+pub const MAX_ARTIFACT_BYTES: u64 = 512 * 1024 * 1024;
+
+static SERIAL: AtomicU64 = AtomicU64::new(0);
 #[path = "artifact_verification.rs"]
 mod verification;
 pub(crate) use verification::VerificationSession;
@@ -198,6 +204,15 @@ impl Store {
                 artifact.sha256.clone(),
             ));
         }
+        if artifact.byte_length > MAX_ARTIFACT_BYTES {
+            return Err(Error::domain(
+                "resource_exhausted",
+                format!(
+                    "artifact {} exceeds maximum size ({} > {})",
+                    artifact.sha256, artifact.byte_length, MAX_ARTIFACT_BYTES
+                ),
+            ));
+        }
         if let Some(log) = &self.reads {
             if let Ok(mut log) = log.0.lock() {
                 log.push(artifact.sha256.clone());
@@ -207,22 +222,84 @@ impl Store {
         READ_COUNTS.with(|counts| *counts.borrow_mut().entry(artifact.clone()).or_default() += 1);
         #[cfg(test)]
         count_store_read(&self.root, &artifact.sha256);
-        let bytes = fs::read(self.object(artifact))?;
+        let objects = self.root.join("objects");
+        let path = objects.join(&artifact.sha256);
+        let file = open_regular_object(&objects, &path)?;
+        let limit = artifact.byte_length.saturating_add(1);
+        let initial_cap = file.metadata()?.len().saturating_add(1).min(limit) as usize;
+        let mut bytes = Vec::with_capacity(initial_cap);
+        file.take(limit).read_to_end(&mut bytes)?;
         if bytes.len() as u64 != artifact.byte_length || digest(&bytes) != artifact.sha256 {
             return Err(Error::domain("artifact_integrity", artifact.sha256.clone()));
         }
         Ok(bytes)
     }
+    /// Stream-verify a non-JSON artifact's length and SHA-256 in O(1) memory without
+    /// buffering into RAM, so pinned binary `whisperbook.model_asset` files larger than
+    /// `MAX_ARTIFACT_BYTES` (e.g. multi-GiB GGUF weights) verify without OOM.
+    pub(crate) fn verify_bytes(
+        &self,
+        artifact: &ArtifactRef,
+        grants: &[ArtifactRef],
+    ) -> Result<()> {
+        artifact.validate()?;
+        if !grants.contains(artifact) {
+            return Err(Error::domain(
+                "artifact_not_granted",
+                artifact.sha256.clone(),
+            ));
+        }
+        if let Some(log) = &self.reads {
+            if let Ok(mut log) = log.0.lock() {
+                log.push(artifact.sha256.clone());
+            }
+        }
+        #[cfg(test)]
+        READ_COUNTS.with(|counts| *counts.borrow_mut().entry(artifact.clone()).or_default() += 1);
+        #[cfg(test)]
+        count_store_read(&self.root, &artifact.sha256);
+        let objects = self.root.join("objects");
+        let path = objects.join(&artifact.sha256);
+        let mut file = open_regular_object(&objects, &path)?;
+        let mut hasher = Sha256::new();
+        let mut total = 0u64;
+        let mut buf = [0u8; 64 * 1024];
+        let limit = artifact.byte_length.saturating_add(1);
+        let mut limited = (&mut file).take(limit);
+        loop {
+            match limited.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    hasher.update(&buf[..n]);
+                    total += n as u64;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(Error::Io(e)),
+            }
+        }
+        if total != artifact.byte_length || format!("{:x}", hasher.finalize()) != artifact.sha256 {
+            return Err(Error::domain("artifact_integrity", artifact.sha256.clone()));
+        }
+        Ok(())
+    }
     /// Whether the object file of `artifact` may exist: false only when it
-    /// is plainly not there (`NotFound`). Any other failure to examine it
-    /// (permission, I/O, a path component that is no directory) counts as
-    /// held, so that a read gives its error, as it always has.
+    /// is plainly not there (`NotFound`) inside a valid non-symlink `objects/`
+    /// directory. Any other failure to examine it (permission, I/O, symlinked
+    /// `objects/`, a path component that is no directory) counts as held, so
+    /// that a read gives its error, as it always has.
     pub(crate) fn holds(&self, artifact: &ArtifactRef) -> bool {
-        artifact.validate().is_ok()
-            && !matches!(
-                fs::symlink_metadata(self.object(artifact)),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound
-            )
+        if artifact.validate().is_err() {
+            return false;
+        }
+        match verify_objects_dir(&self.root.join("objects")) {
+            Ok(()) => {}
+            Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => return false,
+            Err(_) => return true,
+        }
+        !matches!(
+            fs::symlink_metadata(self.object(artifact)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        )
     }
     /// The one rule that lets a file go unread: `artifact` is a model file
     /// the phone does not hold, because a server runs Voice. It is accepted
@@ -288,6 +365,7 @@ impl Store {
         verified: &std::collections::BTreeSet<ArtifactRef>,
         allowed: impl FnMut(&ArtifactRef) -> bool,
     ) -> Option<Vec<(ArtifactRef, bool)>> {
+        verify_objects_dir(&self.root.join("objects")).ok()?;
         let members = process_verified::closure(&self.root, artifact, verified, allowed)?;
         for (member, file) in &members {
             if self.current(member) != Some(*file) {
@@ -361,7 +439,7 @@ impl Store {
         }
         let bytes = self.read(artifact, grants)?;
         if let Some(decoded::Hit::Decoded(value)) = decoded::get(artifact) {
-            return Ok(refs_in(&*value));
+            return Ok(refs_in(&value));
         }
         #[cfg(test)]
         SCAN_COUNTS.with(|counts| *counts.borrow_mut().entry(artifact.clone()).or_default() += 1);
@@ -415,56 +493,44 @@ impl Store {
             }
         }
         let objects = self.root.join("objects");
-        fs::create_dir_all(&objects)?;
-        let temp = objects.join(format!(
-            ".stream-{}-{}.tmp",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
-        let outcome = (|| {
-            let mut file = fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&temp)?;
-            let mut writer = HashWriter {
-                file: &mut file,
-                hash: sha2::Sha256::new(),
-                length: 0,
-            };
-            produce(&mut writer)?;
-            let reference = ArtifactRef {
-                schema_id: schema_id.into(),
-                schema_version: 1,
-                sha256: format!("{:x}", writer.hash.finalize()),
-                media_type: "application/json".into(),
-                byte_length: writer.length,
-            };
-            reference.validate()?;
-            file.sync_all()?;
-            let path = objects.join(&reference.sha256);
-            match publish_no_clobber(&temp, &path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let existing = fs::read(&path)?;
-                    if existing.len() as u64 != reference.byte_length
-                        || digest(&existing) != reference.sha256
-                    {
-                        return Err(Error::domain(
-                            "digest_collision",
-                            "existing projection bytes differ",
-                        ));
-                    }
-                }
-                Err(e) => return Err(e.into()),
+        ensure_objects_dir(&objects)?;
+        let temp = TempFile(temp_object_path(&objects, "stream"));
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temp.0)?;
+        let mut writer = HashWriter {
+            file: &mut file,
+            hash: sha2::Sha256::new(),
+            length: 0,
+        };
+        produce(&mut writer)?;
+        let reference = ArtifactRef {
+            schema_id: schema_id.into(),
+            schema_version: 1,
+            sha256: format!("{:x}", writer.hash.finalize()),
+            media_type: "application/json".into(),
+            byte_length: writer.length,
+        };
+        reference.validate()?;
+        file.sync_all()?;
+        let path = objects.join(&reference.sha256);
+        match publish_no_clobber(&temp.0, &path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                verify_existing_object_digest(
+                    &objects,
+                    &path,
+                    reference.byte_length,
+                    &reference.sha256,
+                    "existing projection bytes differ",
+                )?;
             }
-            fs::File::open(&objects)?.sync_all()?;
-            Ok(reference)
-        })();
-        let _ = fs::remove_file(temp);
-        outcome
+            Err(e) => return Err(e.into()),
+        }
+        drop(temp);
+        sync_objects_dir(&objects)?;
+        Ok(reference)
     }
     pub fn write(&self, artifact: &ArtifactRef, bytes: &[u8]) -> Result<()> {
         artifact.validate()?;
@@ -475,47 +541,33 @@ impl Store {
             ));
         }
         let objects = self.root.join("objects");
-        fs::create_dir_all(&objects)?;
+        ensure_objects_dir(&objects)?;
         let path = objects.join(&artifact.sha256);
-        if path.exists() {
-            if fs::read(path)? != bytes {
-                return Err(Error::domain("digest_collision", "existing object differs"));
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {
+                verify_existing_object_bytes(&objects, &path, bytes)?;
+                return Ok(());
             }
-            return Ok(());
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
         }
-        let temp = objects.join(format!(
-            ".{}-{}-{}.tmp",
-            artifact.sha256,
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
+        let temp = TempFile(temp_object_path(&objects, &artifact.sha256));
         let mut file = fs::OpenOptions::new()
             .create_new(true)
             .write(true)
-            .open(&temp)?;
+            .open(&temp.0)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         // Linking is atomic and never overwrites an existing digest.
-        match publish_no_clobber(&temp, &path) {
+        match publish_no_clobber(&temp.0, &path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if fs::read(&path)? != bytes {
-                    let _ = fs::remove_file(&temp);
-                    return Err(Error::domain("digest_collision", "existing object differs"));
-                }
+                verify_existing_object_bytes(&objects, &path, bytes)?;
             }
-            Err(e) => {
-                let _ = fs::remove_file(&temp);
-                return Err(e.into());
-            }
+            Err(e) => return Err(e.into()),
         }
-        if temp.exists() {
-            fs::remove_file(temp)?;
-        }
-        fs::File::open(objects)?.sync_all()?;
+        drop(temp);
+        sync_objects_dir(&objects)?;
         Ok(())
     }
     /// Verify every nested ArtifactRef against explicit grants and existing bytes.
@@ -533,7 +585,7 @@ impl Store {
             if r.media_type == "application/json" {
                 self.json(&r, grants)?;
             } else {
-                self.read(&r, grants)?;
+                self.verify_bytes(&r, grants)?;
             }
         }
         Ok(())
@@ -574,7 +626,7 @@ impl Store {
                     self.verify_granted_ref(child?, grants, seen, true)?;
                 }
             } else {
-                self.read(&r, grants)?;
+                self.verify_bytes(&r, grants)?;
             }
         }
         Ok(())
@@ -583,9 +635,10 @@ impl Store {
     /// is the explicit grant list a processor request needs for those inputs.
     pub fn closure(&self, roots: &[ArtifactRef]) -> Result<Vec<ArtifactRef>> {
         let mut out: Vec<ArtifactRef> = vec![];
+        let mut seen: std::collections::BTreeSet<ArtifactRef> = std::collections::BTreeSet::new();
         let mut queue: std::collections::VecDeque<ArtifactRef> = roots.iter().cloned().collect();
         while let Some(r) = queue.pop_front() {
-            if out.contains(&r) {
+            if !seen.insert(r.clone()) {
                 continue;
             }
             if r.media_type == "application/json" {
@@ -620,7 +673,7 @@ impl Store {
                     self.verify_ref(child?, grants, seen)?;
                 }
             } else {
-                self.read(&r, grants)?;
+                self.verify_bytes(&r, grants)?;
             }
         }
         Ok(())
@@ -682,6 +735,192 @@ pub(crate) fn owned_value_bytes(value: &Value) -> usize {
         }),
         _ => 0,
     })
+}
+
+struct TempFile(PathBuf);
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn temp_object_path(objects: &Path, prefix: &str) -> PathBuf {
+    let seq = SERIAL.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    objects.join(format!(
+        ".{prefix}-{}-{nanos}-{seq}.tmp",
+        std::process::id()
+    ))
+}
+
+#[cfg(unix)]
+fn open_objects_dir_unix(objects: &Path) -> Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(objects)
+        .map_err(|e| {
+            if e.raw_os_error() == Some(libc::ELOOP) {
+                Error::domain(
+                    "artifact_integrity",
+                    "objects directory must not be a symlink",
+                )
+            } else {
+                Error::Io(e)
+            }
+        })?;
+    if !dir.metadata()?.file_type().is_dir() {
+        return Err(Error::Io(std::io::Error::from_raw_os_error(libc::ENOTDIR)));
+    }
+    Ok(dir)
+}
+
+fn verify_objects_dir(objects: &Path) -> Result<()> {
+    let meta = fs::symlink_metadata(objects)?;
+    if meta.file_type().is_symlink() {
+        return Err(Error::domain(
+            "artifact_integrity",
+            "objects directory must not be a symlink",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        let _ = open_objects_dir_unix(objects)?;
+    }
+    #[cfg(not(unix))]
+    {
+        if !meta.file_type().is_dir() {
+            return Err(Error::Io(std::io::Error::other(
+                "objects path is not a directory",
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn ensure_objects_dir(objects: &Path) -> Result<()> {
+    match fs::symlink_metadata(objects) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(Error::domain(
+                    "artifact_integrity",
+                    "objects directory must not be a symlink",
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(objects)?;
+        }
+        Err(e) => return Err(e.into()),
+    }
+    verify_objects_dir(objects)
+}
+
+fn sync_objects_dir(objects: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        open_objects_dir_unix(objects)?.sync_all()?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        verify_objects_dir(objects)?;
+        fs::File::open(objects)?.sync_all()?;
+        Ok(())
+    }
+}
+
+fn open_regular_object(objects: &Path, path: &Path) -> Result<fs::File> {
+    verify_objects_dir(objects)?;
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.file_type().is_file() {
+        return Err(Error::domain(
+            "artifact_integrity",
+            "artifact object must be a regular file",
+        ));
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = opts.open(path).map_err(|e| {
+        #[cfg(unix)]
+        if e.raw_os_error() == Some(libc::ELOOP) {
+            return Error::domain(
+                "artifact_integrity",
+                "artifact object must not be a symlink",
+            );
+        }
+        Error::Io(e)
+    })?;
+    if !file.metadata()?.file_type().is_file() {
+        return Err(Error::domain(
+            "artifact_integrity",
+            "artifact object must be a regular file",
+        ));
+    }
+    Ok(file)
+}
+
+fn verify_existing_object_bytes(objects: &Path, path: &Path, expected: &[u8]) -> Result<()> {
+    let mut file = open_regular_object(objects, path)?;
+    let mut buf = [0u8; 64 * 1024];
+    let mut offset = 0usize;
+    let limit = (expected.len() as u64).saturating_add(1);
+    let mut limited = (&mut file).take(limit);
+    loop {
+        let n = match limited.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(Error::Io(e)),
+        };
+        let end = offset.saturating_add(n);
+        if end > expected.len() || buf[..n] != expected[offset..end] {
+            return Err(Error::domain("digest_collision", "existing object differs"));
+        }
+        offset = end;
+    }
+    if offset != expected.len() {
+        return Err(Error::domain("digest_collision", "existing object differs"));
+    }
+    Ok(())
+}
+
+fn verify_existing_object_digest(
+    objects: &Path,
+    path: &Path,
+    expected_len: u64,
+    expected_sha256: &str,
+    collision_message: &str,
+) -> Result<()> {
+    let mut file = open_regular_object(objects, path)?;
+    let mut hasher = Sha256::new();
+    let mut total = 0u64;
+    let mut buf = [0u8; 64 * 1024];
+    let limit = expected_len.saturating_add(1);
+    let mut limited = (&mut file).take(limit);
+    loop {
+        let n = match limited.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(Error::Io(e)),
+        };
+        hasher.update(&buf[..n]);
+        total += n as u64;
+    }
+    if total != expected_len || format!("{:x}", hasher.finalize()) != expected_sha256 {
+        return Err(Error::domain("digest_collision", collision_message));
+    }
+    Ok(())
 }
 
 #[cfg(not(target_os = "android"))]
@@ -937,6 +1176,194 @@ pub(crate) fn take_decode_counts() -> std::collections::BTreeMap<ArtifactRef, us
 #[cfg(test)]
 pub(crate) fn take_read_counts() -> std::collections::BTreeMap<ArtifactRef, usize> {
     READ_COUNTS.with(|counts| std::mem::take(&mut *counts.borrow_mut()))
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn bounded_read_rejects_oversized_on_disk_and_exceeding_max_artifact_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        let data = b"small payload";
+        let r = ArtifactRef {
+            schema_id: "whisperbook.source_bytes".into(),
+            schema_version: 1,
+            sha256: digest(data),
+            media_type: "application/octet-stream".into(),
+            byte_length: data.len() as u64,
+        };
+        store.write(&r, data).unwrap();
+        assert_eq!(store.read(&r, std::slice::from_ref(&r)).unwrap(), data);
+
+        // Overwrite object with a much larger payload than byte_length.
+        let bloated = vec![b'x'; 256 * 1024];
+        fs::write(store.root().join("objects").join(&r.sha256), &bloated).unwrap();
+        assert_eq!(
+            store.read(&r, std::slice::from_ref(&r)).unwrap_err().code(),
+            "artifact_integrity"
+        );
+
+        // Claimed byte_length above MAX_ARTIFACT_BYTES is rejected before reading.
+        let huge = ArtifactRef {
+            schema_id: "whisperbook.model_asset".into(),
+            schema_version: 1,
+            sha256: "a".repeat(64),
+            media_type: "application/octet-stream".into(),
+            byte_length: MAX_ARTIFACT_BYTES + 1,
+        };
+        assert_eq!(
+            store
+                .read(&huge, std::slice::from_ref(&huge))
+                .unwrap_err()
+                .code(),
+            "resource_exhausted"
+        );
+    }
+
+    #[test]
+    fn write_json_stream_verifies_existing_object_via_streaming_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        let payload = br#"{"schema_id":"whisperbook.source_snapshot","schema_version":1}"#;
+        let first = store
+            .write_json_stream("whisperbook.source_snapshot", |w| {
+                w.write_all(payload)?;
+                Ok(())
+            })
+            .unwrap();
+        // Writing identical bytes again succeeds via streaming collision check.
+        let second = store
+            .write_json_stream("whisperbook.source_snapshot", |w| {
+                w.write_all(payload)?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(first, second);
+
+        // Corrupt existing object (same length, then larger) -> digest_collision, no .tmp left.
+        let object_path = store.root().join("objects").join(&first.sha256);
+        fs::write(&object_path, vec![b'z'; payload.len()]).unwrap();
+        let err = store
+            .write_json_stream("whisperbook.source_snapshot", |w| {
+                w.write_all(payload)?;
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(err.code(), "digest_collision");
+
+        fs::write(&object_path, vec![b'z'; payload.len() + 1024]).unwrap();
+        let err = store
+            .write_json_stream("whisperbook.source_snapshot", |w| {
+                w.write_all(payload)?;
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(err.code(), "digest_collision");
+
+        let leftover_tmp = fs::read_dir(store.root().join("objects"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().ends_with(".tmp"));
+        assert!(!leftover_tmp, "temporary files must be cleaned up");
+    }
+
+    #[test]
+    fn closure_deduplicates_diamond_dependencies_in_bfs_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        let leaf = store
+            .write_json(&json!({"schema_id":"whisperbook.source_snapshot","schema_version":1}))
+            .unwrap();
+        let left = store
+            .write_json(&json!({"schema_id":"whisperbook.raw_book","schema_version":1,"a":leaf}))
+            .unwrap();
+        let right = store
+            .write_json(
+                &json!({"schema_id":"whisperbook.reading_book","schema_version":1,"b":leaf}),
+            )
+            .unwrap();
+        let root = store
+            .write_json(
+                &json!({"schema_id":"whisperbook.script","schema_version":1,"l":left,"r":right}),
+            )
+            .unwrap();
+        let closed = store.closure(&[root.clone(), root.clone()]).unwrap();
+        assert_eq!(closed, vec![root, left, right, leaf]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_objects_dir_symlink_object_and_non_regular_object() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("store"));
+        let data = b"legit bytes";
+        let r = ArtifactRef {
+            schema_id: "whisperbook.source_bytes".into(),
+            schema_version: 1,
+            sha256: digest(data),
+            media_type: "application/octet-stream".into(),
+            byte_length: data.len() as u64,
+        };
+        store.write(&r, data).unwrap();
+
+        // Replace object file with symlink pointing to an external file with identical bytes.
+        let external = dir.path().join("external");
+        fs::write(&external, data).unwrap();
+        let object_path = store.root().join("objects").join(&r.sha256);
+        fs::remove_file(&object_path).unwrap();
+        symlink(&external, &object_path).unwrap();
+
+        assert_eq!(
+            store.read(&r, std::slice::from_ref(&r)).unwrap_err().code(),
+            "artifact_integrity"
+        );
+        assert_eq!(
+            store.write(&r, data).unwrap_err().code(),
+            "artifact_integrity"
+        );
+
+        // Replace object with a directory (non-regular file).
+        fs::remove_file(&object_path).unwrap();
+        fs::create_dir(&object_path).unwrap();
+        assert_eq!(
+            store.read(&r, std::slice::from_ref(&r)).unwrap_err().code(),
+            "artifact_integrity"
+        );
+        fs::remove_dir(&object_path).unwrap();
+
+        // Replace objects/ itself with a symlink to another directory.
+        let real_objects = dir.path().join("real_objects");
+        fs::create_dir(&real_objects).unwrap();
+        fs::write(real_objects.join(&r.sha256), data).unwrap();
+        fs::remove_dir_all(store.root().join("objects")).unwrap();
+        symlink(&real_objects, store.root().join("objects")).unwrap();
+
+        assert_eq!(
+            store.read(&r, std::slice::from_ref(&r)).unwrap_err().code(),
+            "artifact_integrity"
+        );
+        assert_eq!(
+            store.write(&r, data).unwrap_err().code(),
+            "artifact_integrity"
+        );
+        assert_eq!(
+            store
+                .write_json_stream("whisperbook.source_snapshot", |w| {
+                    w.write_all(
+                        br#"{"schema_id":"whisperbook.source_snapshot","schema_version":1}"#,
+                    )?;
+                    Ok(())
+                })
+                .unwrap_err()
+                .code(),
+            "artifact_integrity"
+        );
+    }
 }
 
 #[cfg(test)]
