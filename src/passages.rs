@@ -62,12 +62,14 @@ fn find_split_point(text: &str, start: usize, min_pos: usize, cap: usize) -> usi
     let window = &text[start..cap];
     let min_rel = min_pos.saturating_sub(start);
 
-    // 1. Sentence boundary followed by whitespace (including French guillemets and ellipsis)
+    // 1. Sentence boundary followed by whitespace (including curly/straight closing quotes,
+    //    French guillemets, and ellipsis)
     if let Some(pos) = rfind_boundary(
         window,
         min_rel,
         &[
-            ". ", "! ", "? ", ".\n", "!\n", "?\n", "… ", "» ", ".\"", "!\"", "?\"",
+            ". ", "! ", "? ", ".\n", "!\n", "?\n", "… ", "» ", ".” ", "!” ", "?” ", ".”\n", "!”\n",
+            "?”\n", ".\" ", "!\" ", "?\" ", ".\"", "!\"", "?\"",
         ],
     ) {
         return start + pos;
@@ -264,5 +266,29 @@ mod tests {
         }
         assert_eq!(rebuilt, long);
         assert!(long[ranges[0].start..ranges[0].end].ends_with(". "));
+    }
+
+    #[test]
+    fn oversized_dialogue_splits_after_curly_closing_quote_not_mid_quote() {
+        let mut long = String::new();
+        for i in 0..90 {
+            long.push_str(&format!(
+                "“Watch the horizon closely, traveller number {i:02}, for shadows move fast.” "
+            ));
+        }
+        assert!(long.len() > MAX_SPAN_BYTES);
+        let ranges = split_oversized_range(
+            &long,
+            &TextRange {
+                start: 0,
+                end: long.len(),
+            },
+        );
+        assert!(ranges.len() >= 2);
+        assert!(
+            long[ranges[0].start..ranges[0].end].ends_with(".” "),
+            "expected split right after curly closing quote, got tail {:?}",
+            &long[ranges[0].end.saturating_sub(16)..ranges[0].end]
+        );
     }
 }

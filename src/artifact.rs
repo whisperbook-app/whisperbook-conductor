@@ -123,6 +123,7 @@ impl Store {
             max_object_bytes: MAX_ARTIFACT_BYTES as usize,
             max_reads: usize::MAX,
             max_stream_bytes: u64::MAX,
+            max_model_bytes: u64::MAX,
         };
         whisperbook_wire::Store::granted(&self.root, grants, limits)
     }

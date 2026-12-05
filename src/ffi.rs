@@ -445,8 +445,8 @@ mod tests {
             s
         };
         let caps: Value = serde_json::from_str(&caps_json).unwrap();
-        assert_eq!(caps["wire_version"], "2.0.0");
+        assert_eq!(caps["wire_version"], crate::artifact::WIRE_VERSION);
         assert_eq!(caps["adapter_id"], "whisperbook-conductor");
-        assert_eq!(caps["adapter_version"], "2.0.0");
+        assert_eq!(caps["adapter_version"], crate::protocol::ADAPTER_VERSION);
     }
 }

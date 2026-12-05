@@ -228,7 +228,7 @@ def main() -> None:
                 "execution_profile": {
                     "profile_id": "conductor-v2",
                     "adapter_id": "whisperbook-conductor",
-                    "adapter_version": "2.0.0",
+                    "adapter_version": "2.1.0",
                     "model_assets": [],
                     "semantic_settings": {},
                 },
@@ -256,7 +256,7 @@ def main() -> None:
         profile = {
             "profile_id": "voice-default",
             "adapter_id": "whisperbook-voice",
-            "adapter_version": "2.0.0",
+            "adapter_version": "2.1.0",
             "model_assets": [],
             "semantic_settings": {"engine": "kokoro", "encoding": "opus"},
         }

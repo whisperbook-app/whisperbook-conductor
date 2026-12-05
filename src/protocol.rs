@@ -18,7 +18,7 @@ use whisperbook_wire::{
 };
 
 pub const ADAPTER_ID: &str = "whisperbook-conductor";
-pub const ADAPTER_VERSION: &str = "2.0.0";
+pub const ADAPTER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const PROFILE_ID: &str = "conductor-v2";
 
 pub fn default_profile() -> ProfileEntry {

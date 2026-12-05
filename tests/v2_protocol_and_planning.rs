@@ -223,7 +223,7 @@ fn describe_advertises_v2_conductor_operations() {
     let caps = protocol::describe();
     assert_eq!(caps.wire_version, WIRE_VERSION);
     assert_eq!(caps.adapter_id, "whisperbook-conductor");
-    assert_eq!(caps.adapter_version, "2.0.0");
+    assert_eq!(caps.adapter_version, protocol::ADAPTER_VERSION);
     let ops: Vec<&str> = caps
         .operations
         .iter()

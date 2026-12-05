@@ -101,16 +101,7 @@ const KNOWN_OPERATIONS: [&str; 18] = [
 ];
 
 fn valid_v2_wire_version(version: &str) -> bool {
-    let mut parts = version.split('.');
-    match (parts.next(), parts.next(), parts.next(), parts.next()) {
-        (Some("2"), Some(minor), Some(patch), None) => {
-            !minor.is_empty()
-                && minor.bytes().all(|b| b.is_ascii_digit())
-                && !patch.is_empty()
-                && patch.bytes().all(|b| b.is_ascii_digit())
-        }
-        _ => false,
-    }
+    whisperbook_wire::is_compatible_wire_version(version)
 }
 
 impl Capabilities {
@@ -263,9 +254,9 @@ mod tests {
     #[test]
     fn matches_semantic_profile_ignoring_runtime_hints() {
         let caps = Capabilities::parse(&json!({
-            "wire_version": "2.0.0",
+            "wire_version": whisperbook_wire::WIRE_VERSION,
             "adapter_id": "whisperbook-voice",
-            "adapter_version": "2.0.0",
+            "adapter_version": "2.1.0",
             "transport": "in_process",
             "diagnostic": false,
             "operations": [{
@@ -279,7 +270,7 @@ mod tests {
                 "profiles": [{
                     "profile_id": "supertonic3-v2",
                     "adapter_id": "whisperbook-voice",
-                    "adapter_version": "2.0.0",
+                    "adapter_version": "2.1.0",
                     "model_assets": [],
                     "semantic_settings": {"encoding": "opus", "sample_rate": 44100},
                     "default_runtime_hints": {"num_threads": 2, "accelerator": "cpu"},
@@ -292,7 +283,7 @@ mod tests {
         let profile = json!({
             "profile_id": "supertonic3-v2",
             "adapter_id": "whisperbook-voice",
-            "adapter_version": "2.0.0",
+            "adapter_version": "2.1.0",
             "model_assets": [],
             "semantic_settings": {"encoding": "opus", "sample_rate": 44100},
             "runtime_hints": {"num_threads": 8, "accelerator": "npu"}
