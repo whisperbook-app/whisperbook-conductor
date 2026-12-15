@@ -74,12 +74,6 @@ pub(super) struct IdentityState {
     /// candidate id alone is only a name and never binds.
     #[serde(default)]
     pub bindings: BTreeMap<String, Binding>,
-    /// Durable, never published: what a database from before these rules
-    /// resolved by candidate id alone, pinned at upgrade to the analyses its
-    /// Scripts used then (`sha256 \u{1f} candidate_id` -> character), so no
-    /// line changes speaker on upgrade.
-    #[serde(default)]
-    pub inherited: BTreeMap<String, String>,
     /// Derived: `chapter \u{1f} candidate_id` -> the identity that candidate
     /// speaks as in that chapter's accepted Script (accepted or derived id).
     #[serde(default)]
@@ -109,7 +103,6 @@ impl IdentityState {
             && self.redirects.is_empty()
             && self.heard_narrator_voice_id.is_none()
             && self.bindings.is_empty()
-            && self.inherited.is_empty()
             && self.speakers.is_empty()
             && self.derived.is_empty()
             && self.proposals.is_empty()
@@ -275,7 +268,7 @@ struct ResolvedMentions {
 pub(super) struct Docs<'i, 'a> {
     inputs: RefCell<&'i mut AnchorInputs<'a>>,
     /// The accepted reading held in state, indexed once: (digest, index).
-    accepted: RefCell<Option<(String, Arc<IndexedJson<'static>>)>>,
+    accepted: RefCell<Option<(String, Arc<IndexedJson>)>>,
     candidates: RefCell<HashMap<String, Rc<HashMap<String, usize>>>>,
     binds: RefCell<HashMap<String, bool>>,
     resolved: RefCell<HashMap<String, ResolvedMentions>>,
@@ -290,7 +283,7 @@ impl<'i, 'a> Docs<'i, 'a> {
             resolved: RefCell::default(),
         }
     }
-    pub fn json(&self, r: &ArtifactRef) -> Result<Arc<IndexedJson<'_>>> {
+    pub fn json(&self, r: &ArtifactRef) -> Result<Arc<IndexedJson>> {
         self.inputs.borrow_mut().json(r)
     }
     /// A verified UTF-8 artifact; `code` and `message` name the failure when
@@ -298,22 +291,13 @@ impl<'i, 'a> Docs<'i, 'a> {
     pub fn text(&self, r: &ArtifactRef, code: &str, message: &str) -> Result<Arc<String>> {
         self.inputs.borrow_mut().text(r, code, message)
     }
-    /// The accepted reading the authority holds in state. Version-2 evidence
-    /// names a chapter slice of it and no reading_book artifact, so it is
-    /// copied and indexed once per pass, not once per mention, and never
-    /// stands in for an artifact that evidence names in the store.
-    fn accepted_reading(
-        &self,
-        reference: &ArtifactRef,
-        current: &Value,
-    ) -> Arc<IndexedJson<'static>> {
+    /// The accepted reading the authority holds in state.
+    fn accepted_reading(&self, reference: &ArtifactRef, current: &Value) -> Arc<IndexedJson> {
         let mut accepted = self.accepted.borrow_mut();
         match &*accepted {
             Some((sha, reading)) if *sha == reference.sha256 => reading.clone(),
             _ => {
-                let reading = Arc::new(IndexedJson::new(crate::artifact::VerifiedJson::Shared(
-                    Arc::new(current.clone()),
-                )));
+                let reading = Arc::new(IndexedJson::new(Arc::new(current.clone())));
                 *accepted = Some((reference.sha256.clone(), reading.clone()));
                 reading
             }
@@ -738,7 +722,6 @@ pub(super) fn explicit_binding(
         .bindings
         .get(&k)
         .map(|b| &b.logical_character_id)
-        .or_else(|| s.identity.inherited.get(&k))
         .map(|id| resolve(s, id))
         .filter(|id| s.characters.contains_key(id))
 }
@@ -850,114 +833,6 @@ pub(super) fn covered(s: &BookState, u: &Utterance, kind: &str) -> bool {
     })
 }
 
-/// A command of the identity rules sent to a book that is not switched.
-pub(super) fn not_switched(what: &str) -> Error {
-    Error::domain(
-        "unsupported_character_identity",
-        format!(
-            "{what} needs a book switched by enable_character_identity; this book is not switched"
-        ),
-    )
-}
-
-/// Switch a book to the identity rules, converting the cast it has accepted
-/// by candidate id (docs/conductor-api.md#character-identity, Conversion):
-/// - every accepted character gets a register entry under its own id. Its
-///   aliases stay the host's labels and its anchors stay published; they are
-///   what recognises it. It is heard when one of its lines has heard
-///   evidence, and then keeps the voice of its first heard line unless the
-///   listener chose one; every heard line remembers its speaker;
-/// - every binding of the by-id map becomes the explicit binding of that
-///   candidate of the analysis it was accepted from. A candidate of another
-///   analysis with the same id is no longer that character by its id;
-/// - the narrator keeps the voice of its first heard line.
-///
-/// Nothing else is stored: the caller recomputes the derived view. I4 refuses
-/// a new id for a candidate whose lines hold an accepted character, so a cast
-/// in which the anchors of one accepted character hold those of another is
-/// refused as a whole, before anything is written.
-pub(super) fn convert(s: &mut BookState, store: Option<&Store>) -> Result<()> {
-    let accepted = s
-        .characters
-        .values()
-        .filter(|c| !NOT_CHARACTERS.contains(&c.logical_character_id.as_str()))
-        .filter(|c| !c.anchors.is_empty())
-        .collect::<Vec<_>>();
-    if let Some(reading) = (accepted.len() > 1).then(|| s.reading_tree()).flatten() {
-        let mut inputs = AnchorInputs::seeded(super::store_required(store)?, None);
-        let docs = Docs::new(&mut inputs);
-        let placer = Placer::new(&reading, &docs)?;
-        let lines = accepted
-            .iter()
-            .map(|c| c.anchors.iter().map(|a| placer.anchor(a)).collect())
-            .collect::<Vec<Vec<Line>>>();
-        for (i, first) in lines.iter().enumerate() {
-            for (j, second) in lines.iter().enumerate().skip(i + 1) {
-                if identity::overlap(first, second).holds() {
-                    return Err(Error::domain(
-                        "cast_not_convertible",
-                        format!(
-                            "the anchors of {} hold those of {}",
-                            accepted[i].logical_character_id, accepted[j].logical_character_id
-                        ),
-                    ));
-                }
-            }
-        }
-    }
-    commit_accepted(s);
-    pair_bindings(s);
-    keep_narrator_voice(s);
-    s.identity.version = IDENTITY_VERSION;
-    s.identity.stale = true;
-    s.character_identity = true;
-    Ok(())
-}
-
-/// Bring the identity state of a switched book up to date. Conversion writes
-/// the current version, so this only acts on a state written before it:
-/// - Version 0: every accepted character gets a register entry (accepted
-///   explicitly, heard when one of its lines has heard evidence, its heard
-///   voice frozen at the current voice of its first heard line), and every
-///   heard line remembers its speaker.
-/// - Versions 0 and 1 bound candidates by id alone: each binding becomes a
-///   binding of that candidate of the analysis it was accepted from, and each
-///   Script line that resolved through an id-only binding to another analysis
-///   keeps that speaker through an unpublished inherited binding. This needs
-///   the store; without one the migration waits for a command that has it.
-pub(super) fn migrate(s: &mut BookState, store: Option<&Store>) -> Result<()> {
-    if s.identity.version >= IDENTITY_VERSION {
-        return Ok(());
-    }
-    let Some(store) = store else {
-        return Ok(());
-    };
-    if s.identity.version < 2 {
-        if s.identity.version == 0 {
-            commit_accepted(s);
-        }
-        pair_bindings(s);
-        inherit_bindings(s, store);
-    }
-    // Version 3: the narrator keeps the voice of the first heard line read in it.
-    keep_narrator_voice(s);
-    s.identity.version = IDENTITY_VERSION;
-    s.identity.stale = true;
-    Ok(())
-}
-/// The narrator keeps the voice of the first heard line read in it, unless
-/// the listener chose one.
-fn keep_narrator_voice(s: &mut BookState) {
-    if s.identity.heard_narrator_voice_id.is_none() && !voice_chosen(s, "narrator") {
-        s.identity.heard_narrator_voice_id = s
-            .utterances
-            .iter()
-            .find(|u| {
-                in_narrator_voice(s, &u.logical_character_id) && heard(u) && !covered(s, u, "voice")
-            })
-            .map(|u| u.voice_id.clone());
-    }
-}
 /// The listener set this speaker's voice.
 pub(super) fn voice_chosen(s: &BookState, id: &str) -> bool {
     s.characters.get(id).is_some_and(|c| c.voice_id.is_some())
@@ -966,80 +841,6 @@ pub(super) fn voice_chosen(s: &BookState, id: &str) -> bool {
 /// and unattributed ones while `unknown` has no voice of its own.
 pub(super) fn in_narrator_voice(s: &BookState, speaker: &str) -> bool {
     speaker == "narrator" || (speaker == "unknown" && !voice_chosen(s, "unknown"))
-}
-/// A register entry for every accepted character that has none, and the
-/// speaker of every heard line.
-fn commit_accepted(s: &mut BookState) {
-    for (id, c) in &s.characters {
-        if NOT_CHARACTERS.contains(&id.as_str()) || s.identity.register.contains_key(id) {
-            continue;
-        }
-        let first = s
-            .utterances
-            .iter()
-            .find(|u| &u.logical_character_id == id && heard(u));
-        s.identity.register.insert(
-            id.clone(),
-            RegisterEntry {
-                committed_by: "accepted".into(),
-                heard: first.is_some(),
-                heard_voice_id: first
-                    .filter(|_| c.voice_id.is_none())
-                    .map(|u| u.voice_id.clone()),
-                ..RegisterEntry::default()
-            },
-        );
-    }
-    for u in &s.utterances {
-        if heard(u)
-            && !NOT_CHARACTERS.contains(&u.logical_character_id.as_str())
-            && s.characters.contains_key(&u.logical_character_id)
-            && !covered(s, u, "speaker")
-        {
-            s.identity
-                .heard_speakers
-                .entry(u.logical_utterance_id.clone())
-                .or_insert_with(|| u.logical_character_id.clone());
-        }
-    }
-}
-/// Each binding of the by-id map as the binding of that candidate of the
-/// analysis it was accepted from.
-fn pair_bindings(s: &mut BookState) {
-    for (candidate, id) in &s.candidate_bindings {
-        if let Some(artifact) = s.candidate_proposals.get(candidate) {
-            s.identity
-                .bindings
-                .entry(binding_key(artifact, candidate))
-                .or_insert_with(|| Binding {
-                    cast_candidates: artifact.clone(),
-                    candidate_id: candidate.clone(),
-                    logical_character_id: id.clone(),
-                });
-        }
-    }
-}
-/// Script lines that resolved through an id-only binding to another analysis
-/// than the one it was accepted from keep that speaker, unpublished.
-fn inherit_bindings(s: &mut BookState, store: &Store) {
-    let mut inputs = AnchorInputs::seeded(store, None);
-    let docs = Docs::new(&mut inputs);
-    for script in s.scripts.values() {
-        let Some(artifact) = script_candidates(script, &docs) else {
-            continue;
-        };
-        for item in script["utterances"].as_array().into_iter().flatten() {
-            let Some(candidate) = item["candidate_id"].as_str() else {
-                continue;
-            };
-            let k = binding_key(&artifact, candidate);
-            if let Some(id) = s.candidate_bindings.get(candidate) {
-                if !s.identity.bindings.contains_key(&k) {
-                    s.identity.inherited.insert(k, id.clone());
-                }
-            }
-        }
-    }
 }
 
 /// Recompute the derived view if one of its inputs changed.
@@ -1060,15 +861,28 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
         s.identity.proposals.clear();
         return Ok(());
     };
-    let mut inputs = AnchorInputs::seeded(store, None);
+    let mut inputs = AnchorInputs::new(store);
     let docs = Docs::new(&mut inputs);
     let placer = Placer::new(&reading, &docs)?;
     let mut anchors_by_span: HashMap<Span, Anchor> = HashMap::new();
 
-    // Candidates as the accepted Scripts use them: each chapter's Script names
-    // candidates of one cast_candidates artifact, its latest analysis.
+    // Unified v2 book model: collect candidates across both whole-chapter scripts
+    // and active window fragments (ADR 0022).
     let mut uses: BTreeMap<(String, String), (ArtifactRef, BTreeSet<String>)> = BTreeMap::new();
+    let mut chapter_scripts: Vec<(&str, &Value)> = Vec::new();
     for (chapter, script) in &s.scripts {
+        chapter_scripts.push((chapter.as_str(), script));
+    }
+    if let Some(w) = &s.windows {
+        for (chapter, ch) in &w.chapters {
+            if ch.active {
+                for frag in ch.fragments.values() {
+                    chapter_scripts.push((chapter.as_str(), &frag.base));
+                }
+            }
+        }
+    }
+    for (chapter, script) in &chapter_scripts {
         let Some(artifact) = script_candidates(script, &docs) else {
             continue;
         };
@@ -1079,7 +893,7 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
                 uses.entry((artifact.sha256.clone(), candidate.to_owned()))
                     .or_insert_with(|| (artifact.clone(), BTreeSet::new()))
                     .1
-                    .insert(chapter.clone());
+                    .insert((*chapter).to_owned());
             }
         }
     }
@@ -1285,18 +1099,20 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
         }
     }
     for chapter in &placer.order.chapters {
-        let Some(script) = s.scripts.get(chapter) else {
-            continue;
-        };
-        for item in script["utterances"].as_array().into_iter().flatten() {
-            let Some(id) = item["candidate_id"]
-                .as_str()
-                .and_then(|c| speakers.get(&speaker_key(chapter, c)))
-            else {
+        for &(ch, script) in &chapter_scripts {
+            if ch != chapter.as_str() {
                 continue;
-            };
-            if let Some(d) = derived.get_mut(id).filter(|d| d.voice_id.is_none()) {
-                d.voice_id = item["voice_id"].as_str().map(str::to_owned);
+            }
+            for item in script["utterances"].as_array().into_iter().flatten() {
+                let Some(id) = item["candidate_id"]
+                    .as_str()
+                    .and_then(|c| speakers.get(&speaker_key(chapter, c)))
+                else {
+                    continue;
+                };
+                if let Some(d) = derived.get_mut(id).filter(|d| d.voice_id.is_none()) {
+                    d.voice_id = item["voice_id"].as_str().map(str::to_owned);
+                }
             }
         }
     }
@@ -1466,7 +1282,7 @@ pub(super) fn refresh(s: &mut BookState, store: &Store) -> Result<()> {
     }
     if published {
         s.cast_revision += 1;
-        store.write_json(&super::cast_snapshot(s))?;
+        s.cast_snapshot_ref = Some(store.write_json(&super::cast_snapshot(s))?);
     }
     Ok(())
 }
@@ -1820,7 +1636,7 @@ pub(super) fn promote(s: &mut BookState, id: &str, reason: &str, store: &Store) 
     let reading = s
         .reading_tree()
         .ok_or_else(|| Error::domain("reading_required", "accept a reading first"))?;
-    let mut inputs = AnchorInputs::seeded(store, None);
+    let mut inputs = AnchorInputs::new(store);
     let docs = Docs::new(&mut inputs);
     let placer = Placer::new(&reading, &docs)?;
     let reached = horizon(s, &placer.order);
@@ -1895,7 +1711,7 @@ pub(super) fn promote(s: &mut BookState, id: &str, reason: &str, store: &Store) 
     s.identity.derived.remove(id);
     s.cast_revision += 1;
     s.identity.stale = true;
-    store.write_json(&super::cast_snapshot(s))?;
+    s.cast_snapshot_ref = Some(store.write_json(&super::cast_snapshot(s))?);
     Ok(())
 }
 
@@ -2152,7 +1968,9 @@ fn publish_heard(
     if publish_batched(s, end) {
         s.cast_revision += 1;
         if let Some(store) = store {
-            store.write_json(&super::cast_snapshot(s))?;
+            s.cast_snapshot_ref = Some(store.write_json(&super::cast_snapshot(s))?);
+        } else {
+            s.cast_snapshot_ref = Some(crate::artifact::reference(&super::cast_snapshot(s))?);
         }
     }
     Ok(())
@@ -2196,11 +2014,6 @@ pub(super) fn merge(s: &mut BookState, from: &str, into: &str) {
     for b in s.identity.bindings.values_mut() {
         if b.logical_character_id == from {
             b.logical_character_id = into.to_owned();
-        }
-    }
-    for id in s.identity.inherited.values_mut() {
-        if id == from {
-            *id = into.to_owned();
         }
     }
     for r in &mut s.identity.redirects {
@@ -2380,7 +2193,7 @@ mod tests {
         let anchor = |start: usize, quote: &str| Anchor {
             source_snapshot: ArtifactRef {
                 schema_id: "whisperbook.source_snapshot".into(),
-                schema_version: 1,
+                schema_version: 2,
                 sha256: "0".repeat(64),
                 media_type: "application/json".into(),
                 byte_length: 1,

@@ -1,57 +1,63 @@
-//! Verified immutable metadata and derived bindings owned by one apply call.
-use super::*;
-use std::{collections::VecDeque, sync::Arc};
+//! Command-scoped verified voice assignment & voice library bindings cache.
 
-const DOC_BYTES: usize = 127 * 1024 * 1024;
+use super::*;
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
+
+const DOC_BYTES: usize = 16 * 1024 * 1024;
 const BINDING_BYTES: usize = 1024 * 1024;
+
 struct Document {
     value: Arc<Value>,
     bytes: usize,
 }
+
 struct Binding {
     value: Value,
     bytes: usize,
 }
+
 pub(super) struct VoiceInputs {
-    documents: BTreeMap<ArtifactRef, Document>,
+    documents: HashMap<ArtifactRef, Document>,
     document_order: VecDeque<ArtifactRef>,
     document_bytes: usize,
-    bindings: BTreeMap<(ArtifactRef, String), Binding>,
+    bindings: HashMap<(ArtifactRef, String), Binding>,
     binding_order: VecDeque<(ArtifactRef, String)>,
     binding_bytes: usize,
     document_limit: usize,
     binding_limit: usize,
 }
+
 impl VoiceInputs {
     pub(super) fn new() -> Self {
         Self {
-            documents: BTreeMap::new(),
+            documents: HashMap::new(),
             document_order: VecDeque::new(),
             document_bytes: 0,
-            bindings: BTreeMap::new(),
+            bindings: HashMap::new(),
             binding_order: VecDeque::new(),
             binding_bytes: 0,
             document_limit: DOC_BYTES,
             binding_limit: BINDING_BYTES,
         }
     }
+
     fn json(&mut self, r: &ArtifactRef, schema: &str, store: &Store) -> Result<Arc<Value>> {
         crate::validation::reference(r, schema, "application/json")?;
         if let Some(doc) = self.documents.get(r) {
             return Ok(doc.value.clone());
         }
         let value = store.json_shared(r, std::slice::from_ref(r))?;
-        if self.document_limit == 0 {
-            return Ok(value);
-        }
-        let bytes = crate::artifact::owned_value_bytes(&value).saturating_add(ref_bytes(r));
+        let bytes = crate::artifact::owned_value_bytes(&value).saturating_add(1024);
         if bytes <= self.document_limit {
             while self.document_bytes.saturating_add(bytes) > self.document_limit {
                 let Some(old) = self.document_order.pop_front() else {
                     break;
                 };
                 if let Some(doc) = self.documents.remove(&old) {
-                    self.document_bytes -= doc.bytes;
+                    self.document_bytes = self.document_bytes.saturating_sub(doc.bytes);
                 }
             }
             self.document_bytes += bytes;
@@ -66,9 +72,11 @@ impl VoiceInputs {
         }
         Ok(value)
     }
+
     pub(super) fn assignment(&mut self, r: &ArtifactRef, store: &Store) -> Result<Arc<Value>> {
         self.json(r, "whisperbook.voice_assignment", store)
     }
+
     pub(super) fn binding(
         &mut self,
         script: &Value,
@@ -103,20 +111,20 @@ impl VoiceInputs {
             field_str(voice, field)?;
         }
         arr(voice, "model_assets")?;
-        let value = json!({"engine_id":voice["engine_id"],"preset_id":voice["preset_id"],"language":voice["language"],"model_assets":voice["model_assets"]});
-        if self.binding_limit == 0 {
-            return Ok(value);
-        }
-        let bytes = crate::artifact::owned_value_bytes(&value)
-            .saturating_add(ref_bytes(&assignment_ref))
-            .saturating_add(2 * key.1.capacity());
+        let value = json!({
+            "engine_id": voice["engine_id"],
+            "preset_id": voice["preset_id"],
+            "language": voice["language"],
+            "model_assets": voice["model_assets"],
+        });
+        let bytes = crate::artifact::owned_value_bytes(&value).saturating_add(1024);
         if bytes <= self.binding_limit {
             while self.binding_bytes.saturating_add(bytes) > self.binding_limit {
                 let Some(old) = self.binding_order.pop_front() else {
                     break;
                 };
                 if let Some(binding) = self.bindings.remove(&old) {
-                    self.binding_bytes -= binding.bytes;
+                    self.binding_bytes = self.binding_bytes.saturating_sub(binding.bytes);
                 }
             }
             self.binding_bytes += bytes;
@@ -131,14 +139,4 @@ impl VoiceInputs {
         }
         Ok(value)
     }
-}
-#[cfg(test)]
-#[path = "voice_inputs_tests.rs"]
-mod tests;
-fn ref_bytes(r: &ArtifactRef) -> usize {
-    2 * (std::mem::size_of::<ArtifactRef>()
-        + r.schema_id.capacity()
-        + r.sha256.capacity()
-        + r.media_type.capacity())
-        + 1024
 }

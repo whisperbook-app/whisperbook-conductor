@@ -1,353 +1,441 @@
-//! Pure semantic planning: no processors, stores, clocks or model assumptions.
-use crate::{artifact::ArtifactRef, Error, Result};
+//! Pure chapter script planner for Contracts v2.0.
+//!
+//! Produces v2 `whisperbook.script` artifacts with:
+//! - native per-block & inline language splitting,
+//! - unmerged utterance 0 (for <5s TTFA) + 400-byte merging + 4096-byte auto-split,
+//! - context-aware `pause_after_ms` (ADR 0025: 150 / 250 / 450 / 800 / 850 / 1000 ms),
+//! - optional `pronunciations` attachment,
+//! - chapter-local block indexing (`O(chapter_blocks)`).
+
+use crate::{
+    artifact::{key, ArtifactRef, ARTIFACT_SCHEMA_VERSION},
+    language::{block_runs, split_by_language},
+    passages::{merge_pieces, split_oversized_range, MergedPassage, SpanPiece},
+    Error, Result,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-// Window planning (src/window_plan.rs) yields the sequence of `plan_with` and
-// reaches the pure slice and language rules through this module alone.
-pub use crate::{
-    analysis::slice_binds,
-    language::{block_runs, split_by_language, LanguageRun},
-};
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TextRange {
     pub start: usize,
     pub end: usize,
 }
+
 impl TextRange {
     pub fn slice<'a>(&self, text: &'a str) -> Result<&'a str> {
-        text.get(self.start..self.end).ok_or_else(|| {
-            Error::domain(
+        if self.start > self.end
+            || self.end > text.len()
+            || !text.is_char_boundary(self.start)
+            || !text.is_char_boundary(self.end)
+        {
+            return Err(Error::domain(
                 "invalid_range",
-                "range must be ordered UTF-8 byte boundaries",
-            )
-        })
-    }
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PlanPayload {
-    pub reading_book: ArtifactRef,
-    pub segmentation: ArtifactRef,
-    pub attribution: ArtifactRef,
-    pub voice_assignment: ArtifactRef,
-    #[serde(default)]
-    pub accepted_cast: Option<ArtifactRef>,
-    #[serde(default)]
-    pub pronunciations: Option<ArtifactRef>,
-    #[serde(default)]
-    pub constraints: Option<ArtifactRef>,
-    #[serde(default)]
-    pub context: Option<Vec<ArtifactRef>>,
-}
-fn array<'a>(v: &'a Value, field: &str) -> Result<&'a Vec<Value>> {
-    v[field]
-        .as_array()
-        .ok_or_else(|| Error::domain("invalid_artifact", format!("missing {field} array")))
-}
-fn string<'a>(v: &'a Value, field: &str) -> Result<&'a str> {
-    v[field]
-        .as_str()
-        .ok_or_else(|| Error::domain("invalid_artifact", format!("missing {field} string")))
-}
-/// Negotiated conductor.plan semantics, from the request's required features.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PlanFeatures {
-    /// `cast.chapter_slice.v1`: accept version-2 segmentation and attribution.
-    pub chapter_slice: bool,
-    /// `reading.block_language.v1`: accept reading_book v2, emit Script v2.
-    pub block_language: bool,
-    /// `conductor.passages.v1`: one utterance per passage (src/passages.rs).
-    pub passages: bool,
-}
-impl PlanFeatures {
-    pub fn from_required(features: &[String]) -> Self {
-        let has = |token: &str| features.iter().any(|f| f == token);
-        Self {
-            chapter_slice: has(crate::analysis::CHAPTER_SLICE_FEATURE),
-            block_language: has(crate::language::BLOCK_LANGUAGE_FEATURE),
-            passages: has(crate::passages::PASSAGES_FEATURE),
-        }
-    }
-}
-/// One span, or one language part of a span, before rows are grouped into passages.
-struct Planned<'a> {
-    position: usize,
-    span_id: &'a str,
-    block: &'a str,
-    range: TextRange,
-    kind: &'a str,
-    candidate: Option<&'a str>,
-    voice: &'a str,
-    pause: u32,
-    language: Option<String>,
-}
-impl Planned<'_> {
-    fn row(&self) -> crate::passages::Row<'_> {
-        crate::passages::Row {
-            position: self.position,
-            range: &self.range,
-            kind: self.kind,
-            candidate: self.candidate,
-            voice: self.voice,
-            language: self.language.as_deref(),
-        }
-    }
-}
-/// Version-1 planning, exactly as before any feature existed.
-pub fn plan(
-    payload: &PlanPayload,
-    reading: &Value,
-    segmentation: &Value,
-    attribution: &Value,
-    voices: &Value,
-) -> Result<Value> {
-    plan_with(
-        payload,
-        reading,
-        segmentation,
-        attribution,
-        voices,
-        PlanFeatures::default(),
-    )
-}
-pub fn plan_with(
-    payload: &PlanPayload,
-    reading: &Value,
-    segmentation: &Value,
-    attribution: &Value,
-    voices: &Value,
-    features: PlanFeatures,
-) -> Result<Value> {
-    for (doc, name, v2) in [
-        (reading, "reading_book", features.block_language),
-        (segmentation, "segmentation", features.chapter_slice),
-        (attribution, "attribution", features.chapter_slice),
-        (voices, "voice_assignment", false),
-    ] {
-        if doc["schema_id"] != format!("whisperbook.{name}")
-            || !(doc["schema_version"] == 1 || v2 && doc["schema_version"] == 2)
-        {
-            return Err(Error::domain(
-                "invalid_artifact",
-                format!("expected {name} v1"),
+                format!(
+                    "range {}..{} invalid for text length {}",
+                    self.start,
+                    self.end,
+                    text.len()
+                ),
             ));
         }
+        Ok(&text[self.start..self.end])
     }
-    let check_ref = |doc: &Value, field: &str, expected: &ArtifactRef| -> Result<()> {
-        if doc[field] != serde_json::to_value(expected)? {
-            return Err(Error::domain(
-                "dependency_mismatch",
-                format!("{field} does not bind requested artifact"),
-            ));
-        }
-        Ok(())
+}
+
+/// Context-aware pause duration after an utterance (ADR 0025).
+/// - Rapid dialogue turn (two distinct character speakers in same block): `150 ms`
+/// - Same-block narration/dialogue continuation: `250 ms`
+/// - Paragraph break (different block): `450 ms`
+/// - Blockquote / verse paragraph transition: `800 ms`
+/// - Heading transition (after or before heading): `850 ms`
+/// - Scene break divider (`***`, `---`) or end of chapter: `1000 ms`
+pub fn compute_pause_after_ms(curr: &MergedPassage, next: Option<&MergedPassage>) -> u64 {
+    let trimmed = curr.text.trim();
+    if is_scene_break(trimmed) {
+        return 1000;
+    }
+    let Some(next) = next else {
+        return 1000;
     };
-    // Version 1 binds the whole reading_book; version 2 binds the chapter slice,
-    // which must be exactly the projection of this reading_book's chapter.
-    let check_basis = |doc: &Value| -> Result<()> {
-        if doc["schema_version"] != 2 {
-            return check_ref(doc, "reading_book", &payload.reading_book);
-        }
-        if doc.get("reading_book").is_some()
-            || !crate::analysis::slice_binds(
-                reading,
-                string(segmentation, "chapter_id")?,
-                &doc["chapter_slice"],
-            )?
+    if curr.block_role == "heading" || next.block_role == "heading" {
+        return 850;
+    }
+    if curr.block_id != next.block_id {
+        if matches!(curr.block_role.as_str(), "blockquote" | "verse")
+            || matches!(next.block_role.as_str(), "blockquote" | "verse")
         {
-            return Err(Error::domain(
-                "stale_analysis",
-                "chapter_slice is not the projection of this reading_book's chapter",
-            ));
+            return 800;
         }
-        Ok(())
-    };
-    check_basis(segmentation)?;
-    check_basis(attribution)?;
-    check_ref(attribution, "segmentation", &payload.segmentation)?;
-    if attribution["cast_candidates"] != voices["cast_candidates"] {
+        return 450;
+    }
+    // Same block: rapid dialogue turn vs narration/dialogue transition.
+    if curr.speaker_kind == "candidate"
+        && next.speaker_kind == "candidate"
+        && curr.candidate_id != next.candidate_id
+    {
+        return 150;
+    }
+    250
+}
+
+fn is_scene_break(trimmed: &str) -> bool {
+    !trimmed.is_empty()
+        && trimmed
+            .chars()
+            .all(|c| matches!(c, '*' | '-' | '—' | '–' | '~' | '#' | ' ' | '\t'))
+        && trimmed.chars().any(|c| !c.is_whitespace())
+}
+
+pub struct PlanInput<'a> {
+    pub reading_ref: &'a ArtifactRef,
+    pub reading: &'a Value,
+    pub segmentation_ref: &'a ArtifactRef,
+    pub segmentation: &'a Value,
+    pub attribution_ref: &'a ArtifactRef,
+    pub attribution: &'a Value,
+    pub voice_assignment_ref: &'a ArtifactRef,
+    pub voice_assignment: &'a Value,
+    pub accepted_cast: Option<&'a Value>,
+    pub pronunciations_ref: Option<&'a ArtifactRef>,
+    pub constraints: Option<&'a Value>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlannedChapter {
+    pub chapter_id: String,
+    pub utterances: Vec<Value>,
+}
+
+/// Plan the complete canonical v2 utterance sequence of one chapter.
+pub fn plan_chapter(input: &PlanInput<'_>) -> Result<PlannedChapter> {
+    let chapter_id = str_field(input.segmentation, "chapter_id")?;
+    let book_lang = str_field(input.reading, "language")?;
+
+    // Check attribution binds the segmentation and voice_assignment binds cast_candidates.
+    let attr_seg: ArtifactRef = serde_json::from_value(input.attribution["segmentation"].clone())?;
+    if &attr_seg != input.segmentation_ref {
         return Err(Error::domain(
             "dependency_mismatch",
-            "cast proposal differs",
+            "attribution does not reference segmentation",
         ));
     }
-    let chapter_id = string(segmentation, "chapter_id")?;
-    let chapter = array(reading, "chapters")?
+    let attr_cast: ArtifactRef =
+        serde_json::from_value(input.attribution["cast_candidates"].clone())?;
+    let va_cast: ArtifactRef =
+        serde_json::from_value(input.voice_assignment["cast_candidates"].clone())?;
+    if attr_cast != va_cast {
+        return Err(Error::domain(
+            "dependency_mismatch",
+            "voice_assignment does not bind attribution cast_candidates",
+        ));
+    }
+
+    // Chapter-local block lookup: index only blocks listed by the target chapter.
+    let chapter = arr_field(input.reading, "chapters")?
         .iter()
         .find(|c| c["chapter_id"] == chapter_id)
-        .ok_or_else(|| Error::domain("invalid_artifact", "chapter not present in reading book"))?;
-    let order: BTreeMap<String, usize> = array(chapter, "block_ids")?
+        .ok_or_else(|| Error::domain("unknown_chapter", format!("missing chapter {chapter_id}")))?;
+    let chapter_block_ids: Vec<&str> = arr_field(chapter, "block_ids")?
         .iter()
-        .enumerate()
-        .map(|(i, b)| {
-            b.as_str()
-                .map(|s| (s.into(), i))
+        .map(|v| {
+            v.as_str()
                 .ok_or_else(|| Error::domain("invalid_artifact", "block_id must be string"))
         })
         .collect::<Result<_>>()?;
-    let mut blocks = BTreeMap::new();
-    for block in array(reading, "blocks")? {
-        let id = string(block, "block_id")?;
-        if blocks.insert(id, string(block, "text")?).is_some() {
-            return Err(Error::domain("invalid_artifact", "duplicate block id"));
+    let chapter_block_set: HashSet<&str> = chapter_block_ids.iter().copied().collect();
+    let block_order: HashMap<&str, usize> = chapter_block_ids
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| (id, i))
+        .collect();
+
+    let mut blocks: HashMap<&str, &Value> = HashMap::with_capacity(chapter_block_set.len());
+    for block in arr_field(input.reading, "blocks")? {
+        let id = str_field(block, "block_id")?;
+        if chapter_block_set.contains(id) && blocks.insert(id, block).is_some() {
+            return Err(Error::domain("invalid_artifact", "duplicate reading block"));
         }
     }
-    let mut decisions = BTreeMap::new();
-    for decision in array(attribution, "decisions")? {
-        let span = string(decision, "span_id")?;
-        if decisions.insert(span, decision).is_some() {
-            return Err(Error::domain("invalid_artifact", "duplicate attribution"));
+
+    // Build speaker attributions by span_id.
+    let mut attributed: HashMap<&str, &Value> = HashMap::new();
+    for item in arr_field(input.attribution, "decisions")? {
+        let span_id = str_field(item, "span_id")?;
+        if attributed.insert(span_id, item).is_some() {
+            return Err(Error::domain(
+                "invalid_artifact",
+                format!("duplicate attribution for span {span_id}"),
+            ));
         }
     }
-    let mut assignments = BTreeMap::new();
-    for assignment in array(voices, "assignments")? {
-        let kind = string(assignment, "speaker_kind")?;
-        if kind == "candidate" {
-            let candidate = string(assignment, "candidate_id")?;
-            if assignments
-                .insert(candidate, string(assignment, "voice_id")?)
-                .is_some()
-            {
+
+    // Build voice assignment lookup (candidate_id -> voice_id) + narrator voice.
+    let narrator_voice = str_field(input.voice_assignment, "narrator_voice_id")?;
+    let mut candidate_voices: HashMap<&str, &str> = HashMap::new();
+    for item in arr_field(input.voice_assignment, "assignments")? {
+        if item["speaker_kind"] == "candidate" {
+            let cid = str_field(item, "candidate_id")?;
+            let vid = str_field(item, "voice_id")?;
+            candidate_voices.insert(cid, vid);
+        }
+    }
+
+    // Optional accepted_cast voice overrides (candidate_id -> logical_character_id -> voice_id).
+    let mut cast_voice_overrides: HashMap<String, String> = HashMap::new();
+    if let Some(cast) = input.accepted_cast {
+        let mut char_voices: HashMap<&str, &str> = HashMap::new();
+        for ch in arr_field(cast, "characters")? {
+            if let (Some(id), Some(voice)) = (
+                ch["logical_character_id"].as_str(),
+                ch.get("voice_id").and_then(Value::as_str),
+            ) {
+                char_voices.insert(id, voice);
+            }
+        }
+        let mut redirects: HashMap<&str, &str> = HashMap::new();
+        for r in arr_field(cast, "redirects")? {
+            if let (Some(from), Some(to)) = (
+                r["from_logical_character_id"].as_str(),
+                r["to_logical_character_id"].as_str(),
+            ) {
+                redirects.insert(from, to);
+            }
+        }
+        for b in arr_field(cast, "bindings")? {
+            let matches_artifact = b
+                .get("cast_candidates")
+                .and_then(|v| serde_json::from_value::<ArtifactRef>(v.clone()).ok())
+                .is_none_or(|r| r == va_cast);
+            if !matches_artifact {
+                continue;
+            }
+            if let (Some(cid), Some(mut lcid)) = (
+                b["candidate_id"].as_str(),
+                b["logical_character_id"].as_str(),
+            ) {
+                for _ in 0..=redirects.len() {
+                    if let Some(&next) = redirects.get(lcid) {
+                        lcid = next;
+                    } else {
+                        break;
+                    }
+                }
+                if let Some(&voice) = char_voices.get(lcid) {
+                    cast_voice_overrides.insert(cid.to_owned(), voice.to_owned());
+                }
+            }
+        }
+    }
+
+    // Optional span constraints (speaker/voice/inclusion overrides).
+    let mut speaker_overrides: HashMap<&str, &str> = HashMap::new();
+    let mut voice_overrides: HashMap<&str, &str> = HashMap::new();
+    let mut excluded_spans: HashSet<&str> = HashSet::new();
+    if let Some(constraints) = input.constraints {
+        for c in arr_field(constraints, "corrections")? {
+            let target = str_field(c, "logical_target_id")?;
+            let kind = str_field(c, "kind")?;
+            let value = str_field(c, "value")?;
+            match kind {
+                "speaker" => {
+                    speaker_overrides.insert(target, value);
+                }
+                "voice" => {
+                    voice_overrides.insert(target, value);
+                }
+                "inclusion" if matches!(value, "skip" | "false") => {
+                    excluded_spans.insert(target);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Collect and validate spans in reading order.
+    let mut spans: Vec<(&Value, usize, TextRange)> = Vec::new();
+    let mut seen_span_ids = BTreeSet::new();
+    let mut ranges_by_block: BTreeMap<&str, Vec<TextRange>> = BTreeMap::new();
+    for span in arr_field(input.segmentation, "spans")? {
+        let span_id = str_field(span, "span_id")?;
+        if !seen_span_ids.insert(span_id) {
+            return Err(Error::domain("invalid_artifact", "duplicate span_id"));
+        }
+        let block_id = str_field(span, "block_id")?;
+        let Some(&b_order) = block_order.get(block_id) else {
+            return Err(Error::domain(
+                "invalid_artifact",
+                format!("span block {block_id} is outside chapter {chapter_id}"),
+            ));
+        };
+        let block = blocks
+            .get(block_id)
+            .ok_or_else(|| Error::domain("invalid_artifact", "missing block in reading_book"))?;
+        let range: TextRange = serde_json::from_value(span["range"].clone())?;
+        let text = str_field(block, "text")?;
+        range.slice(text)?;
+        ranges_by_block
+            .entry(block_id)
+            .or_default()
+            .push(range.clone());
+        spans.push((span, b_order, range));
+    }
+
+    for list in ranges_by_block.values_mut() {
+        list.sort_by_key(|r| r.start);
+        for pair in list.windows(2) {
+            if pair[0].end > pair[1].start {
                 return Err(Error::domain(
                     "invalid_artifact",
-                    "duplicate voice assignment",
+                    "overlapping spans in segmentation",
                 ));
             }
-        } else if kind != "narrator" && kind != "unknown" {
-            return Err(Error::domain("invalid_artifact", "unknown speaker kind"));
         }
     }
-    let narrator = string(voices, "narrator_voice_id")?;
-    let mut ordered = vec![];
-    let mut span_ids = BTreeSet::new();
-    let mut runs = BTreeMap::new();
-    for span in array(segmentation, "spans")? {
-        let block = string(span, "block_id")?;
-        let span_id = string(span, "span_id")?;
-        if !span_ids.insert(span_id) {
-            return Err(Error::domain("invalid_artifact", "duplicate span id"));
-        }
-        let position = *order
-            .get(block)
-            .ok_or_else(|| Error::domain("invalid_artifact", "span is outside chapter"))?;
-        let text = blocks
-            .get(block)
-            .ok_or_else(|| Error::domain("invalid_artifact", "span block missing"))?;
-        let range: TextRange = serde_json::from_value(span["range"].clone())?;
-        let snippet = range.slice(text)?;
-        if snippet.is_empty() {
-            return Err(Error::domain("invalid_range", "empty utterance"));
-        }
-        if span["kind"] != "narration" && span["kind"] != "dialogue" {
-            return Err(Error::domain("invalid_artifact", "invalid span kind"));
-        }
-        let decision = decisions
-            .get(span_id)
-            .ok_or_else(|| Error::domain("incomplete_attribution", span_id))?;
-        let kind = string(decision, "speaker_kind")?;
-        let candidate = if kind == "candidate" {
-            Some(string(decision, "candidate_id")?)
-        } else {
-            None
-        };
-        let voice = match kind {
-            "candidate" => *assignments
-                .get(candidate.unwrap())
-                .ok_or_else(|| Error::domain("missing_voice", candidate.unwrap()))?,
-            "narrator" | "unknown" => narrator,
-            _ => return Err(Error::domain("invalid_artifact", "invalid speaker kind")),
-        };
-        if !features.block_language {
-            ordered.push(Planned {
-                position,
-                span_id,
-                block,
-                range,
-                kind,
-                candidate,
-                voice,
-                pause: 250,
-                language: None,
-            });
+    spans.sort_by_key(|(_, b_order, range)| (*b_order, range.start));
+
+    // Precompute language runs per block in this chapter.
+    let mut block_lang_runs = HashMap::with_capacity(blocks.len());
+    for (&id, &block) in &blocks {
+        block_lang_runs.insert(id, block_runs(book_lang, block)?);
+    }
+
+    let mut pieces: Vec<SpanPiece> = Vec::new();
+    for (span, _, range) in spans {
+        let span_id = str_field(span, "span_id")?;
+        if excluded_spans.contains(span_id) {
             continue;
         }
-        // One utterance per language run. A span without a boundary keeps its
-        // version-1 identity; parts keep the span's pause only at its end.
-        if !runs.contains_key(block) {
-            let source = array(reading, "blocks")?
-                .iter()
-                .find(|b| b["block_id"] == block)
-                .ok_or_else(|| Error::domain("invalid_artifact", "span block missing"))?;
-            let book_language = string(reading, "language")?;
-            runs.insert(block, crate::language::block_runs(book_language, source)?);
+        let block_id = str_field(span, "block_id")?;
+        let block = blocks[block_id];
+        let block_role = block["role"].as_str().unwrap_or("narration");
+        let block_text = str_field(block, "text")?;
+        if range.slice(block_text)?.trim().is_empty() {
+            continue;
         }
-        let parts = crate::language::split_by_language(&range, &runs[block]);
-        let last = parts.len().saturating_sub(1);
-        for (index, part) in parts.into_iter().enumerate() {
-            ordered.push(Planned {
-                position,
-                span_id,
-                block,
-                range: part.range,
-                kind,
-                candidate,
-                voice,
-                pause: if index == last { 250 } else { 0 },
-                language: Some(part.language),
-            });
-        }
-    }
-    if decisions.len() != span_ids.len() {
-        return Err(Error::domain(
-            "invalid_artifact",
-            "attribution contains an unknown span",
-        ));
-    }
-    ordered.sort_by_key(|p| (p.position, p.range.start));
-    for pair in ordered.windows(2) {
-        if pair[0].position == pair[1].position && pair[0].range.end > pair[1].range.start {
-            return Err(Error::domain("invalid_range", "overlapping utterances"));
-        }
-    }
-    // Under conductor.passages.v1, one utterance per passage: one speaker's consecutive rows
-    // in a block (src/passages.rs). Without it, one per row.
-    let rows: Vec<_> = ordered.iter().map(Planned::row).collect();
-    let mut utterances = Vec::new();
-    for group in crate::passages::grouped(&rows, features.passages) {
-        let members = &ordered[group];
-        let (first, last) = (&members[0], &members[members.len() - 1]);
-        let range = TextRange {
-            start: first.range.start,
-            end: last.range.end,
+
+        let (speaker_kind, candidate_id) = if let Some(&spk) = speaker_overrides.get(span_id) {
+            if matches!(spk, "narrator" | "unknown") {
+                (spk.to_owned(), None)
+            } else {
+                ("candidate".to_owned(), Some(spk.to_owned()))
+            }
+        } else if let Some(attr) = attributed.get(span_id) {
+            let kind = str_field(attr, "speaker_kind")?.to_owned();
+            let cid = attr
+                .get("candidate_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            (kind, cid)
+        } else {
+            ("narrator".to_owned(), None)
         };
-        let mut spans: Vec<&str> = members.iter().map(|m| m.span_id).collect();
-        spans.dedup();
-        let id = crate::passages::passage_id(chapter_id, first.block, &spans, &range)?;
-        let mut utterance = json!({"utterance_id":id,"block_id":first.block,"range":range,"text":range.slice(blocks[first.block])?,"speaker_kind":first.kind,"voice_id":first.voice,"pause_after_ms":last.pause});
-        if let Some(candidate) = first.candidate {
-            utterance["candidate_id"] = json!(candidate);
+
+        let voice_id = if let Some(&v) = voice_overrides.get(span_id) {
+            v.to_owned()
+        } else if speaker_kind == "candidate" {
+            let cid = candidate_id
+                .as_deref()
+                .ok_or_else(|| Error::domain("invalid_artifact", "candidate speaker missing id"))?;
+            cast_voice_overrides
+                .get(cid)
+                .cloned()
+                .or_else(|| candidate_voices.get(cid).map(|v| (*v).to_owned()))
+                .unwrap_or_else(|| narrator_voice.to_owned())
+        } else {
+            narrator_voice.to_owned()
+        };
+
+        // Split by language boundaries first, then auto-split any span > 4096 bytes.
+        let runs = &block_lang_runs[block_id];
+        for lang_run in split_by_language(&range, runs) {
+            for sub in split_oversized_range(block_text, &lang_run.range) {
+                pieces.push(SpanPiece {
+                    block_id: block_id.to_owned(),
+                    block_role: block_role.to_owned(),
+                    range: sub,
+                    speaker_kind: speaker_kind.clone(),
+                    candidate_id: candidate_id.clone(),
+                    voice_id: voice_id.clone(),
+                    language: lang_run.language.clone(),
+                });
+            }
         }
-        if let Some(language) = &first.language {
-            utterance["language"] = json!(language);
+    }
+
+    let merged = merge_pieces(pieces, |id| blocks.get(id).and_then(|b| b["text"].as_str()));
+
+    let mut utterances = Vec::with_capacity(merged.len());
+    for (idx, passage) in merged.iter().enumerate() {
+        let pause_after_ms = compute_pause_after_ms(passage, merged.get(idx + 1));
+        let uid_digest = key(&json!({
+            "chapter_id": chapter_id,
+            "block_id": passage.block_id,
+            "range": passage.range,
+        }))?;
+        let utterance_id = format!("utt-{}", &uid_digest[..16]);
+        let mut item = json!({
+            "utterance_id": utterance_id,
+            "block_id": passage.block_id,
+            "range": passage.range,
+            "text": passage.text,
+            "speaker_kind": passage.speaker_kind,
+            "voice_id": passage.voice_id,
+            "pause_after_ms": pause_after_ms,
+            "language": passage.language,
+        });
+        if passage.speaker_kind == "candidate" {
+            if let Some(cid) = &passage.candidate_id {
+                item["candidate_id"] = json!(cid);
+            }
         }
-        utterances.push(utterance);
+        utterances.push(item);
     }
-    let mut script = json!({"schema_id":"whisperbook.script","schema_version":if features.block_language {2} else {1},"reading_book":payload.reading_book,"segmentation":payload.segmentation,"attribution":payload.attribution,"voice_assignment":payload.voice_assignment,"chapter_id":chapter_id,"utterances":utterances});
-    for (field, value) in [
-        ("accepted_cast", &payload.accepted_cast),
-        ("pronunciations", &payload.pronunciations),
-        ("constraints", &payload.constraints),
-    ] {
-        if let Some(value) = value {
-            script[field] = serde_json::to_value(value)?;
-        }
+
+    Ok(PlannedChapter {
+        chapter_id: chapter_id.to_owned(),
+        utterances,
+    })
+}
+
+/// Build a complete v2 `whisperbook.script` JSON artifact from a `PlannedChapter` (or subset).
+pub fn build_script_doc(input: &PlanInput<'_>, chapter_id: &str, utterances: Vec<Value>) -> Value {
+    let mut doc = json!({
+        "schema_id": "whisperbook.script",
+        "schema_version": ARTIFACT_SCHEMA_VERSION,
+        "reading_book": input.reading_ref,
+        "segmentation": input.segmentation_ref,
+        "attribution": input.attribution_ref,
+        "voice_assignment": input.voice_assignment_ref,
+        "chapter_id": chapter_id,
+        "utterances": utterances,
+    });
+    if let Some(p) = input.pronunciations_ref {
+        doc["pronunciations"] = json!(p);
     }
-    if let Some(context) = &payload.context {
-        script["context"] = serde_json::to_value(context)?;
-    }
-    Ok(script)
+    doc
+}
+
+/// Plan a full chapter v2 `whisperbook.script`.
+pub fn plan(input: &PlanInput<'_>) -> Result<Value> {
+    let planned = plan_chapter(input)?;
+    Ok(build_script_doc(
+        input,
+        &planned.chapter_id,
+        planned.utterances,
+    ))
+}
+
+fn str_field<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
+    value[name]
+        .as_str()
+        .ok_or_else(|| Error::domain("invalid_artifact", format!("missing string field {name}")))
+}
+
+fn arr_field<'a>(value: &'a Value, name: &str) -> Result<&'a Vec<Value>> {
+    value[name]
+        .as_array()
+        .ok_or_else(|| Error::domain("invalid_artifact", format!("missing array field {name}")))
 }
